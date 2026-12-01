@@ -1,0 +1,21 @@
+SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+SPDX-License-Identifier: Apache-2.0
+
+Ontology app for Hopsworks
+Copyright (c) 2026, Hopsworks AB
+
+This product is derived from NVIDIA Auto-Ontology
+(https://github.com/NVIDIA/auto-ontology), Copyright (c) 2024-2026,
+NVIDIA CORPORATION & AFFILIATES, licensed under the Apache License,
+Version 2.0. It was imported from a fork of that project based on
+upstream release v1.3.0 and its main branch, and has been modified
+substantially by Hopsworks AB since: the ontology is stored in a relate
+graph store, the application runs as a Hopsworks Python app and jobs,
+its sources are Hopsworks data sources and feature groups, and its
+models come from Hopsworks. Source files that carry NVIDIA's copyright
+header originate in that project; files modified by Hopsworks AB keep
+that header, as the license requires.
+
+The license is in LICENSE. Notices for the open source software this
+product includes are in OPEN_SOURCE_NOTICE, THIRD_PARTY_NOTICES.md and
+CONTAINER_THIRD_PARTY_NOTICES.md.
