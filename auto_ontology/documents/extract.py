@@ -86,8 +86,9 @@ SECTION_CHARS = 6000
 #: document's own notation, a value listed in a sentence or a phrase that
 #: describes a column, takes no identifier or abbreviation for a code and
 #: no name with its abbreviation for a definition, keeps the whole sentence
-#: that defines a term, and asks the model with temperature 0 and a seed.
-EXTRACTION_VERSION = 7
+#: that defines a term, and asks the model with temperature 0 and a seed; 8
+#: takes no sentence that lists several terms for the definition of each.
+EXTRACTION_VERSION = 8
 
 T = TypeVar("T", bound=BaseModel)
 

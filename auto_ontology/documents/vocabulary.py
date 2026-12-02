@@ -35,7 +35,8 @@ not, the passages stay searchable.
 * **No definition** (:data:`NO_DEFINITION`): a definition that says no
   more than the term's own name, a synonym or a translation of it, or its
   code (:func:`~.items.defined`), or one that several terms with codes
-  share, which is their list's sentence and none of theirs. With a code,
+  share, which is their list's sentence and none of theirs, or that
+  several terms share and that names each (:func:`_lists`). With a code,
   the term is a row of a code list
   that names a value, a code (:data:`CODE`), whose code goes to the Term
   the list belongs to when its heading names one (:func:`owned`), and is
@@ -279,6 +280,29 @@ def _with_abbreviation(term: TermItem, acronym: AcronymItem) -> TermItem:
     return replace(term, synonyms=(Synonym(acronym.name), *term.synonyms))
 
 
+def _lists(terms: Iterable[TermItem]) -> set[str]:
+    """The definitions, folded, that several of ``terms`` share and that
+    name each of them: a sentence that lists them, as ``In Swedish a pick
+    wave is plockvåg and a backorder restorder``, and defines none. Two
+    names of one thing may share a definition, which does not name them."""
+    sharing: dict[str, list[TermItem]] = {}
+    for term in terms:
+        sharing.setdefault(name_key(term.definition), []).append(term)
+    return {
+        key
+        for key, found in sharing.items()
+        if key
+        and len({name_key(term.name) for term in found}) > 1
+        and all(
+            any(
+                content_words(name) and content_words(name) <= content_words(key)
+                for name in (term.name, *(s.text for s in term.synonyms))
+            )
+            for term in found
+        )
+    }
+
+
 def screen(
     terms: Sequence[TermItem],
     acronyms: Sequence[AcronymItem],
@@ -299,6 +323,7 @@ def screen(
     # How many terms with codes give each definition: the model gives the
     # rows of a list the sentence that introduces it.
     given = Counter(name_key(term.definition) for term in terms if term.codes)
+    lists = _lists(terms)
     kept: list[TermItem] = []
     for term in terms:
         reason = _written(term.name, identifiers)
@@ -317,8 +342,9 @@ def screen(
                 reason = ABBREVIATION
             else:
                 term = _with_abbreviation(term, expansions[name_key(term.name)])
+        shared = name_key(term.definition)
         if reason is None and (
-            not defined(term) or (term.codes and given[name_key(term.definition)] > 1)
+            not defined(term) or (term.codes and given[shared] > 1) or shared in lists
         ):
             if term.codes:
                 reason = CODE

@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -157,6 +158,9 @@ def _unquoted(text: str) -> str:
     return text
 
 
+_WORD = re.compile(r"\w+")
+
+
 def _column(expr: Any, name: str, columns: Mapping[str, str]) -> str | None:
     """The relation's column an element's expression is, when it is one
     column; ``columns`` by lower-cased name."""
@@ -230,6 +234,46 @@ def entity_columns(artifact: Mapping[str, Any]) -> dict[str, set[tuple[int, str]
     return found
 
 
+def dimension_columns(artifact: Mapping[str, Any]) -> dict[str, set[tuple[int, str]]]:
+    """Each dimension of the build, as ``<entity>__<dimension>`` for every
+    entity a query can reach its semantic model by (its primary, unique and
+    natural ones, not a foreign one, which points at another model), to
+    the ``(feature group id, lower-cased column)`` its expression reads."""
+    models, _ = _models_and_metrics(artifact)
+    relations = artifact.get("relations") or {}
+    found: dict[str, set[tuple[int, str]]] = {}
+    for name, model in models.items():
+        definition = model.definition
+        relation = relations.get(name) or relations.get(definition.get("name"))
+        group = (relation or {}).get("featureGroupId")
+        if group is None:
+            continue
+        columns = {str(c).lower(): str(c) for c in (relation.get("columns") or {})}
+        reached = {
+            str(entity["name"]).lower()
+            for entity in definition.get("entities") or ()
+            if isinstance(entity, Mapping)
+            and entity.get("name")
+            and str(entity.get("type", "")).lower() != "foreign"
+        }
+        if primary := _name(definition.get("primary_entity")):
+            reached.add(primary.lower())
+        for dimension in definition.get("dimensions") or ():
+            if not isinstance(dimension, Mapping) or not dimension.get("name"):
+                continue
+            own = str(dimension["name"])
+            expr = dimension.get("expr")
+            # Every column an expression sqlglot cannot parse has a word of.
+            read = {
+                (int(group), column.lower())
+                for column in _read_columns(expr, own, columns)
+                or columns.keys() & set(_WORD.findall(str(expr or "").lower()))
+            }
+            for entity in reached if read else ():
+                found.setdefault(f"{entity}__{own.lower()}", set()).update(read)
+    return found
+
+
 def computation(model: Any, agg: Any, expr: Any) -> tuple[str, str, str]:
     """What a simple metric computes, comparable across spellings:
     lower-cased, its expression without spaces or double quotes."""
@@ -290,10 +334,11 @@ def computed_metrics(artifact: Mapping[str, Any]) -> dict[tuple[str, str, str], 
 def personal_entities(
     columns: Mapping[str, set[tuple[int, str]]], tagged: set[tuple[int, str]]
 ) -> set[str]:
-    """The entities of :func:`entity_columns` ``columns`` with a column in
-    ``tagged``, the ``(feature group id, lower-cased column)`` of the
-    columns tagged PII: a key whose values are personal, primary or
-    foreign."""
+    """The names of ``columns`` with a column in ``tagged``, the ``(feature
+    group id, lower-cased column)`` of the columns tagged PII: of
+    :func:`entity_columns`, the keys whose values are personal, primary or
+    foreign; of :func:`dimension_columns`, the dimensions over such a
+    column."""
     return {name for name, found in columns.items() if found & tagged}
 
 

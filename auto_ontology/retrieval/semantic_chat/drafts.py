@@ -172,6 +172,7 @@ def _expression_columns(expr: str, columns: Sequence[str]) -> list[str]:
 #: What to do with a draft a listed metric computes already. The asker of
 #: a count is not told it: that metric counts more than was asked for.
 QUERY_IT = "query it, with the question's filters, instead of drafting one"
+ALREADY = "computes this already"
 
 
 def refusal(
@@ -277,7 +278,7 @@ def refusal(
         computation(draft.semantic_model, draft.agg, draft.expr)
     )
     if same is not None:
-        return f"the listed metric {same} computes this already: {QUERY_IT}"
+        return f"the listed metric {same} {ALREADY}: {QUERY_IT}"
     return None
 
 

@@ -394,14 +394,17 @@ class SemanticChat:
         self, project: Project, build: int, union: Sequence[Any]
     ) -> tuple[plan.Personal, plan.Personal]:
         """What reads personal data in ``build``, and what may: first the
-        group-bys the graph records over PII columns and the entities over
-        keys tagged PII now, read from the build's artifact; second, when
-        the artifact cannot be read, every entity of ``union``, any of which
-        may be over such a key."""
+        group-bys the graph records over PII columns, and the dimensions and
+        the entities over columns tagged PII now, read from the build's
+        artifact; second, when the artifact cannot be read, every entity of
+        ``union``, any of which may be over such a key."""
         unsure: set[str] = set()
+        dimensions: set[str] = set()
         try:
-            entities = personal_entities(
-                self.names.entities(project, build), self.tagged()
+            tagged = self.tagged()
+            entities = personal_entities(self.names.entities(project, build), tagged)
+            dimensions = personal_entities(
+                self.names.dimensions(project, build), tagged
             )
         except GraphContextError:
             raise
@@ -413,7 +416,7 @@ class SemanticChat:
             entities = set()
             unsure = {g.name.rpartition("__")[2] for g in union if g.type == "ENTITY"}
         return (
-            plan.Personal(frozenset(self.personal()), frozenset(entities)),
+            plan.Personal(frozenset(self.personal()) | dimensions, frozenset(entities)),
             plan.Personal(frozenset(), frozenset(unsure)),
         )
 
@@ -646,7 +649,14 @@ class SemanticChat:
             if counting:
                 # The listed metric counts more than the question asks for:
                 # queried as advised, it would answer with that count.
-                why = why.removesuffix(f": {drafts.QUERY_IT}")
+                repeats = f" {drafts.ALREADY}: {drafts.QUERY_IT}"
+                if why.endswith(repeats):
+                    why = (
+                        why.removesuffix(repeats).replace(
+                            "the listed metric", "the draft repeats the listed metric"
+                        )
+                        + ", which does not answer the question by itself"
+                    )
             response = f"No metric could be drafted for this question: {why}."
             if reason != draft_reason:
                 response = f"{unqueried.rstrip(' .')}. {response}"

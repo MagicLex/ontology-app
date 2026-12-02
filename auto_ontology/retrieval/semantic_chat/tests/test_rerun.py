@@ -179,6 +179,52 @@ def test_what_reads_personal_data_now_is_told_with_no_query() -> None:
     assert not [c for c in fake.calls if c[0] in ("query", "sql", "execute")]
 
 
+STATE_COLUMN = ("sales_state_provinces", "name")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "state_province__state_province_name",
+        "city__state_province__state_province_name",
+        "customer__city__state_province__state_province_name",
+    ],
+)
+def test_a_dimension_over_a_tagged_column_is_personal_under_any_path(name: str) -> None:
+    fake, _ = wwi_system(pii=[STATE_COLUMN])
+    the_chat = chat(fake, FakeAsk([]))
+    stored = _record(metrics=["customer_count"], group_by=[name])
+
+    personal, _ = the_chat.personal_now()
+    assert personal.covers(name)
+    assert not personal.covers("city__city_name")
+    with pytest.raises(PersonalDataRefused, match=name):
+        the_chat.rerun(stored)
+    assert _executed(fake) == []
+
+
+def test_every_dimension_that_reads_a_tagged_column_is_personal() -> None:
+    """The graph records one group-by for a column; the served build may
+    define more, computed ones among them."""
+    fake, _ = wwi_system(pii=[STATE_COLUMN])
+    [generated] = [path for path in fake.files if path.endswith((".yml", ".yaml"))]
+    project = yaml.safe_load(fake.files[generated])
+    [model] = [
+        m
+        for m in project["semantic_models"]
+        if any(d["name"] == "state_province_name" for d in m.get("dimensions") or ())
+    ]
+    for name, expr in (("state_caps", "upper(name)"), ("region", "1")):
+        model["dimensions"].append({"name": name, "type": "categorical", "expr": expr})
+    fake.serve({generated: yaml.safe_dump(project)})
+
+    personal, _ = chat(fake, FakeAsk([])).personal_now()
+
+    assert personal.covers("state_province__state_caps")
+    assert personal.covers("city__state_province__state_caps")
+    assert not personal.covers("state_province__region")
+
+
 def test_a_refusal_for_another_reason_is_not_one_for_personal_data() -> None:
     fake, _ = wwi_system(pii=CUSTOMER_KEY)
     stored = _record(metrics=["gone_metric"], group_by=["order__status"])

@@ -252,8 +252,8 @@ class Anchor:
 @dataclass(frozen=True)
 class Personal:
     """What chat never groups, filters, orders or limits by (plan D46,
-    revised for keys): a group-by over a column tagged PII, and an entity
-    over a key tagged PII under any entity path, as ``customer`` or
+    revised for keys): a group-by over a column tagged PII and an entity
+    over a key tagged PII, each under any entity path, as ``customer`` or
     ``order__customer``, primary or foreign. A dimension reached through
     such an entity, as ``customer__customer_category``, only joins through
     the key and is not covered."""
@@ -262,8 +262,14 @@ class Personal:
     entities: frozenset[str] = frozenset()
 
     def covers(self, name: str) -> bool:
-        base = _base(name)
-        return base in self.group_bys or base.rpartition("__")[2] in self.entities
+        # The whole name too: a dimension may itself be called ``year``.
+        name = name.lower()
+        return any(self._covers(spelled) for spelled in {name, _base(name)})
+
+    def _covers(self, name: str) -> bool:
+        if name in self.group_bys or name.rpartition("__")[2] in self.entities:
+            return True
+        return "__".join(name.split("__")[-2:]) in self.group_bys
 
     def __bool__(self) -> bool:
         return bool(self.group_bys or self.entities)

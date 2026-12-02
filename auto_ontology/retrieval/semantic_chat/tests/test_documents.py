@@ -1585,8 +1585,9 @@ def test_a_count_that_ends_on_a_refused_query_says_what_the_check_found(system) 
     _, answer = asked(query, drafted, query, drafted)
 
     assert answer["response"] == (
-        "No metric could be drafted for this question: the listed metric "
-        "order_line_count computes this already."
+        "No metric could be drafted for this question: the draft repeats the "
+        "listed metric order_line_count, which does not answer the question by "
+        "itself."
     )
 
 

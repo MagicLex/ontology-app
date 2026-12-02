@@ -859,6 +859,28 @@ def test_a_code_row_a_translation_or_an_abbreviation_is_no_definition() -> None:
     assert defined(term("Net sales value", "Sales after discounts (NSV)."))
 
 
+def test_a_sentence_that_lists_terms_defines_none_of_them() -> None:
+    listed = "In Swedish a pick wave is plockvåg and backorders are restorder."
+    both = "A pallet that carries chiller stock only."
+    found = [
+        term("Pick wave", listed),
+        term("Backorder", listed),
+        term("Frog pallet", both),
+        term("Green pallet", both),
+        term("Blue lane", "The blue lane is the dock lane for chiller stock."),
+    ]
+
+    kept, *_ = vocabulary.screen(found, [], Identifiers(wwi_snapshot()))
+
+    assert {t.name: t.definition for t in kept} == {
+        "Pick wave": "",
+        "Backorder": "",
+        "Frog pallet": both,
+        "Green pallet": both,
+        "Blue lane": "The blue lane is the dock lane for chiller stock.",
+    }
+
+
 def test_a_generic_word_the_model_confirms_by_meaning_alone_is_refused() -> None:
     document, passages = wwi(
         "desk.md", b"# Desk\n\n- **Order date**: The day of an order.\n"
