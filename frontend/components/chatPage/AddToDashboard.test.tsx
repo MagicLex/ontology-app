@@ -136,6 +136,19 @@ describe('Add to dashboard', () => {
 		expect(tileAnswerId([ANSWERED, CHART], 0)).toBeNull();
 	});
 
+	it('is offered for an answer that redrew an earlier one', () => {
+		const redrawn = stored('a4', {
+			content: 'From the result shown: the same orders as a line chart.',
+			semantic_query: {
+				...ORDERS_BY_STATUS.result!.semantic_query,
+				kind: 'redraw',
+				refers_to: { turn: 1, message_id: ANSWER, question: ORDERS_BY_STATUS.title },
+			},
+		});
+
+		expect(tileAnswerId([redrawn, CHART], 1)).toBe('a4');
+	});
+
 	it('is not offered for an answer the server does not keep', () => {
 		const unkept = { ...ANSWERED, persistedId: undefined };
 		renderWithMe(<Chat messages={[QUESTION, unkept, CHART]} />, EDITOR);

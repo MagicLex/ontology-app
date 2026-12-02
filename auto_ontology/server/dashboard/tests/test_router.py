@@ -9,6 +9,7 @@ refresh replaces and what it leaves, who may do what, and the limits."""
 from __future__ import annotations
 
 import contextvars
+import json
 import os
 import threading
 import uuid
@@ -332,6 +333,93 @@ def test_an_answer_shown_as_a_table_becomes_a_table_tile(
         {"group_by": "product__stock_on_hand", "op": "<", "value": 20}
     ]
     assert (tile["result"]["rows"], tile["result"]["chart"]) == (low, None)
+
+
+def _redrawn(
+    source: tuple,
+    refers_to: str,
+    question: str,
+    plot: PlotRecommendation | None,
+    user: str = SCIENTIST,
+) -> tuple[str, str]:
+    """A next turn of ``source``'s conversation that redrew, with no query,
+    the answer ``refers_to``: the answer, then its chart or table, as the
+    chat keeps a redraw."""
+    conversation_id = uuid.UUID(source[0])
+    prepared = conversation_dal.prepare_conversation(
+        conversation_id=conversation_id, user_id=user, question=question, source="test"
+    )
+    shown = conversation_dal.get_conversation(source[0], user)["messages"]
+    original = next(m for m in shown if m["id"] == source[1])["semantic_query"]
+    message_id = conversation_dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=user,
+        analytics_id=prepared.analytics_id,
+        response="From the result shown: the same orders, drawn again.",
+        sql_code=None,
+        semantic_query={
+            "project": original["project"],
+            "build": original["build"],
+            "kind": "redraw",
+            "request": original["request"],
+            "rows": len(MARCH),
+            "refers_to": {"turn": 1, "message_id": refers_to, "question": BY_STATUS},
+        },
+    )
+    charts = [build_chart_spec(pd.DataFrame(MARCH), plot)] if plot else None
+    built = build_result_message([json.dumps(MARCH)], charts)
+    assert built is not None
+    conversation_dal.persist_result_message(
+        conversation_id=conversation_id,
+        user_id=user,
+        content=built[0],
+        sql_response=built[1],
+    )
+    return source[0], message_id
+
+
+LINES = PlotRecommendation(
+    plot_type="line", title="Orders by status", x="order__status", y="order_count"
+)
+
+
+def test_a_redrawn_answer_is_a_tile_of_the_query_it_shows_drawn_as_redrawn(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    source = _orders_by_status(system)
+    redraw = _redrawn(source, source[1], "as a line chart", LINES)
+    again = _redrawn(source, redraw[1], "as a table", None)
+
+    drawn = _add(client, redraw)
+    table = _add(client, again)
+
+    assert drawn.status_code == 201, drawn.text
+    tile = drawn.json()["data"]
+    assert (tile["title"], tile["kind"], tile["charted"]) == (
+        BY_STATUS,
+        "metric_query",
+        True,
+    )
+    assert tile["result"]["chart"]["type"] == "line"
+    assert tile["source"]["message_id"] == redraw[1]
+    assert table.status_code == 201, table.text
+    assert (table.json()["data"]["kind"], table.json()["data"]["charted"]) == (
+        "metric_query",
+        False,
+    )
+    assert _add(client, source).status_code == 201, "the answer it redrew is another"
+
+
+def test_a_redrawn_answer_whose_answer_is_gone_is_no_tile(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    source = _orders_by_status(system)
+    orphan = _redrawn(source, str(uuid.uuid4()), "graph this", BARS)
+
+    refused = _add(client, orphan)
+
+    assert refused.status_code == 422
+    assert "no longer holds" in refused.json()["detail"]
 
 
 @pytest.mark.parametrize(

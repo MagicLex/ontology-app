@@ -64,8 +64,8 @@ export const isResultMessage = (message: {
 	message.role === 'assistant' && (message.sqlResponse != null || hasChartFence(message.content));
 
 // The kinds of an answer whose query the semantic layer ran, which a dashboard
-// tile can run again.
-const TILE_KINDS = new Set(['metric_query', 'listing']);
+// tile can run again; a redraw stands for the query of the answer it redrew.
+const TILE_KINDS = new Set(['metric_query', 'listing', 'redraw']);
 
 /**
  * For `messages[index]`, a Message 2: the id the server keeps its answer (the

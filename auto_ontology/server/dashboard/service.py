@@ -368,7 +368,8 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
     index = next((i for i, m in enumerate(messages) if m["id"] == message_id), None)
     if index is None:
         raise DashboardError(404, "No such answer in the conversation")
-    semantic = _tile_query(messages[index])
+    source = _source_of(messages, index)
+    semantic = _tile_query(messages[source])
     if dal.tile_of_message(message_id) is not None:
         raise DashboardError(409, "This answer is on the dashboard already")
     if dal.count_tiles() >= MAX_TILES:
@@ -402,7 +403,7 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
     try:
         row = dal.insert_tile(
             tile_id=tile_id,
-            title=_question(messages, index),
+            title=_question(messages, source),
             kind=semantic["kind"],
             query=semantic["request"],
             chart=plot,
@@ -416,6 +417,27 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
         files.remove_tile(tile_id)
         raise
     return _view(row, {conversation_id})
+
+
+def _source_of(messages: Sequence[Mapping[str, Any]], index: int) -> int:
+    """The index of the answer whose query the answer at ``index`` shows:
+    itself, or for a redraw the answer its ``refers_to`` names, through
+    redraws of redraws. A redraw is a tile of that query, drawn as the
+    redraw drew it. Raises :class:`DashboardError` 422 for a redraw whose
+    answer is no longer in the conversation."""
+    at = {message["id"]: i for i, message in enumerate(messages)}
+    seen: set[int] = set()
+    while True:
+        semantic = messages[index].get("semantic_query")
+        if not isinstance(semantic, dict) or semantic.get("kind") != plan.REDRAW:
+            return index
+        seen.add(index)
+        target = at.get(str((semantic.get("refers_to") or {}).get("message_id")))
+        if target is None or target in seen:
+            raise DashboardError(
+                422, "This answer redrew an answer the conversation no longer holds"
+            )
+        index = target
 
 
 def _tile_query(answer: Mapping[str, Any]) -> dict[str, Any]:
