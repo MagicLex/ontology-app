@@ -22,6 +22,13 @@ import {
 	type ConversationDetail,
 } from '@/api/conversations';
 import { semanticCompilationApi } from '@/api/settings';
+import { useMe } from '@/hooks/useMe';
+import {
+	chooseConversation,
+	NEW_CHAT,
+	rememberConversation,
+	rememberedConversation,
+} from '@/lib/lastConversation';
 import { ChatSidebar } from './ChatSidebar';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
@@ -61,6 +68,13 @@ export const ChatView = () => {
 	const focusId = rawFocus != null && rawFocus.trim() !== '' ? rawFocus.trim() : null;
 	// A message of the focused conversation that a dashboard tile links to.
 	const focusMessageId = searchParams.get('message');
+	// A question the search panel hands over, sent once in the conversation
+	// the page opens; `n` makes each hand-over a different URL.
+	const askText = searchParams.get('ask')?.trim() || null;
+	const askNonce = searchParams.get('n');
+	const member = useMe().me?.username ?? null;
+	const memberRef = useRef(member);
+	memberRef.current = member;
 
 	const [activeConvId, setActiveConvId] = useState<string | null>(focusId);
 	const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -73,6 +87,12 @@ export const ChatView = () => {
 	// The answers that are tiles of the dashboard, by their message's id.
 	const [tiles, setTiles] = useState<ReadonlySet<string>>(new Set());
 	const loadedFocusRef = useRef<string | null>(null);
+	// The focused conversation whose messages are on screen.
+	const [loadedFocus, setLoadedFocus] = useState<string | null>(null);
+	// What the page opened when no link named a conversation: undefined until
+	// chosen, null for a new chat.
+	const [opened, setOpened] = useState<string | null | undefined>(focusId ?? undefined);
+	const askedRef = useRef<string | null>(null);
 
 	const {
 		messages,
@@ -87,7 +107,8 @@ export const ChatView = () => {
 	} = useChat();
 
 	const updateFocusInUrl = useCallback(
-		(id: string | null) => {
+		// `keepAsk` keeps a handed-over question in the link until it is sent.
+		(id: string | null, keepAsk = false) => {
 			const params = new URLSearchParams(searchParams.toString());
 			if (id) {
 				params.set('focus', id);
@@ -96,6 +117,10 @@ export const ChatView = () => {
 			}
 			// The message belongs to the conversation the link named.
 			if (id !== focusId) params.delete('message');
+			if (!keepAsk) {
+				params.delete('ask');
+				params.delete('n');
+			}
 			const query = params.toString();
 			navigate(query ? `${pathname}?${query}` : pathname, { replace: true });
 		},
@@ -167,10 +192,13 @@ export const ChatView = () => {
 		conversationsApi
 			.get(focusId)
 			.then((detail: ConversationDetail) => {
-				if (!active) return;
+				// New chat may have replaced the conversation while it loaded.
+				if (!active || loadedFocusRef.current !== focusId) return;
 				const conv = toConversation(detail);
 				setActiveConvId(detail.id);
 				setMessages(conv.messages);
+				setLoadedFocus(detail.id);
+				if (memberRef.current != null) rememberConversation(memberRef.current, detail.id);
 				resumeIfRunning(detail.id);
 			})
 			.catch(() => {
@@ -186,14 +214,45 @@ export const ChatView = () => {
 		};
 	}, [focusId, setMessages, resumeIfRunning, clearConversation, updateFocusInUrl]);
 
+	const updateFocusRef = useRef(updateFocusInUrl);
+	updateFocusRef.current = updateFocusInUrl;
+
+	// Entered with no conversation named, the page reopens the one the member
+	// was last in, as a chat does when its page is left and opened again.
+	useEffect(() => {
+		if (opened !== undefined || member == null) return;
+		if (focusId != null) {
+			setOpened(focusId);
+			return;
+		}
+		let active = true;
+		const remembered = rememberedConversation(member);
+		conversationsApi
+			.list()
+			.then((summaries) => {
+				if (!active) return;
+				const id = chooseConversation(remembered, summaries, Date.now());
+				setOpened(id);
+				if (id != null) updateFocusRef.current(id, true);
+			})
+			.catch(() => {
+				if (active) setOpened(null);
+			});
+		return () => {
+			active = false;
+		};
+	}, [opened, member, focusId]);
+
 	const handleNewChat = useCallback(async () => {
+		if (member != null) rememberConversation(member, NEW_CHAT);
+		setOpened(null);
 		clearConversation();
 		setActiveConvId(null);
 		setSidebarOpen(false);
 		loadedFocusRef.current = null;
 		updateFocusInUrl(null);
 		await refreshConversations();
-	}, [clearConversation, refreshConversations, updateFocusInUrl]);
+	}, [member, clearConversation, refreshConversations, updateFocusInUrl]);
 
 	const handleSelectConversation = useCallback(
 		async (id: string) => {
@@ -263,6 +322,7 @@ export const ChatView = () => {
 					const title = text.slice(0, 50) || 'New conversation';
 					const created = await conversationsApi.create(title);
 					convId = created.id;
+					if (member != null) rememberConversation(member, convId);
 					loadedFocusRef.current = convId;
 					setActiveConvId(convId);
 					updateFocusInUrl(convId);
@@ -273,8 +333,31 @@ export const ChatView = () => {
 			}
 			return sendMessage(text, convId);
 		},
-		[activeConvId, sendMessage, refreshConversations, updateFocusInUrl],
+		[member, activeConvId, sendMessage, refreshConversations, updateFocusInUrl],
 	);
+
+	// After the conversation to open is on screen, so the question joins it.
+	useEffect(() => {
+		if (askText == null || opened === undefined || semanticReady !== true || isLoading) return;
+		// The link names the reopened conversation a render after it is chosen.
+		if (opened != null && focusId == null) return;
+		if (focusId != null && loadedFocus !== focusId) return;
+		const key = `${askText}::${askNonce ?? ''}`;
+		if (askedRef.current === key) return;
+		askedRef.current = key;
+		updateFocusInUrl(focusId);
+		void handleSend(askText);
+	}, [
+		askText,
+		askNonce,
+		opened,
+		semanticReady,
+		isLoading,
+		focusId,
+		loadedFocus,
+		updateFocusInUrl,
+		handleSend,
+	]);
 
 	// Not a chat turn: the transcript shows it, the conversation does not keep it.
 	const handlePickQuestion = useCallback(

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import {
 	globalSearchCountsFromResponse,
 	globalSearchItemsFromResponse,
@@ -27,9 +27,11 @@ import {
 	GLOBAL_SEARCH_LIST_LIMIT,
 	GLOBAL_SEARCH_MIN_QUERY_LENGTH,
 } from '@/constants/search';
+import { Permission } from '@/enums/auth';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { TextMatchOption } from '@/enums/search';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useMe } from '@/hooks/useMe';
 import type { GlobalSearchItem, GlobalSearchRequest } from '@/types/search';
 
 // Widened past names on both counts, and not yet a choice on screen: the panel
@@ -151,10 +153,13 @@ export type GlobalSearchModalProps = {
  *
  * It searches and navigates, and does nothing else with what it finds: rules
  * are built on the Discovery page, over a search whose filters are on screen
- * and part of what gets stored.
+ * and part of what gets stored. For a member who may chat it also hands what
+ * was typed to the chat, as a question.
  */
 export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => {
 	const navigate = useNavigate();
+	const location = useLocation();
+	const mayChat = useMe().can(Permission.ChatUse);
 	const [query, setQuery] = useState('');
 	const [selectedTab, setSelectedTab] = useState(GLOBAL_SEARCH_ALL_TAB);
 	const [items, setItems] = useState<GlobalSearchItem[]>([]);
@@ -277,6 +282,26 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 		);
 	};
 
+	/**
+	 * Ask the chat what was typed, in the conversation the Chat page has open
+	 * or would reopen. From the Chat page itself the open conversation is kept
+	 * in the link, since the page is not left.
+	 */
+	const handleAsk = () => {
+		const text = query.trim();
+		if (text === '') return;
+		handleClose();
+		const params = new URLSearchParams();
+		const focus =
+			location.pathname === '/chat'
+				? new URLSearchParams(location.search).get('focus')
+				: null;
+		if (focus) params.set('focus', focus);
+		params.set('ask', text);
+		params.set('n', String(Date.now()));
+		navigate(`/chat?${params.toString()}`);
+	};
+
 	const queryActive = liveQuery.length >= GLOBAL_SEARCH_MIN_QUERY_LENGTH;
 	const searchSettled = searching && !awaitingSearch && queryActive;
 	const visibleItems = searchSettled ? items : [];
@@ -322,6 +347,21 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 					/>
 				</div>
 			</div>
+			{mayChat && liveQuery !== '' ? (
+				<button
+					type="button"
+					onClick={handleAsk}
+					className="flex shrink-0 cursor-pointer items-center gap-2 border-b border-border px-4 py-2.5 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
+				>
+					<Icon
+						name={IconName.ChatBubble}
+						className="size-4 shrink-0 text-primary-strong"
+					/>
+					<span className="min-w-0 truncate">
+						Ask the chat: <span className="font-medium">{liveQuery}</span>
+					</span>
+				</button>
+			) : null}
 			<div className="flex min-h-0 flex-1 flex-col">
 				<GlobalSearchTabsBar
 					showTabs={showTabs}
