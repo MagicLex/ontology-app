@@ -318,3 +318,68 @@ def test_the_embedding_model_a_job_loaded_is_released_before_its_project_copy(
         embedding_cpu.install(None)
 
     assert held_at_copy == [False]
+
+
+def test_a_job_publishes_again_the_graph_and_vectors_relate_1_4_0_wrote(
+    with_vectors: JobStore, embedder: FakeEmbedder, tmp_path: Path
+) -> None:
+    """The first job on the installed relate, before the app: both heads are
+    published again, readable, with nothing embedded again, and the project's
+    copy is built from the new graph generation."""
+    from auto_ontology.graph import reader
+    from auto_ontology.store import graph_schema, manifest
+    from auto_ontology.store.tests import support as store_support
+    from auto_ontology.store.writer import first_start
+
+    assert with_vectors.vectors is not None
+    vectors = with_vectors.vectors.lineage
+    # Generation 1 of each, as the first start on relate 1.4.0 published it.
+    for lineage, initialise in (
+        (with_vectors.lineage, graph_schema.initialise),
+        (vectors, schema.initialise),
+    ):
+        first_start(
+            lineage,
+            tmp_path / "first" / lineage.store,
+            initialise,
+            lease_name=with_vectors.lease_name,
+        )
+    old_graph = store_support.publish_as_written(
+        with_vectors.lineage,
+        store_support.RELATE_1_4 / "graph",
+        tmp_path / "old",
+        lease_name=with_vectors.lease_name,
+    )
+    old_vectors = store_support.publish_as_written(
+        vectors,
+        store_support.RELATE_1_4 / "vectors",
+        tmp_path / "old",
+        lease_name=with_vectors.lease_name,
+    )
+
+    with runtime.pipeline("ingest"):
+        pass
+
+    graph = _graph_head(with_vectors)
+    assert graph.generation == old_graph.generation + 1
+    assert history.row(graph.id)["parent_id"] == old_graph.id
+    assert history.head(VECTORS_STORE).generation == old_vectors.generation + 1
+    for head, root in (
+        (graph, with_vectors.lineage.files.root),  # type: ignore[attr-defined]
+        (history.head(VECTORS_STORE), vectors.files.root),  # type: ignore[attr-defined]
+    ):
+        directory = root / f"{CHECKPOINT_PREFIX}{head.id}"
+        assert manifest.verify(directory).relate_version == relate.__version__
+    published = _vectors_of(with_vectors)
+    assert published["graph"] == graph.id
+    assert len(published["vectors"]) == 24
+    assert embedder.calls == []
+    copy = reader.project_copy(
+        with_vectors.project_copies, store=with_vectors.lineage.store
+    )
+    assert copy.head == graph
+    assert store_support.opens_read_only(copy.path)
+
+    with runtime.pipeline("ingest"):
+        pass
+    assert _graph_head(with_vectors) == graph

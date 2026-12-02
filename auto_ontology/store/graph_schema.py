@@ -488,8 +488,8 @@ _ACCESS_STEPS = (
 #       the tags a rule applies, in the order they were picked
 #
 # A rule's labels are found through the tags it applies: its id is a property
-# of the ``TAGGED`` relationship, which relate 1.4.0 finds only by walking
-# every one of the type, while the tags lead to theirs.
+# of the ``TAGGED`` relationship, which relate 1.5.0, as 1.4.0, finds only by
+# walking every one of the type, while the tags lead to theirs.
 # ---------------------------------------------------------------------------
 
 TAG = "Tag"

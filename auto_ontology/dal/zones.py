@@ -422,19 +422,19 @@ def fetch_table_zones_map(
     found = set().union(*covering.values())
     if zone_ids is None:
         shown = sorted(found)
-        enabled_only = ""
     else:
         shown = sorted(found & set(zone_ids))
-        enabled_only = " AND z.enabled = true"
     zones = {
         zone["id"]: zone
         for zone in cypher.read_rows(
             "UNWIND $rows AS id\n"
-            # Not ``{id: id}`` beside a WHERE: relate 1.4.0 then scans the label.
-            f"MATCH (z:Zone) WHERE z.id = id{enabled_only}\n"
+            # The id by itself: beside another predicate relate 1.5.0, as
+            # 1.4.0, scans the label, so the enabled ones are kept here.
+            "MATCH (z:Zone) WHERE z.id = id\n"
             "RETURN z.id AS id, z.name AS name, z.color AS color, z.enabled AS enabled",
             shown,
         )
+        if zone_ids is None or zone["enabled"] is True
     }
 
     result: dict[str, list[dict[str, Any]]] = {}

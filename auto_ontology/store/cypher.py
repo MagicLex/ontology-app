@@ -239,8 +239,6 @@ def merge_node(
         lines.append(f"MATCH (p:{parent_label} {{id: $key.{parent_property}}})")
     lines += [
         f"MERGE (n:{model.label} {{{pattern}}})",
-        # One ON CREATE and one ON MATCH: relate 1.4.0 keeps only the last
-        # clause of each kind.
         "ON CREATE SET n += $create, n += $prov",
         "ON MATCH SET n += $update",
         _restamp("n", "_was_n"),

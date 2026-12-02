@@ -15,11 +15,13 @@ store root on HopsFS costs, and the rows that leave it out are what the app's
 own pod contributes.
 
 A second pass prints what a request that reads waits while writes go on. No
-read waits for a write's lock, and relate 1.4.0 holds the interpreter lock
-through every open and close, so that wait is the length of the opens and
-closes a write makes. The requests are due at a steady rate and each is
-timed from when it was due, so a stall counts for every request that fell
-into it and not for the one that happened to be running.
+read waits for a write's lock, and relate 1.5.0 gives up the interpreter lock
+while it opens and closes a store: during ten writes a read took 0.4 ms at the
+median and 0.6 ms at the 95th percentile, where on relate 1.4.0, which kept
+the lock, it waited the length of the opens and closes, 129 ms and 308 ms. The
+requests are due at a steady rate and each is timed from when it was due, so
+a stall counts for every request that fell into it and not for the one that
+happened to be running.
 """
 
 from __future__ import annotations

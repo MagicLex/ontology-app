@@ -352,7 +352,9 @@ class VectorsService:
         else:
             with self._open.exclusive():
                 self._reopen()
-        self._dirty_since = None
+        # A head an older relate wrote is published again as a changed one is
+        # (auto_ontology.store.upgrade).
+        self._dirty_since = time.monotonic() if self._writer.outdated else None
         built = self._store.state().graph
         served = self._graph.head
         self._epoch = served.epoch

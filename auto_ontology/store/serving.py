@@ -20,16 +20,19 @@ its transaction. A request pins one generation for all its calls
 that generation's handles and directory stay; they go when its last pin is
 released.
 
-What a read does wait for, with relate 1.4.0, is every open and close of a
-handle anywhere in the process: ``relate.connect`` and ``Connection.close``
-keep the interpreter lock for their whole length, which grows with the store,
-where ``execute`` gives it up. So a write makes as few of them as it can: it
-opens its candidate, closes it, and opens the closed candidate once
-read-only. That one handle is the count for the manifest, the proof that the
-checkpoint opens, and, once the history has accepted the write and the
-directory is renamed into ``accepted/``, the first reader of the new
-generation. A generation's other readers are opened when two requests first
-read it at once.
+An open and a close of a handle take time that grows with the store, so a
+write makes as few of them as it can: it opens its candidate, closes it, and
+opens the closed candidate once read-only. That one handle is the count for
+the manifest, the proof that the checkpoint opens, and, once the history has
+accepted the write and the directory is renamed into ``accepted/``, the first
+reader of the new generation. A generation's other readers are opened when two
+requests first read it at once. relate 1.5.0 gives up the interpreter lock
+while it opens and closes a store, so none of them holds up a read on another
+thread.
+
+**A head an older relate wrote** is published again before it is served
+(:mod:`~auto_ontology.store.upgrade`): every read here opens a generation
+read-only, which relate refuses for such a checkpoint.
 
 **A write** (:meth:`GraphService.writing`) holds the service's write mutex and
 the lease, works on a fresh copy of the accepted generation in one relate
@@ -72,7 +75,7 @@ from typing import Any, TypeVar
 import relate
 
 from auto_ontology.dal.types import new_id
-from auto_ontology.store import history, manifest
+from auto_ontology.store import history, manifest, upgrade
 from auto_ontology.store import lease as leases
 from auto_ontology.store import restore as restoring
 from auto_ontology.store.checkout import verify_copy
@@ -141,6 +144,10 @@ def _rows(
     db: relate.Connection, query: str, parameters: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
     return [dict(row) for row in db.execute(query, parameters)]
+
+
+def _outdated(installed: Installed) -> bool:
+    return upgrade.outdated(manifest.read(installed.path)[0])
 
 
 def _head_of(installed: Installed) -> Head:
@@ -443,7 +450,7 @@ class GraphService:
 
     Nothing is opened before :meth:`start`. The first start also sets
     ``RELATE_LOAD_THREADS=1`` in the process's environment unless it is set:
-    relate 1.4.0 otherwise loads a store on a pool of threads, 20 on a
+    relate 1.5.0 otherwise loads a store on a pool of threads, 20 on a
     machine of 20 cores, that stays after the open.
     """
 
@@ -521,9 +528,15 @@ class GraphService:
     def lineage(self) -> Lineage:
         return self._lineage
 
-    def start(self) -> Head:
+    def start(self, *, wait_seconds: float = WRITE_DEADLINE_SECONDS) -> Head:
         """Install the history's head, open the readers on it and start the
         head check; returns the generation served.
+
+        A head an older relate wrote is first published again, as the next
+        generation (:mod:`auto_ontology.store.upgrade`), under the lease,
+        which this waits ``wait_seconds`` for. Its holder, a job, publishes
+        it again itself as it checks the store out, and that generation is
+        served then.
 
         Deletes what an earlier process left under ``base``: its candidate,
         and every installed generation but the one served.
@@ -533,10 +546,13 @@ class GraphService:
         generation 1, and calling it is the caller's business),
         :class:`~auto_ontology.store.errors.HistoryMissingError`, a
         :class:`~auto_ontology.store.errors.CheckpointError` when the head's
-        copy does not verify, and
-        :class:`~auto_ontology.store.errors.UnknownCheckpointError`. None of
-        them leaves a thread or a handle behind. ``RuntimeError`` when the
-        service is running already.
+        copy does not verify,
+        :class:`~auto_ontology.store.errors.UnknownCheckpointError`,
+        :class:`~auto_ontology.store.errors.LeaseHeldError` when the lease is
+        still held at the deadline and the head is still one an older relate
+        wrote, and what :func:`~auto_ontology.store.publish.publish` raises.
+        None of them leaves a thread or a handle behind. ``RuntimeError`` when
+        the service is running already.
         """
         with self._write_mutex, self._advancing:
             if self._current is not None:
@@ -545,6 +561,8 @@ class GraphService:
             shutil.rmtree(self._candidates, ignore_errors=True)
             self._installer = Installer(self._lineage, self._base)
             installed = self._installer.install()
+            if _outdated(installed):
+                installed = self._publish_again(wait_seconds)
             self._installer.prune(list(self._lent))
             snapshot = self._open_installed(installed)
             self._writer = OwnerThread(f"{self._name}-writer", _stopped)
@@ -832,7 +850,55 @@ class GraphService:
                 return current
             return self._serve(self._installer.install(head))
 
+    def _publish_again(self, wait_seconds: float) -> Installed:
+        """Publish the head, which an older relate wrote, again as the next
+        generation once a writable open of a copy has adopted it, and install
+        that; returns the generation to serve. For :meth:`start`."""
+        try:
+            with leases.held(
+                self._lease_name,
+                self._holder,
+                wait_seconds=wait_seconds,
+                **self._lease_timings,
+            ) as lease:
+                head = history.head(self._lineage.store)
+                installed = self._installer.install(head)
+                document, _ = manifest.read(installed.path)
+                if not upgrade.outdated(document):
+                    return installed
+                candidate = self._candidates / new_checkpoint_id()
+                try:
+                    copy_tree(installed.path, candidate)
+                    verify_copy(self._lineage, head, candidate)
+                    upgrade.adopt(candidate)
+                    published = publish(
+                        self._lineage,
+                        lease,
+                        candidate,
+                        head,
+                        operation_id=new_id(),
+                        counts=document.counts,
+                        scratch=self._candidates,
+                    )
+                    logger.info(
+                        "Generation %d of the %s store was written by relate %s: "
+                        "published again as generation %d",
+                        head.generation,
+                        self._lineage.store,
+                        document.relate_version,
+                        published.generation,
+                    )
+                    return self._installer.install_local(published, candidate)
+                finally:
+                    shutil.rmtree(candidate, ignore_errors=True)
+        except LeaseHeldError:
+            installed = self._installer.install()
+            if _outdated(installed):
+                raise
+            return installed
+
     def _open_installed(self, installed: Installed) -> Snapshot:
+        upgrade.refuse(manifest.read(installed.path)[0])
         snapshot = Snapshot(installed.path, self._reader_count, self._name)
         try:
             snapshot.installed_as(installed)

@@ -22,7 +22,7 @@ import logging
 import shutil
 from pathlib import Path
 
-from auto_ontology.store import history, manifest
+from auto_ontology.store import history, manifest, upgrade
 from auto_ontology.store import lease as leases
 from auto_ontology.store.checkout import fetch_known, fetch_verified
 from auto_ontology.store.errors import (
@@ -134,7 +134,8 @@ def restore(
     directory for the staged copy. Under the lease the input is copied there,
     verified and registered; nothing is collected, here or before, so a
     retired input is still there to copy. The new generation's manifest and
-    row record where it came from.
+    row record where it came from. An input an older relate wrote is opened
+    writable once in its staged copy (:mod:`auto_ontology.store.upgrade`).
 
     With the new head accepted, :func:`mark_lost` runs under the same lease.
     If it fails the restore stands and the failure is logged: it can be run
@@ -169,6 +170,8 @@ def restore(
             else:
                 document = _stage_from_history(lineage, source, stage)
                 origin = f"checkpoint {document.checkpoint_id}"
+            if upgrade.outdated(document):
+                upgrade.adopt(stage)
             restored = publish(
                 lineage,
                 lease,

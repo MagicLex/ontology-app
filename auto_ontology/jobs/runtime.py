@@ -252,9 +252,11 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
     candidate gets the graph schema steps it lacks, which are published at
     once as a generation of their own: the block's points publish only what
     their steps changed (:func:`publish_changes`), and nothing else applies
-    the steps. A :meth:`Writer.reset
-    <auto_ontology.store.writer.Writer.reset>` in the block has to be followed
-    by :func:`~auto_ontology.store.graph_schema.migrate` again, which
+    the steps. A head of either store that an older relate wrote is
+    published again at once too (:mod:`auto_ontology.store.upgrade`). A
+    :meth:`Writer.reset <auto_ontology.store.writer.Writer.reset>` in the
+    block has to be followed by
+    :func:`~auto_ontology.store.graph_schema.migrate` again, which
     :meth:`Run.discard` does. The block publishes at its own points; what it
     has not published when it ends is discarded. However the block ends, the
     store's garbage is then collected under the lease and, once the lease is
@@ -314,8 +316,7 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
                         logger.info("Applied the graph schema steps %s", applied)
                     if vectors is not None:
                         vectors.check_out(job_writer.head)
-                    if applied:
-                        _publish_steps(job_writer, vectors, applied)
+                    _publish_check_out(job_writer, vectors, applied)
                     yield job_writer
             finally:
                 if vectors is not None:
@@ -337,17 +338,21 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
 _VECTORS = "vectors"
 
 
-def _publish_steps(
+def _publish_check_out(
     job_writer: Writer, vectors: JobVectors | None, applied: list[str]
 ) -> None:
-    head = job_writer.publish()
-    logger.info(
-        "Published the graph schema steps %s as generation %d",
-        applied,
-        head.generation,
-    )
-    if vectors is not None:
-        vectors.publish(head)
+    """Publish what the check-out changed: the graph schema steps
+    ``applied``, and a head an older relate wrote, of either store."""
+    what = [f"the graph schema steps {applied}"] if applied else []
+    if job_writer.outdated:
+        what.append("the head an older relate wrote")
+    if what:
+        head = job_writer.publish()
+        logger.info(
+            "Published %s as generation %d", " and ".join(what), head.generation
+        )
+    if vectors is not None and (what or vectors.writer.outdated):
+        vectors.publish(job_writer.head)
 
 
 def _job_vectors(store: JobStore, job_writer: Writer) -> JobVectors | None:

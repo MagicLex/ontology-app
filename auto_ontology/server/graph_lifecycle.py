@@ -53,7 +53,8 @@ from auto_ontology.vectors.serving import VectorsService
 
 logger = logging.getLogger(__name__)
 
-#: Seconds the first start waits for a job's lease.
+#: Seconds the first start, and the publication again of a head an older
+#: relate wrote, wait for a job's lease.
 FIRST_START_WAIT_SECONDS = 30.0
 
 
@@ -72,7 +73,9 @@ def open_service(
     wait_seconds: float = FIRST_START_WAIT_SECONDS,
 ) -> GraphService:
     """Start serving ``lineage`` from ``base``, publishing generation 1 first
-    when the history is at generation 0; returns the running service.
+    when the history is at generation 0, and the head again when an older
+    relate wrote it (:mod:`auto_ontology.store.upgrade`); returns the running
+    service. Each waits ``wait_seconds`` for a job's lease.
 
     Raises :class:`~auto_ontology.store.errors.LegacyStoreError` at
     generation 0 when ``legacy_store``, the earlier layout's ``relate.db``,
@@ -93,7 +96,7 @@ def open_service(
             wait_seconds=wait_seconds,
         )
     service = GraphService(lineage, base, holder=holder, lease_name=lease_name)
-    head = service.start()
+    head = service.start(wait_seconds=wait_seconds)
     logger.info("Serving generation %d of the %s store", head.generation, lineage.store)
     return service
 

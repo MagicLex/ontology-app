@@ -311,8 +311,7 @@ def _reading(service: GraphService, vectors: Any) -> _AsyncBlock:
     async def leave(error: BaseException | None) -> None:
         bound.close()
         # The last pin of a generation no longer served closes its handles,
-        # which holds the interpreter lock for a third of a second: not on the
-        # event loop.
+        # which blocks for as long as the closes take: not on the event loop.
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(pin.close)
 

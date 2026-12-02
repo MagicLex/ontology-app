@@ -422,9 +422,7 @@ def fetch_value_key_candidates(database_name: str) -> list[dict[str, Any]]:
     rows = cypher.read(
         "MATCH (a:ColumnAttribute)\n"
         "WITH a MATCH (c:Column)-[:HAS_ATTRIBUTE]->(a)\n"
-        # The filter in a WITH of its own: as the MATCH's WHERE, before the
-        # aggregation, relate 1.4.0 takes 65 ms here instead of 3.
-        "WITH c, a WHERE c.is_unique = true\n"
+        "WHERE c.is_unique = true\n"
         "WITH c, min(a.id) AS attribute_id\n"
         f"{_COLUMN_IN_DATABASE}"
         "RETURN attribute_id, c.id AS column_id,\n"

@@ -34,7 +34,7 @@ from pathlib import Path
 import relate
 
 from auto_ontology.hopsworks import config, ontology_store
-from auto_ontology.store import history, manifest
+from auto_ontology.store import history, manifest, upgrade
 from auto_ontology.store.allowlist import POLICY_VERSION
 from auto_ontology.store.errors import CheckpointCorruptError
 from auto_ontology.store.files import CHECKPOINT_PREFIX
@@ -103,7 +103,9 @@ def accepted(
     names no head, a :class:`~auto_ontology.store.errors.CheckpointError`
     when the directory or its manifest is missing or the manifest is not the
     accepted one, and :class:`~auto_ontology.store.errors.UnknownCheckpointError`
-    for a checkpoint this build cannot read.
+    for a checkpoint this build cannot read, an
+    :class:`~auto_ontology.store.errors.OutdatedCheckpointError` among them
+    until the app or a job has published again a head an older relate wrote.
     """
     head = _head(store)
     path = _named(store_root() if root is None else root, head.id)
@@ -114,6 +116,7 @@ def accepted(
             f"generation {head.generation}"
         )
     manifest.check_known(document, GRAPH_MODEL)
+    upgrade.refuse(document)
     return Checkpoint(path, head, head)
 
 
@@ -148,7 +151,9 @@ def project_copy(
     names no head, a :class:`~auto_ontology.store.errors.CheckpointError`
     when the copy's manifest is missing or names another generation, and
     :class:`~auto_ontology.store.errors.UnknownCheckpointError` for a copy
-    this build cannot read.
+    this build cannot read, an
+    :class:`~auto_ontology.store.errors.OutdatedCheckpointError` among them
+    for a copy an older relate built.
     """
     latest = _head(store)
     root = project_copy_root() if root is None else root
@@ -166,6 +171,7 @@ def project_copy(
                 f"under {POLICY_VERSION}"
             )
         manifest.check_known(document, GRAPH_MODEL)
+        upgrade.refuse(document)
         return Checkpoint(path, head, latest)
     raise GraphNotPublishedError(
         f"{root} holds no project copy of a generation the history accepted: "

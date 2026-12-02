@@ -39,8 +39,6 @@ guarantees. When you add or change a function:
      restamps only when a property changed, and keeps `gen`.
    - `write` and `write_rows` fill `$prov` from `cypher.stamp()`. Never set
      the five yourself and never call Cypher's `datetime()`.
-   - One `ON CREATE SET` and one `ON MATCH SET` per `MERGE`: relate 1.4.0
-     keeps only the last clause of each kind.
    - A path whose facts are not the binding's default source says so:
      `with provenance.source(Source.MODEL, model_name):` around a model call,
      `Source.FEATURE_GROUP` with the feature group around an ingest of it,
@@ -80,12 +78,16 @@ guarantees. When you add or change a function:
     `provenance.source` block; a call with no binding raises
     `GraphNotBoundError`, which nothing may take for an empty result.
 
-## What relate 1.4.0 does that you would not expect
+## What relate does that you would not expect
 
-Found while porting the catalog, governance and access groups from RonDB.
+Found on relate 1.4.0 while porting the catalog, governance and access groups
+from RonDB. Where a probe of its own shows it, each is so on 1.5.0 too: the
+two constraint conflicts, the `SET` items, the relationship index, the hub
+delete, the labelled end inside `EXISTS` and the projection through `WITH`.
 
-- `MATCH (z:Zone {id: id})` with `id` bound by `UNWIND` plans a label
-  scan; `MATCH (z:Zone) WHERE z.id = id` uses the index.
+- With `id` bound by `UNWIND`, `MATCH (z:Zone {id: id})` and
+  `MATCH (z:Zone) WHERE z.id = id` use the index only by themselves: beside
+  another predicate of the `WHERE` each plans a label scan.
 - An index on a relationship property is created and never used: a lookup
   walks every relationship of the type. Reach the far side through a node
   instead.
@@ -100,8 +102,9 @@ Found while porting the catalog, governance and access groups from RonDB.
 - A NOT NULL column of the SQL schema becomes an existence constraint in
   your step, and a fixture that makes your nodes must set those properties.
 - Deleting k relationships of one node that has about k of them is
-  quadratic: 0.4 s for 5,000, 4.7 s for 20,000, whatever the statement's
-  form. A hub delete (a rule's labels, a big tag) pays it.
+  quadratic: 0.2 s for 5,000, 3.5 s for 20,000 on 1.5.0 as on 1.4.0,
+  whatever the statement's form. A hub delete (a rule's labels, a big tag)
+  pays it.
 - A labelled far end inside `EXISTS {}` is planned as a scan of that label
   for every row. Start from the small side instead (the tag, the schema).
 - Projecting a node through `WITH n, expr` costs about as much as the scan;

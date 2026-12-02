@@ -76,7 +76,7 @@ def test_a_written_manifest_reads_back_and_verifies(
     }
     names = [entry.name for entry in document.files]
     assert names == sorted(names)
-    assert {".cypherlite.lock", "manifest.json", "wal/.cypherlite.writer"} < set(names)
+    assert {".relate.lock", "manifest.json", "wal/.relate.writer"} < set(names)
     # Counting opened the store read-only, which changed nothing in it.
     assert manifest.scan(directory) == document.files
 

@@ -55,7 +55,11 @@ EXEMPT_NAMES = {
     ".python-version",
     "next-env.d.ts",
 }
-EXEMPT_PREFIXES = ("auto_ontology/server/static/",)
+EXEMPT_PREFIXES = (
+    "auto_ontology/server/static/",
+    # Closed relate stores, which dev_tools/relate_1_4_checkpoints.py writes.
+    "auto_ontology/store/tests/fixtures/",
+)
 
 
 def _tracked_files() -> list[str]:

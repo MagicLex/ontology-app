@@ -23,6 +23,7 @@ Fork branch `HWORKS-3744`, upstream `v1.3.0` and `main` merged.
 - **Entity resolution.** Columns that name entities are proposed and certified in the app; resolve writes every spelling and the entity it names to online feature groups, and chat finds an entity by any of its spellings.
 - **Provenance** on every node and relationship: source, reference, time, who, generation.
 - **Compile progress** on the Semantic Compilation settings page: the stage, the tables done and the time running.
+- **relate 1.5.0, and the upgrade of a system built on 1.4.0.** relate 1.5.0 opens a store that 1.4.0 wrote read-only only after a writable open, and a checkpoint is never written again, so the first writer on 1.5.0 publishes the head of each store again with the same content (`store/upgrade.py`): the app before it serves, or a job right after its check-out. The app waits 30 s for a job's lease and then serves the head that job published, or does not start. A restore of a checkpoint 1.4.0 wrote publishes it the same way, the project's copy is built from the new generation, and a reader refuses a checkpoint 1.4.0 wrote with a message that names the upgrade, where relate's own message names a writable open, which would change an accepted checkpoint.
 - **Dashboard.** Members who may chat keep answers that ran a semantic query as tiles of one shared dashboard, each its chart or table, refreshed by running the query again through the semantic layer with no model call, and opened to show the query, its SQL and the conversation it came from. A result is checked against what reads personal data whenever it is shown: a tile whose query reads a column tagged PII since it ran loses its result.
 
 ### Benchmarks
@@ -85,10 +86,14 @@ Every read of the data-access layer at the reference size, 20 runs each after on
 | Access | 20 | 0.6 ms | 5.2 ms | `fetch_table_zones_map` as an admin, 15 ms |
 | Search | 30 | 71.7 ms | 144 ms | `fetch_global_search` matching 50,000 columns, 240 ms |
 
+On relate 1.5.0 every read passes its threshold too: two rounds on the same machine, each script on 1.4.0 and on 1.5.0 one after the other, with load average 1.3 to 6. Most medians move within the noise between rounds. Slower on 1.5.0 in both rounds: `fetch_column_attribute_columns_map` of 100, 4.3 to 11.9 ms (threshold 18 ms); `list_certified` of 300, 7.8 to 15.6 ms (29 ms); `fetch_attributes_of_pii_columns`, 11.3 to 18.8 ms (38 ms); `fetch_tags_map` of 1,000 columns, 10.4 to 16.3 ms (33 ms); `fetch_global_search` within a schema, 16.6 to 28.5 ms (54 ms). Faster: `fetch_term_table_pairs` of all, 13.9 to 7.5 ms. The vectors store, which keeps its vectors as strings, times the same on both (`vectors/tests/vectors_timing.py`).
+
 A read in the app's process takes 1.0 ms at the median with no write running (1.2 ms at the 95th percentile).
+
+During ten writes, a read in the app's process takes 0.4 ms at the median and 0.6 ms at the 95th percentile on relate 1.5.0, which gives up the interpreter lock while a store opens and closes; measured beside it on relate 1.4.0, which kept the lock, the read waited for the writes' opens and closes: 129 ms and 308 ms (`store/tests/serving_timing.py`).
 
 ### Known limits
 
-- Deleting the relationships of one node takes time quadratic in their number in relate 1.4.0: 20,000 take 3.2 s, against 0.74 s to create them.
-- Opening and closing a relate store holds Python's interpreter lock (relate issue 1017), so reads in the app's process stall while it publishes: during ten writes a read took 303 ms at the median and 620 ms at the 95th percentile, against 1.0 ms with no write.
+- Deleting the relationships of one node takes time quadratic in their number, in relate 1.5.0 as in 1.4.0: 20,000 take 3.2 s, against 0.74 s to create them; measured side by side with a plain Cypher delete, both take 3.3 to 3.7 s for 20,000 and 0.2 s for 5,000.
+- A system moves to relate 1.5.0 while none of its jobs runs: a job on relate 1.4.0 holds the lease and publishes checkpoints relate 1.5.0 does not open read-only, and relate 1.4.0, in a terminal or an environment cloned before the upgrade, does not open what relate 1.5.0 publishes.
 - Resolve lists a term's embedding keys by reading the vector feature group, which returns every embedding and at most 10,000 of them.

@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 import relate
 
@@ -17,6 +19,7 @@ from auto_ontology.store.files import FileStore, LocalFileStore
 from auto_ontology.store.lineage import Lineage
 
 if TYPE_CHECKING:
+    from auto_ontology.store.history import Head
     from auto_ontology.store.serving import GraphService
 
 SYSTEM = "sales-ontology"
@@ -32,6 +35,11 @@ NO_HEAD_CHECK = 3600.0
 #: Connections as the ``opened`` fixture records them: (directory name,
 #: read-only, connection).
 Opened = list[tuple[str, bool, relate.Connection]]
+
+#: The graph and the vectors of the wwi order desk as relate-db 1.4.0 wrote
+#: them, each a closed store with the ``publication.json`` it was published
+#: with (``dev_tools/relate_1_4_checkpoints.py``).
+RELATE_1_4 = Path(__file__).parent / "fixtures" / "relate-1.4.0"
 
 
 def lineage_at(
@@ -71,6 +79,54 @@ def tables(path: Path) -> list[str]:
         )
     finally:
         db.close()
+
+
+def publish_as_written(
+    lineage: Lineage,
+    checkpoint: Path,
+    scratch: Path,
+    *,
+    lease_name: str = "pipeline",
+) -> Head:
+    """Publish the closed store of ``checkpoint`` as the next generation of
+    ``lineage``, as the relate named in its ``publication.json`` published it,
+    with its counts. Nothing opens the store, which the installed relate may
+    refuse to open read-only."""
+    from auto_ontology.store import history, manifest
+    from auto_ontology.store import lease as leases
+    from auto_ontology.store.files import copy_tree
+    from auto_ontology.store.publish import publish
+
+    document, _ = manifest.read(checkpoint)
+    candidate = scratch / document.checkpoint_id
+    copy_tree(checkpoint, candidate)
+    (candidate / manifest.MANIFEST_NAME).unlink()
+    try:
+        with (
+            leases.held(lease_name, "written-by-an-older-relate", **QUICK) as lease,
+            mock.patch.object(relate, "__version__", document.relate_version),
+        ):
+            return publish(
+                lineage,
+                lease,
+                candidate,
+                history.head(lineage.store),
+                counts=document.counts,
+                scratch=scratch,
+                opened=True,
+            )
+    finally:
+        shutil.rmtree(candidate, ignore_errors=True)
+
+
+def opens_read_only(path: Path) -> bool:
+    """Whether the installed relate opens the closed store at ``path``
+    read-only."""
+    try:
+        relate.connect(str(path), read_only=True).close()
+    except relate.OperationalError:
+        return False
+    return True
 
 
 def wait_for(condition: Callable[[], bool], seconds: float = 30.0) -> None:

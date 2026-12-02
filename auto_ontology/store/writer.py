@@ -39,7 +39,7 @@ from typing import Any, TypeVar
 import relate
 
 from auto_ontology.dal.types import new_id
-from auto_ontology.store import history, legacy, manifest
+from auto_ontology.store import history, legacy, manifest, upgrade
 from auto_ontology.store import lease as leases
 from auto_ontology.store.checkout import CHECKOUT_SECONDS, checkout
 from auto_ontology.store.errors import CandidateDiscardedError, LegacyStoreError
@@ -193,6 +193,11 @@ class Writer:
         self.lease = lease
         self.head: Head | None = None
         self.operation_id = new_id()
+        #: Whether :attr:`head` was written by an older relate, which the
+        #: installed one opens read-only only once it is published again
+        #: (:mod:`auto_ontology.store.upgrade`). The candidate's writable open
+        #: has adopted it, so :meth:`publish` does that.
+        self.outdated = False
         self._candidates = base / _CANDIDATES
         self._checkout_seconds = checkout_seconds
         self._candidate: Path | None = None
@@ -280,6 +285,7 @@ class Writer:
                 self._discard()
                 raise
             self.operation_id = new_id()
+            self.outdated = False
             try:
                 self._on_owner(self._open)
             except Exception:
@@ -304,9 +310,11 @@ class Writer:
             # Everything there: also what a killed process left behind.
             shutil.rmtree(self._candidates, ignore_errors=True)
             target = self._candidates / new_checkpoint_id()
-            self.head = checkout(
+            found = checkout(
                 self.lineage, target, deadline_seconds=self._checkout_seconds
-            ).head
+            )
+            self.head = found.head
+            self.outdated = upgrade.outdated(found.manifest)
             self._candidate = target
             self.operation_id = new_id()
             self._on_owner(self._open)

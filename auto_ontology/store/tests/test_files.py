@@ -22,7 +22,7 @@ def closed_store(tmp_path: Path) -> Path:
     (source / "wal").mkdir(parents=True)
     (source / ".relate" / "schema").mkdir(parents=True)
     (source / "manifest.json").write_text('{"format_version": 5}')
-    (source / ".cypherlite.writer").write_bytes(b"")
+    (source / ".relate.writer").write_bytes(b"")
     (source / "wal" / "00000002.log").write_bytes(b"MDBWAL01")
     (source / ".relate" / "schema" / "schema.cypher").write_text("CREATE CONSTRAINT")
     return source

@@ -99,6 +99,12 @@ class UnknownCheckpointError(StoreError):
     a store format that this process does not know."""
 
 
+class OutdatedCheckpointError(UnknownCheckpointError):
+    """The checkpoint was written by an older relate, which the installed one
+    opens read-only only once it is published again
+    (:mod:`auto_ontology.store.upgrade`)."""
+
+
 class LegacyStoreError(StoreError):
     """The system directory holds the graph of the earlier layout, so the
     system has an ontology already and is not a new one."""
