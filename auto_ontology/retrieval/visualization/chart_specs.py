@@ -13,7 +13,7 @@ from typing import Any
 
 import pandas as pd
 
-from auto_ontology.retrieval.visualization.helpers import map_column
+from auto_ontology.retrieval.visualization.helpers import clean_and_convert, map_column
 from auto_ontology.retrieval.visualization.prompts import PlotRecommendation
 
 logger = logging.getLogger(__name__)
@@ -369,6 +369,70 @@ def recommendation_of(
         )
     except ValueError:
         return None
+
+
+def shown_rows(
+    spec: Mapping[str, Any], columns: Sequence[str] = ()
+) -> tuple[list[str], list[dict[str, Any]]] | None:
+    """The columns and rows ``spec``, a spec of :func:`build_chart_spec`,
+    draws: what a member was shown of a result that was charted.
+
+    A chart of several series gives a row per point and series, the series
+    under the one of ``columns`` that is neither axis, or ``series`` when
+    that cannot be told. A KPI card gives its one row, a figure as a number
+    when it reads as one. ``None`` when ``spec`` is no such spec.
+    """
+    if "type" not in spec:
+        kpis = spec.get("kpis")
+        if not isinstance(kpis, list) or not kpis:
+            return None
+        row: dict[str, Any] = {}
+        # The card's caption names the columns of the row that are no figure.
+        for part in str(spec.get("subtitle") or "").split(" · "):
+            name, found, value = part.partition(": ")
+            if found and name:
+                row[name] = clean_and_convert(value)
+        for kpi in kpis:
+            if isinstance(kpi, Mapping) and kpi.get("label") is not None:
+                value = kpi.get("value")
+                row[str(kpi["label"])] = (
+                    None
+                    if value == _format_kpi_value(None)
+                    else clean_and_convert(value)
+                )
+        return list(row), [row]
+    x_axis, y_axis, series, data = (
+        spec.get("x"),
+        spec.get("y") or {},
+        spec.get("series"),
+        spec.get("data"),
+    )
+    if not (
+        isinstance(x_axis, Mapping)
+        and isinstance(series, list)
+        and series
+        and all(isinstance(item, Mapping) and item.get("key") for item in series)
+        and isinstance(data, list)
+        and all(isinstance(item, Mapping) for item in data)
+    ):
+        return None
+    x = str(x_axis.get("key"))
+    if len(series) == 1:
+        y = str(series[0]["key"])
+        return [x, y], [{x: point.get(x), y: point.get(y)} for point in data]
+    label = y_axis.get("label") if isinstance(y_axis, Mapping) else None
+    y = map_column(label, list(columns)) or str(label or "value")
+    others = [column for column in columns if column not in (x, y)]
+    hue = others[0] if len(others) == 1 else "series"
+    return [x, hue, y], [
+        {
+            x: point.get(x),
+            hue: item.get("label") or item["key"],
+            y: point.get(item["key"]),
+        }
+        for point in data
+        for item in series
+    ]
 
 
 def generate_chart_specs(

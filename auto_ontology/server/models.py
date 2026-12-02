@@ -734,7 +734,10 @@ class SourceSemanticQuery(ApiModel):
     fits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no
     dimension or join for this; ``missing`` says what), ``information`` (an
     answer from the ontology itself), ``document`` (an answer from the
-    system's documents alone, HWORKS-3942) or ``refused``; ``request`` the query
+    system's documents alone, HWORKS-3942), ``redraw`` (an earlier result
+    shown again another way, from its rows), ``about_result`` (an answer
+    about an earlier result, from its rows), ``no_earlier_turn`` (nothing
+    earlier to refer to) or ``refused``; ``request`` the query
     (metrics, group-bys, filters, time range); ``sql`` what the gateway
     planned, the statement Trino ran; ``rows`` how many it returned, ``cut``
     whether the answer keeps fewer, ``truncated`` whether the gateway's cap
@@ -771,6 +774,11 @@ class SourceSemanticQuery(ApiModel):
     #: What the refusal of the question's data half said, when the answer
     #: says what the documents state beside why the data could not answer.
     refusal: str | None = None
+    #: The earlier turn of the conversation the answer is about or its
+    #: query was built from: ``turn`` (its number among the turns the plan
+    #: was shown), ``message_id`` and ``question``, the question its rows
+    #: answer.
+    refers_to: dict[str, Any] | None = None
 
 
 class SourceModels(ApiModel):

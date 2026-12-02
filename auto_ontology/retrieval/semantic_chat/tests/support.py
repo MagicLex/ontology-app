@@ -147,6 +147,8 @@ def reply(kind: str = "metric_query", **fields: Any) -> SemanticPlan:
         "missing": None,
         "answer": None,
         "counts": None,
+        "refers_to": None,
+        "chart": None,
         "explanation": "",
     }
     values.update(fields)
@@ -181,10 +183,10 @@ def chat(
     **options: Any,
 ) -> SemanticChat:
     options.setdefault("cite", None)
+    options.setdefault("write", None)
     return SemanticChat(
         open_project=lambda: Project(fake),
         ask=ask,
-        write=None,
         retriever=Retriever(search=search or (lambda question: [])),
         clock=clock or FakeClock(),
         today=lambda: "2026-12-01",

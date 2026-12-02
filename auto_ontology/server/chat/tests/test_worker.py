@@ -79,6 +79,7 @@ def _run_loop(
     configured: Callable[[], Any] | None = None,
     events: Callable[[], Iterator[dict[str, Any]]] = lambda: iter(()),
     custom_prompts: str = "",
+    history: list[dict[str, Any]] | None = None,
 ) -> Any:
     """Drive one ASK through ``_worker_loop`` and return the question the
     chat was handed, ``None`` when it was not asked.
@@ -123,7 +124,7 @@ def _run_loop(
         [
             (
                 worker_module._MSG_ASK,
-                ("q", [], evidence, read_personal, "meb10000", "c0nversation"),
+                ("q", history, evidence, read_personal, "meb10000", "c0nversation"),
             )
         ]
     )
@@ -142,6 +143,20 @@ def test_the_worker_hands_the_chat_the_question_and_who_asked_where(
         "",
     )
     assert (asked.asker, asked.conversation_id) == ("meb10000", "c0nversation")
+
+
+def test_the_worker_hands_the_chat_the_conversation(monkeypatch: MonkeyPatch) -> None:
+    earlier = {
+        "question": "How many orders are there by status?",
+        "response": "930 delivered.",
+        "sql_code": None,
+        "semantic_query": {"kind": "metric_query"},
+        "message_id": "m-1",
+        "shown": None,
+    }
+
+    assert _run_loop(monkeypatch, history=[earlier]).history == [earlier]
+    assert _run_loop(monkeypatch).history is None
 
 
 def test_worker_forwards_evidence_without_changing_question(

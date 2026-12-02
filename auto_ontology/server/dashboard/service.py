@@ -46,7 +46,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import re
 import threading
 import time
 from collections.abc import Collection, Iterator, Mapping, Sequence
@@ -75,6 +74,7 @@ from auto_ontology.retrieval.visualization.helpers import (
 )
 from auto_ontology.retrieval.visualization.prompts import PlotRecommendation
 from auto_ontology.server.chat import conversation_dal
+from auto_ontology.server.chat.helpers import chart_in
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,6 @@ RETRY_AFTER_SECONDS = 5
 TITLE_CHARS = 200
 
 _TILE_KINDS = (plan.METRIC_QUERY, plan.LISTING)
-_CHART_FENCE = re.compile(r"(?:^|\n)```chart\n(.*?)\n```", re.DOTALL)
 
 _slots = threading.BoundedSemaphore(REFRESHES)
 _tile_locks: dict[str, threading.Lock] = {}
@@ -468,14 +467,7 @@ def _chart_of(message: Mapping[str, Any]) -> dict[str, Any] | None:
     message chat keeps right after the answer."""
     if message.get("role") != "assistant" or message.get("semantic_query"):
         return None
-    fenced = _CHART_FENCE.search(str(message.get("content") or ""))
-    if fenced is None:
-        return None
-    try:
-        spec = json.loads(fenced.group(1))
-    except ValueError:
-        return None
-    return spec if isinstance(spec, dict) else None
+    return chart_in(str(message.get("content") or ""))
 
 
 # -- refreshing, renaming, removing -------------------------------------------

@@ -320,6 +320,7 @@ def _serve(
                 instructions=organization,
                 asker=user_id,
                 conversation_id=conversation_id,
+                history=conversation_history,
             )
             refused()
             for event in chat.stream(asked):
@@ -414,6 +415,9 @@ class PrewarmedWorker:
     ) -> None:
         """Ask *question*.
 
+        *conversation_history* is the conversation's earlier turns, as
+        :func:`~auto_ontology.server.chat.router.history_of` gives them;
+        ``None`` for a question asked outside a conversation.
         *evidence* is optional authoritative evidence kept separate from
         the question. *read_personal* is whether the asking member may read
         the values of columns tagged ``PII``, which the names in the
@@ -431,7 +435,7 @@ class PrewarmedWorker:
                 _MSG_ASK,
                 (
                     question,
-                    conversation_history or [],
+                    conversation_history,
                     evidence,
                     read_personal,
                     user_id,

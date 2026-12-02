@@ -98,6 +98,7 @@ from auto_ontology.server.chat.helpers import (
 )
 from auto_ontology.server.chat.conversation_dal import (
     ConversationAccessError,
+    ConversationTurn,
     create_stateless_analytics,
     persist_analytics_result,
     persist_assistant_result,
@@ -325,6 +326,33 @@ async def _watch_disconnect(http_request: Request, slot: _Slot) -> None:
         await asyncio.sleep(_DISCONNECT_POLL_S)
 
 
+def history_of(turns: list[ConversationTurn]) -> list[dict[str, Any]]:
+    """The conversation's earlier turns as the chat worker is handed them:
+    each question, answer, SQL and semantic query, the answer's message id,
+    and what the member was shown of its rows (``shown``: ``table`` or the
+    chart's type, with the columns, the rows and the chart's title)."""
+    return [
+        {
+            "question": turn.question,
+            "response": turn.response,
+            "sql_code": turn.sql_code,
+            "semantic_query": turn.semantic_query,
+            "message_id": turn.message_id,
+            "shown": (
+                {
+                    "shown": turn.shown.shown,
+                    "columns": list(turn.shown.columns),
+                    "rows": list(turn.shown.rows),
+                    "title": turn.shown.title,
+                }
+                if turn.shown is not None
+                else None
+            ),
+        }
+        for turn in turns
+    ]
+
+
 def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] | None:
     """Compute and persist Message 2 (chart, or the raw result table) for ``answer``.
 
@@ -332,7 +360,8 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     already gets — instead of depending on a browser tab staying around to
     ask for it. Returns the SSE event to buffer (so any live/reattached
     consumer renders it immediately), or ``None`` when there's nothing to
-    show (no executed result).
+    show (no executed result). An answer that shows an earlier result again
+    (``redrawn``) brings its chart, or none for a table, and asks no model.
     """
 
     # Stateless calls (no ``conversation_id``) have nowhere to persist a
@@ -346,7 +375,10 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
 
     charts: list[dict[str, Any]] | None = None
     llm = _non_reasoning_llm or _reasoning_llm
-    if llm is not None:
+    redrawn = answer.get("redrawn")
+    if isinstance(redrawn, dict):
+        charts = redrawn.get("charts") or None
+    elif llm is not None:
         try:
             if is_visualization_enabled():
                 charts = analyze_and_visualize(
@@ -609,6 +641,15 @@ async def chat_completions(
     under, which ``POST /api/dashboard/tiles`` takes to save the answer as a
     tile of the dashboard.
 
+    In a conversation the question is planned with its earlier turns: each
+    question, answer and query, and the rows the turn showed in its chart or
+    table. A request about what was shown runs no query: ``redraw`` shows an
+    earlier result again another way, streamed as the ``charts`` event with
+    no model call; ``about_result`` answers a question about it from its
+    rows and the served definitions; ``no_earlier_turn`` says that the
+    conversation has no earlier turn to refer to. Each, and a query built
+    from an earlier one, names that turn in ``semantic_query.refers_to``.
+
     A system whose ``ontology.yaml`` names documents also answers from them:
     a question the documents alone answer gets an answer with numbered
     citations (``semantic_query.kind`` ``document``), and a query's answer
@@ -683,7 +724,7 @@ async def chat_completions(
         displaced.cancelled.set()
         _release(displaced)
 
-    conversation_history: list[dict[str, Any]] = []
+    conversation_history: list[dict[str, Any]] | None = None
     if request.conversation_id is not None and user_id is not None:
         try:
             prepared = await asyncio.to_thread(
@@ -706,15 +747,7 @@ async def chat_completions(
             ) from exc
 
         slot.analytics_id = prepared.analytics_id
-        conversation_history = [
-            {
-                "question": turn.question,
-                "response": turn.response,
-                "sql_code": turn.sql_code,
-                "semantic_query": turn.semantic_query,
-            }
-            for turn in prepared.history
-        ]
+        conversation_history = history_of(prepared.history)
     elif user_id is not None:
         try:
             slot.analytics_id = await asyncio.to_thread(

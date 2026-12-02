@@ -8,6 +8,13 @@ D43): a metric query, a listing, "no metric fits" with a drafted metric,
 the messages that ask for it, and the check of its names against what the
 gateway listed (step 6).
 
+In a conversation the model is shown its earlier turns (:class:`Earlier`):
+each question, answer, query and the rows the turn showed. A change of an
+earlier query is planned from that query, and a reply about what was shown
+needs none: ``redraw`` shows an earlier result another way, ``about_result``
+answers a question about it, and ``no_earlier_turn`` says that a question
+which refers to an earlier answer has none to refer to.
+
 When the system's documents offer the question passages (HWORKS-3942 plan
 D8), the model is shown them and answers a :class:`DocumentPlan`: a sixth
 kind, ``document``, answered from the passages with citations, and a query
@@ -40,7 +47,24 @@ LISTING = "listing"
 NO_METRIC = "no_metric_fits"
 NO_DIMENSION = "no_dimension"
 INFORMATION = "information"
-KINDS = (METRIC_QUERY, LISTING, NO_METRIC, NO_DIMENSION, INFORMATION)
+#: An earlier turn's result shown another way, from its rows, with no query.
+REDRAW = "redraw"
+#: A question about an earlier turn's result, answered from its rows.
+ABOUT_RESULT = "about_result"
+#: A question that refers to an earlier turn of a conversation that has none.
+NO_EARLIER_TURN = "no_earlier_turn"
+#: The kinds of a reply about what an earlier turn showed.
+EARLIER_KINDS = (REDRAW, ABOUT_RESULT)
+KINDS = (
+    METRIC_QUERY,
+    LISTING,
+    NO_METRIC,
+    NO_DIMENSION,
+    INFORMATION,
+    REDRAW,
+    ABOUT_RESULT,
+    NO_EARLIER_TURN,
+)
 DOCUMENT = "document"
 #: The kinds of a question the documents offer passages.
 DOCUMENT_KINDS = (*KINDS, DOCUMENT)
@@ -62,6 +86,19 @@ OPERATORS = frozenset(
 )
 #: Characters of the user message, at most.
 PROMPT_LIMIT = 40_000
+#: The conversation as the plan is shown it: the turns the conversation's
+#: history keeps (its last five), each question clipped to
+#: :data:`CONTEXT_QUESTION_CHARS` characters, each answer to
+#: :data:`CONTEXT_ANSWER_CHARS`, each result to its columns and first
+#: :data:`CONTEXT_ROWS` rows, a value to :data:`CONTEXT_VALUE_CHARS`; and
+#: :data:`CONTEXT_CHARS` in all, the oldest turns left out first.
+CONTEXT_CHARS = 8_000
+CONTEXT_QUESTION_CHARS = 300
+CONTEXT_ANSWER_CHARS = 500
+CONTEXT_ROWS = 8
+CONTEXT_VALUE_CHARS = 60
+#: The chart types a redraw may ask for, ``table`` for the rows as a table.
+REDRAW_TYPES = ("bar", "hbar", "line", "area", "grouped-bar", "delta", "kpi", "table")
 _DESCRIPTION_CHARS = 160
 _LISTING_LIMIT = 80
 _TEMPLATE_NAME = re.compile(r"(?:Dimension|TimeDimension|Entity)\(\s*'([^']+)'")
@@ -88,10 +125,39 @@ metric cannot add a dimension.
 - information: a question about the ontology itself (what a term means, \
 which metrics or tables there are), answered in answer from the ontology \
 shown, with no query.
+- redraw: the question asks to see an earlier turn's result another way (a \
+chart, another chart type, a table) and that result's columns hold what it \
+asks for. No query. refers_to is that turn and chart says how: type one of \
+bar, hbar, line, area, grouped-bar, delta, kpi or table, and x, y and hue \
+columns of that result, or null to have them chosen: x the categories or \
+the time, y the numbers, whichever way the chart is drawn. When the result \
+lacks what is asked (it is not by month, say), write the query instead.
+- about_result: a question about an earlier turn's result or what it means \
+(which is largest, why one is lower, what a column counts). No query: it is \
+answered from that result's rows and the definitions. refers_to is that \
+turn; answer is null.
+- no_earlier_turn: the question refers to an earlier answer ("this", "it", \
+"graph this", "by month") and the conversation has no earlier turn.
+
+The conversation:
+- Its earlier turns are shown, numbered, each with the question, the answer, \
+the query and the result it showed. "Question as asked" is the member's own \
+words; "As a standalone question" is a rewrite of it for searching, which \
+may leave out or add something: plan from the question as asked and the \
+conversation.
+- A question that changes an earlier turn's query (by month, only 2025, top \
+5 instead, and for Georgia?) is a metric_query or a listing built from that \
+query: keep its metrics, group-bys, filters, time range and order, and \
+change only what the question changes. refers_to is that turn.
+- A question that asks something new is planned from nothing: it keeps no \
+metric, group-by, filter or time range of an earlier turn, and refers_to is \
+null.
 
 Names and values:
 - Use names exactly as listed; never make one up. A time group-by takes one \
-of its grains as a suffix, as metric_time__month.
+of its grains as a suffix, as metric_time__month. A period of the metric's \
+own time (by month, per year) is metric_time with that grain; another time \
+group-by only for another date the question names.
 - A group-by marked (entity) returns the key's ids, which name nothing to a \
 reader. For "which X" or "per X", group by a dimension of that entity that \
 names it (a name, code or label, as store__region__region_code rather than \
@@ -203,6 +269,16 @@ class DraftMetric(StrictLLMOutputModel):
     filter: str | None
 
 
+class ChartAsked(StrictLLMOutputModel):
+    """How a redraw shows an earlier result: a chart type of
+    :data:`REDRAW_TYPES` and its columns, ``None`` to have them chosen."""
+
+    type: str
+    x: str | None
+    y: str | None
+    hue: str | None
+
+
 class SemanticPlan(StrictLLMOutputModel):
     """The model's reply."""
 
@@ -223,6 +299,10 @@ class SemanticPlan(StrictLLMOutputModel):
     #: What a question that asks how many counts, as a Term names it;
     #: ``None`` for any other question.
     counts: str | None
+    #: The number of the earlier turn the reply is about or builds on.
+    refers_to: int | None
+    #: How a redraw shows the earlier result.
+    chart: ChartAsked | None
     explanation: str
 
 
@@ -275,6 +355,47 @@ class Personal:
         return bool(self.group_bys or self.entities)
 
 
+@dataclass(frozen=True)
+class Earlier:
+    """An earlier turn of the conversation: its number in the plan's prompt,
+    the question as asked, the answer's text, its kind and query, and the
+    result it showed: the columns and every row of the chart or table
+    (``shown`` says which; ``None`` when it showed none). ``withheld`` says
+    why the rows are neither shown to a model nor drawn again: they read
+    what is personal data now."""
+
+    number: int
+    question: str
+    answer: str
+    kind: str | None = None
+    request: QueryRequest | None = None
+    shown: str | None = None
+    columns: tuple[str, ...] = ()
+    rows: tuple[Mapping[str, Any], ...] = ()
+    #: The title of the chart it showed.
+    title: str | None = None
+    withheld: str | None = None
+    #: For a turn that showed an earlier turn's result again, the question
+    #: that result answers.
+    answers: str | None = None
+    #: The id the answer's message is kept under.
+    message_id: str | None = None
+
+    @property
+    def subject(self) -> str:
+        """The question the rows this turn showed answer."""
+        return self.answers or self.question
+
+    def reference(self) -> dict[str, Any]:
+        """What an answer that refers to this turn records of it: its number,
+        its answer's message id and the question its rows answer."""
+        return {
+            "turn": self.number,
+            "message_id": self.message_id,
+            "question": self.subject,
+        }
+
+
 @dataclass
 class Offer:
     """What one question is shown: names from the gateway, the rest from
@@ -300,6 +421,12 @@ class Offer:
     #: What the system's documents offer the question; ``None`` without
     #: documents or when they offer no passage.
     documents: Offered | None = None
+    #: The question in the member's own words, when ``question`` is its
+    #: standalone rewrite.
+    asked: str = ""
+    #: The earlier turns of the conversation, oldest first; ``None`` for a
+    #: question asked outside one.
+    conversation: Sequence[Earlier] | None = None
 
 
 def instructions(
@@ -362,15 +489,106 @@ def _table_text(table: Mapping[str, Any]) -> str | None:
     return f"{head}: {', '.join(columns)}"
 
 
+def request_text(request: QueryRequest) -> str:
+    """``request`` as compact JSON without its empty parts."""
+    shown = {
+        key: value
+        for key, value in request.record().items()
+        if value not in (None, [], {}) and not (key == "apply_group_by" and value)
+    }
+    return json.dumps(shown, default=str, ensure_ascii=False)
+
+
+_SHOWN = {
+    "table": "a table",
+    "kpi": "a figure",
+    "bar": "a bar chart",
+    "hbar": "a horizontal bar chart",
+    "line": "a line chart",
+    "area": "an area chart",
+    "grouped-bar": "a grouped bar chart",
+    "delta": "a chart of the changes",
+}
+
+
+def shown_as(shown: str) -> str:
+    """How a result shown as ``shown``, a chart type or ``table``, is
+    named in a sentence."""
+    return _SHOWN.get(shown, f"a {shown} chart")
+
+
+def _cell(value: Any) -> Any:
+    return _clip(value, CONTEXT_VALUE_CHARS) if isinstance(value, str) else value
+
+
+def _turn_text(turn: Earlier) -> str:
+    lines = [
+        f"Turn {turn.number}. Asked: {_clip(turn.question, CONTEXT_QUESTION_CHARS)}"
+    ]
+    if turn.answer:
+        lines.append(f"Answered: {_clip(turn.answer, CONTEXT_ANSWER_CHARS)}")
+    if turn.request is not None:
+        lines.append(f"Query ({turn.kind}): {request_text(turn.request)}")
+    elif turn.kind:
+        lines.append(f"Kind: {turn.kind}, no query")
+    if turn.withheld:
+        lines.append(f"Result: not shown here, {turn.withheld}")
+    elif turn.shown:
+        rows = turn.rows[:CONTEXT_ROWS]
+        lines.append(
+            f"Result shown as {shown_as(turn.shown)}: {len(turn.rows)} rows, columns "
+            f"{', '.join(turn.columns)}"
+            + (f"; the first {len(rows)}:" if len(rows) < len(turn.rows) else ":")
+        )
+        lines += [
+            "  "
+            + json.dumps(
+                {key: _cell(value) for key, value in row.items()},
+                default=str,
+                ensure_ascii=False,
+            )
+            for row in rows
+        ]
+    else:
+        lines.append("Result: no rows shown")
+    return "\n".join(lines)
+
+
+def conversation_part(turns: Sequence[Earlier]) -> str:
+    """The earlier turns as the plan's prompt shows them, within
+    :data:`CONTEXT_CHARS`: the newest turn always, clipped if it must be,
+    and the older ones while they fit."""
+    if not turns:
+        return "The conversation so far: none, this is its first question."
+    texts = [_turn_text(turn) for turn in turns]
+    budget = CONTEXT_CHARS
+    kept: list[str] = []
+    for text in reversed(texts):
+        if kept and len(text) + 2 > budget:
+            break
+        kept.append(text[:budget])
+        budget -= len(text) + 2
+    head = "The conversation so far, oldest first"
+    if len(kept) < len(texts):
+        head += f" (turns 1 to {len(texts) - len(kept)} left out for length)"
+    return f"{head}:\n" + "\n\n".join(reversed(kept))
+
+
 def messages(offer: Offer) -> list[BaseMessage]:
     """The messages that ask the strong model for a :class:`SemanticPlan`.
     Parts at the end are dropped until the user message fits
-    :data:`PROMPT_LIMIT`."""
+    :data:`PROMPT_LIMIT`; the conversation is bounded by itself
+    (:func:`conversation_part`)."""
     sets: dict[tuple[str, ...], str] = {}
-    lines = [
-        f"Today: {offer.today}" if offer.today else "",
-        f"Question: {offer.question}",
-    ]
+    lines = [f"Today: {offer.today}" if offer.today else ""]
+    if offer.conversation is None:
+        lines.append(f"Question: {offer.question}")
+    else:
+        asked = offer.asked or offer.question
+        lines += ["", conversation_part(offer.conversation), ""]
+        lines.append(f"Question as asked: {asked}")
+        if offer.question != asked:
+            lines.append(f"As a standalone question: {offer.question}")
     if offer.evidence:
         lines.append(f"Evidence: {offer.evidence}")
     if offer.instructions:

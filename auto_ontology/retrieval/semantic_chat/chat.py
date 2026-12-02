@@ -26,6 +26,17 @@ data half is refused (no metric fits, no dimension, a drafted metric or a
 query refused after the repairs) is answered with what they state and
 which part the data could not answer, and why.
 
+In a conversation the plan is shown its earlier turns (:mod:`.earlier`),
+and a reply about what one of them showed runs no query: a ``redraw``
+answer carries the turn's rows and ``redrawn``, the chart the router keeps
+as its chart message, or none for a table; an ``about_result`` answer is
+written from the turn's rows and the served definitions by the model that
+words answers, each figure it states checked against them; a question
+that refers to an earlier turn of a conversation that has none is told
+so (``no_earlier_turn``). Such an answer's ``semantic_query`` carries the
+earlier turn's request and ``refers_to``, which names that turn, as does
+a query's that the plan built from an earlier one.
+
 A question that asks how many is answered only by a count metric, or a
 drafted one, whose semantic model's rows are what the plan says it counts
 (``counts``): a count of something else is refused and repaired as a
@@ -56,7 +67,7 @@ from auto_ontology.hopsworks.semantic_project import (
     Project,
     QueryRequest,
 )
-from auto_ontology.retrieval.semantic_chat import citations, drafts, plan
+from auto_ontology.retrieval.semantic_chat import citations, drafts, earlier, plan
 from auto_ontology.retrieval.semantic_chat.documents import (
     DocumentRetriever,
     Offered,
@@ -72,11 +83,13 @@ logger = logging.getLogger(__name__)
 RETRIEVE = "semantic_retrieve"
 PLAN = "semantic_plan"
 QUERY = "semantic_query"
+EXPLAIN = "semantic_explain"
 #: Labels of the steps, for the UI.
 NODE_LABELS = {
     RETRIEVE: "Finding metrics and dimensions",
     PLAN: "Writing the semantic query",
     QUERY: "Running the semantic query",
+    EXPLAIN: "Answering from the result shown",
 }
 #: Repairs of a refused reply, at most (plan D42 step 6, D43 step 1).
 REPAIRS = 3
@@ -84,6 +97,10 @@ REPAIRS = 3
 MAX_ROWS = 1000
 #: Rows the answer's text is written from, at most.
 TEXT_ROWS = 30
+#: Metrics of the earlier queries of a conversation offered to the plan
+#: beside those retrieval found, at most: a change of a query is planned
+#: from it.
+EARLIER_METRICS = 4
 PENDING = "pending_confirmation"
 
 #: ``prompt -> text``: the model that writes an answer's text.
@@ -101,7 +118,11 @@ class Question:
     standalone one the follow-up rewrite made of it, the entity phase's
     anchors (``tbl``, ``col``, ``stored_value``, ``phrase``), the custom
     prompts and acronyms as one section, and who asked in which
-    conversation, which a drafted metric records."""
+    conversation, which a drafted metric records.
+
+    ``history`` is the conversation's earlier turns, oldest first, as the
+    router hands them over (:func:`~.earlier.turns` reads them); ``None``
+    for a question asked outside a conversation."""
 
     question: str
     processing_question: str = ""
@@ -110,6 +131,7 @@ class Question:
     instructions: str = ""
     asker: str | None = None
     conversation_id: str | None = None
+    history: Sequence[Mapping[str, Any]] | None = None
 
     @property
     def text(self) -> str:
@@ -249,6 +271,8 @@ class _Turn:
     retrieved: Retrieved
     #: What the documents offer the question; ``None`` without documents.
     offered: Offered | None = None
+    #: The conversation's earlier turns; ``None`` outside a conversation.
+    conversation: list[plan.Earlier] | None = None
 
 
 @dataclass
@@ -347,14 +371,29 @@ class SemanticChat:
             question.text, metrics, [anchor.group_by for anchor in anchors]
         )
         by_name = {metric.name: metric for metric in metrics}
-        shown = [by_name[name] for name in retrieved.metrics]
+        union = self.names.group_bys(project, build, None)
+        personal = self._personal(project, build, union)
+        conversation = (
+            earlier.turns(question.history, personal)
+            if question.history is not None
+            else None
+        )
+        named = list(retrieved.metrics)
+        wanted = set(retrieved.dimensions)
+        added = 0
+        for before in reversed(conversation or []):
+            if before.request is None or before.withheld:
+                continue
+            wanted |= set(before.request.group_by)
+            for name in before.request.metrics:
+                if name in by_name and name not in named and added < EARLIER_METRICS:
+                    named.append(name)
+                    added += 1
+        shown = [by_name[name] for name in named]
         group_bys = {
             metric.name: self.names.group_bys(project, build, metric.name)
             for metric in shown
         }
-        union = self.names.group_bys(project, build, None)
-        personal = self._personal(project, build, union)
-        wanted = set(retrieved.dimensions)
         listing = [g for g in union if g.name in wanted] or union
         offered = (
             self.documents.retrieve(
@@ -377,8 +416,12 @@ class SemanticChat:
             instructions=question.instructions,
             evidence=question.evidence,
             documents=offered or None,
+            asked=question.question.strip(),
+            conversation=conversation,
         )
-        return _Turn(project, build, offer, set(by_name), retrieved, offered)
+        return _Turn(
+            project, build, offer, set(by_name), retrieved, offered, conversation
+        )
 
     def _personal(
         self, project: Project, build: int, union: Sequence[Any]
@@ -486,6 +529,61 @@ class SemanticChat:
                 reason = f"{reply.kind!r} is not one of {', '.join(kinds)}"
             elif refused_draft is not None and _gives_up(reply):
                 break
+            elif (
+                reply.kind in (*plan.EARLIER_KINDS, plan.NO_EARLIER_TURN)
+                and not turn.conversation
+            ):
+                yield _step(PLAN, "end", "the conversation has no earlier turn")
+                yield self._result(
+                    turn,
+                    reply,
+                    kind=plan.NO_EARLIER_TURN,
+                    response=earlier.NOTHING_EARLIER,
+                )
+                return
+            elif reply.kind == plan.NO_EARLIER_TURN:
+                assert turn.conversation is not None
+                told = (
+                    f"The conversation has {len(turn.conversation)} earlier turns, "
+                    "so no_earlier_turn does not answer it. Answer again: about "
+                    "one of them, or a query."
+                )
+                reason = "the conversation has earlier turns"
+            elif reply.kind in plan.EARLIER_KINDS and (
+                (told := self._unreferred(turn, reply)) is not None
+            ):
+                reason = told
+            elif reply.kind in plan.EARLIER_KINDS:
+                assert turn.conversation is not None and reply.refers_to is not None
+                before = turn.conversation[reply.refers_to - 1]
+                if before.withheld:
+                    yield _step(PLAN, "end", f"turn {before.number} {before.withheld}")
+                    yield self._about_earlier(
+                        turn, reply, before, "refused", earlier.refused(before)
+                    )
+                    return
+                if reply.kind == plan.ABOUT_RESULT:
+                    yield _step(
+                        PLAN, "end", f"about the result of turn {before.number}"
+                    )
+                    yield from self._about(question, turn, reply, before)
+                    return
+                drawn = self._redraw(turn, reply, before)
+                if isinstance(drawn, dict):
+                    yield _step(
+                        PLAN,
+                        "end",
+                        f"drawn again from the rows of turn {before.number}",
+                    )
+                    yield drawn
+                    return
+                told = (
+                    f"Turn {before.number}'s result cannot be shown as asked: {drawn}.\n"
+                    "Answer again: a redraw with columns that result has, or a "
+                    f"metric_query built from turn {before.number}'s query that gives "
+                    "what is asked."
+                )
+                reason = drawn
             elif offered and reply.kind == plan.DOCUMENT:
                 assert isinstance(reply, plan.DocumentPlan)
                 reason = citations.check(reply.statements, offered, data=False)
@@ -662,6 +760,166 @@ class SemanticChat:
                 response = f"{unqueried.rstrip(' .')}. {response}"
         yield self._refused_data(
             question, turn, reply, with_documents, response=response, kind="refused"
+        )
+
+    # -- a reply about an earlier turn ---------------------------------------
+
+    def _unreferred(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
+        """What a reply about an earlier turn is told when it names none of
+        the conversation's turns, or asks to draw again one that showed no
+        rows; ``None`` when it names one it may be about."""
+        count = len(turn.conversation or ())
+        number = reply.refers_to
+        if number is None or not 1 <= number <= count:
+            return (
+                f"refers_to is {number}, and the conversation's turns are 1 to "
+                f"{count}. Answer again with the turn the question is about."
+            )
+        before = (turn.conversation or [])[number - 1]
+        if reply.kind == plan.REDRAW and not before.rows and not before.withheld:
+            return (
+                f"Turn {number} showed no rows to draw again. Answer again: a query "
+                "for what is asked, or another kind."
+            )
+        return None
+
+    def _reference(
+        self, turn: _Turn, reply: plan.SemanticPlan
+    ) -> dict[str, Any] | None:
+        """What an answer records of the earlier turn ``reply`` builds on."""
+        number = reply.refers_to
+        if not turn.conversation or number is None:
+            return None
+        if not 1 <= number <= len(turn.conversation):
+            return None
+        return turn.conversation[number - 1].reference()
+
+    def _about_earlier(
+        self,
+        turn: _Turn,
+        reply: plan.SemanticPlan,
+        before: plan.Earlier,
+        kind: str,
+        response: str,
+    ) -> dict[str, Any]:
+        """The result of a reply about ``before``: its query is ``before``'s,
+        and nothing ran."""
+        result = self._result(turn, reply, kind=kind, response=response)
+        record = result["answer"]["semantic_query"]
+        record["request"] = before.request.record() if before.request else None
+        record["refers_to"] = before.reference()
+        return result
+
+    def _redraw(
+        self, turn: _Turn, reply: plan.SemanticPlan, before: plan.Earlier
+    ) -> dict[str, Any] | str:
+        """The result that shows ``before``'s rows as ``reply`` asks, with no
+        query: its chart, or the rows as a table, which the router keeps as
+        the answer's chart message (``redrawn``). Otherwise why not, worded
+        to end a sentence."""
+        asked = reply.chart or plan.ChartAsked(type="bar", x=None, y=None, hue=None)
+        shown = asked.type.strip().lower()
+        if shown not in plan.REDRAW_TYPES:
+            return f"{asked.type} is none of {', '.join(plan.REDRAW_TYPES)}"
+        charts = None
+        if shown != "table":
+            spec = earlier.chart(before, asked.model_copy(update={"type": shown}))
+            if isinstance(spec, str):
+                return spec
+            charts = [spec]
+            shown = str(spec.get("type") or "kpi")
+        result = self._about_earlier(
+            turn, reply, before, plan.REDRAW, earlier.drawn(before, shown)
+        )
+        answer = result["answer"]
+        answer["semantic_query"]["rows"] = len(before.rows)
+        answer["sql_columns"] = list(before.columns)
+        answer["sql_response_from_db"] = [
+            json.dumps([dict(row) for row in before.rows], default=str)
+        ]
+        answer["redrawn"] = {"charts": charts}
+        return result
+
+    def _about(
+        self,
+        question: Question,
+        turn: _Turn,
+        reply: plan.SemanticPlan,
+        before: plan.Earlier,
+    ) -> Iterator[dict[str, Any]]:
+        """The answer to a question about ``before``'s result, from its rows
+        and the served definitions of what it names, written by the model
+        that words answers. Every figure it states is checked against them
+        (:func:`~.earlier.unstated`); one that is not there is repaired at
+        most :data:`REPAIRS` times, and then the answer is refused."""
+        yield _step(EXPLAIN, "start")
+        if self.write is None:
+            yield _step(EXPLAIN, "end", "no model words answers here")
+            yield self._about_earlier(
+                turn,
+                reply,
+                before,
+                "refused",
+                "I cannot answer this from the result shown: no model words answers here.",
+            )
+            return
+        defined = earlier.definitions(
+            before.request,
+            before.columns,
+            self.names.metrics(turn.project, turn.build),
+            self.names.group_bys(turn.project, turn.build, None),
+        )
+        prompt = earlier.explanation_prompt(
+            question.question,
+            question.text,
+            before,
+            defined,
+            turn.conversation or [],
+        )
+        allowed = [
+            *defined,
+            before.answer,
+            question.question,
+            question.text,
+            *(t.question for t in turn.conversation or []),
+            plan.request_text(before.request) if before.request else "",
+        ]
+        asked = prompt
+        reason = "the model gave no answer"
+        for attempt in range(REPAIRS + 1):
+            try:
+                text = self.write(asked).strip()
+            except Exception as error:
+                logger.warning("Could not answer from the result shown", exc_info=True)
+                reason = f"the model failed: {error}"
+                break
+            if not text:
+                continue
+            missing = earlier.unstated(text, before.rows, allowed)
+            if not missing:
+                yield _step(EXPLAIN, "end", f"from the {len(before.rows)} rows shown")
+                yield self._about_earlier(turn, reply, before, plan.ABOUT_RESULT, text)
+                return
+            reason = (
+                f"it states {', '.join(missing)}, which neither the rows nor the "
+                "definitions hold"
+            )
+            if attempt < REPAIRS:
+                logger.info(
+                    "Answer from the result shown, repair %d: %s", attempt + 1, reason
+                )
+                asked = (
+                    f"{prompt}\n\nYour answer was:\n{text}\n\nIt states figures that "
+                    f"neither the rows nor the definitions hold: {', '.join(missing)}. "
+                    "Answer again, stating only figures they hold."
+                )
+        yield _step(EXPLAIN, "end", f"refused: {reason}")
+        yield self._about_earlier(
+            turn,
+            reply,
+            before,
+            "refused",
+            f"I could not answer this from the result shown: {reason}.",
         )
 
     def _refused(
@@ -847,6 +1105,7 @@ class SemanticChat:
     ) -> Iterator[dict[str, Any]]:
         record = self.record(turn.project, turn.build, reply.kind, request, planned)
         record["explanation"] = reply.explanation or None
+        record["refers_to"] = self._reference(turn, reply)
         offered = turn.offer.documents
         used: list[OfferedItem] = []
         if offered and isinstance(reply, plan.DocumentPlan):
@@ -1006,6 +1265,7 @@ class SemanticChat:
             "missing": None,
             "explanation": None,
             "draft": None,
+            "refers_to": None,
         }
 
     def answer_of(

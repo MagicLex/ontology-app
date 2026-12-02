@@ -4,6 +4,8 @@
 
 """Unit tests for shaping persisted messages into safe agent context."""
 
+import json
+
 from auto_ontology.server.chat.conversation_dal import _rows_to_history
 
 
@@ -87,3 +89,65 @@ def test_one_large_turn_is_bounded() -> None:
 
     turn = history[0]
     assert len(turn.question) + len(turn.response) + len(turn.sql_code or "") <= 12_000
+
+
+def _answer(content: str, request: dict, message_id: str) -> dict:
+    return {
+        **_row("assistant", content),
+        "id": message_id,
+        "semantic_query": {"kind": "metric_query", "request": request, "rows": 2},
+    }
+
+
+BY_STATUS = {"metrics": ["order_count"], "group_by": ["order__status"]}
+
+
+def test_a_turn_keeps_its_message_id_and_the_table_it_showed() -> None:
+    rows = '[{"order__status": "Delivered", "order_count": 930}, {"order__status": "Shipped", "order_count": 300}]'
+    history = _rows_to_history(
+        [
+            _row("user", "How many orders by status?"),
+            _answer("930 delivered, 300 shipped.", BY_STATUS, "m-1"),
+            _row("assistant", "", sql_response=rows),
+        ]
+    )
+
+    [turn] = history
+    assert turn.message_id == "m-1"
+    assert turn.semantic_query == {"kind": "metric_query", "request": BY_STATUS}
+    assert turn.shown is not None
+    assert turn.shown.shown == "table"
+    assert turn.shown.columns == ("order__status", "order_count")
+    assert turn.shown.rows[0] == {"order__status": "Delivered", "order_count": 930}
+
+
+def test_a_turn_keeps_the_rows_its_chart_drew() -> None:
+    spec = {
+        "type": "bar",
+        "title": "Orders by status",
+        "x": {"key": "order__status", "label": "order__status"},
+        "y": {"label": "order_count", "format": "compact"},
+        "series": [{"key": "order_count", "label": "order_count", "color": "green"}],
+        "data": [
+            {"order__status": "Delivered", "order_count": 930},
+            {"order__status": "Shipped", "order_count": 300},
+        ],
+    }
+    history = _rows_to_history(
+        [
+            _row("user", "How many orders by status?"),
+            _answer("930 delivered, 300 shipped.", BY_STATUS, "m-1"),
+            _row("assistant", f"```chart\n{json.dumps(spec)}\n```"),
+            _row("user", "What is a sales order?"),
+            {**_row("assistant", "An order."), "id": "m-2"},
+        ]
+    )
+
+    first, second = history
+    assert first.shown is not None
+    assert (first.shown.shown, first.shown.title) == ("bar", "Orders by status")
+    assert first.shown.rows == (
+        {"order__status": "Delivered", "order_count": 930},
+        {"order__status": "Shipped", "order_count": 300},
+    )
+    assert (second.message_id, second.shown) == ("m-2", None)

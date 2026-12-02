@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ __all__ = [
     "NODE_LABELS",
     "ChatRequest",
     "build_result_message",
+    "chart_in",
     "charts_to_fenced_content",
     "stringify_sql_response",
 ]
@@ -73,6 +75,22 @@ def stringify_sql_response(value: Any) -> str | None:
 def charts_to_fenced_content(charts: list[dict[str, Any]]) -> str:
     """Embed each chart spec in a ```chart fenced block the UI knows to render."""
     return "\n\n".join(f"```chart\n{json.dumps(spec)}\n```" for spec in charts)
+
+
+_CHART_FENCE = re.compile(r"(?:^|\n)```chart\n(.*?)\n```", re.DOTALL)
+
+
+def chart_in(content: str) -> dict[str, Any] | None:
+    """The first chart spec ``content`` fences, as
+    :func:`charts_to_fenced_content` writes it; ``None`` without one."""
+    fenced = _CHART_FENCE.search(content)
+    if fenced is None:
+        return None
+    try:
+        spec = json.loads(fenced.group(1))
+    except ValueError:
+        return None
+    return spec if isinstance(spec, dict) else None
 
 
 def build_result_message(
