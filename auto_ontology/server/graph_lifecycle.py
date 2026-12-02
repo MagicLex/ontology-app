@@ -12,15 +12,19 @@ ontology is in RonDB tables: then it refuses to start
 deleted and built again. It never starts empty over an old ontology.
 
 While it serves, the app keeps the project's copy of the graph
-(:class:`~auto_ontology.store.project_copy.Follower`), and at its start it
-makes up the reset of a source removal whose job start was lost.
+(:class:`~auto_ontology.store.project_copy.Follower`).
 
 Beside the graph it keeps the vectors (plan D17): at generation 0 of the
 vectors lineage it publishes generation 1, the empty store with the vectors
 schema, and then serves them from a candidate of its own
 (:class:`~auto_ontology.vectors.serving.VectorsService`), which its chat
 workers search over a local socket
-(:class:`~auto_ontology.vectors.remote.VectorsServer`).
+(:class:`~auto_ontology.vectors.remote.VectorsServer`), and embed with its
+model over the same socket in ``embedding.mode: cpu``.
+
+Once a minute it looks at the build the semantic layer serves, and the graph
+mirrors one it has not seen (:class:`~auto_ontology.hopsworks.semantic_mirror.SemanticWatch`,
+plan D41).
 """
 
 from __future__ import annotations
@@ -31,6 +35,9 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from auto_ontology.hopsworks import embedding_cpu
+from auto_ontology.hopsworks.semantic_mirror import SemanticWatch
+from auto_ontology.hopsworks.semantic_project import Project
 from auto_ontology.store import context, graph_schema, history, project_copy
 from auto_ontology.store.allowlist import ALLOWLIST
 from auto_ontology.store.lease import PIPELINE_LEASE
@@ -168,7 +175,7 @@ def start(app: FastAPI) -> None:
         holder=holder,
     )
     app.state.vectors = vectors
-    server = VectorsServer(vectors, space)
+    server = VectorsServer(vectors, space, embed=embedding_cpu.encode)
     server.start()
     app.state.vectors_server = server
     graph_binding.install(
@@ -185,36 +192,25 @@ def start(app: FastAPI) -> None:
     )
     follower.start()
     app.state.project_copy = follower
-    sweep_pending_removals(service)
+    watch = SemanticWatch(
+        _semantic_project, lambda: context.writing(service, vectors=vectors)
+    )
+    watch.start()
+    app.state.semantic_watch = watch
 
 
-def sweep_pending_removals(service: GraphService) -> None:
-    """Start the reset job when the generation ``service`` serves has a
-    database pending removal (:func:`auto_ontology.connectors.sources.pending_removals`):
-    a removal whose job start was lost with the process that accepted it, or
-    skipped because a reset was running. The job removes every pending one.
-    Never raises: a failure is logged, and the next ingest does the removal.
-    """
-    from auto_ontology.connectors.sources import pending_removals
-    from auto_ontology.server.ingestion import proxy
+def _semantic_project() -> Project | None:
+    from auto_ontology.hopsworks.semantic_publish import system_project
 
-    try:
-        with context.reading(service):
-            pending = pending_removals()
-    except Exception:
-        logger.exception("Could not read the databases pending removal")
-        return
-    if pending:
-        logger.info(
-            "Databases pending removal: %s; starting the reset job",
-            ", ".join(database["name"] for database in pending),
-        )
-        proxy.trigger_reset(pending[0]["name"])
+    return system_project()
 
 
 def stop(app: FastAPI) -> None:
     """Stop ``app``'s vectors, publishing what they hold unpublished, and its
     graph service, once the project's copy of what it serves is built."""
+    watch = getattr(app.state, "semantic_watch", None)
+    if watch is not None:
+        watch.stop()
     follower = getattr(app.state, "project_copy", None)
     if follower is not None:
         follower.stop()

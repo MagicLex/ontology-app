@@ -12,14 +12,14 @@ appear after a failure.
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from typing import Any
 
+import pandas as pd
 import pytest
 
-
-class _Connector:
-    def __init__(self, name: str) -> None:
-        self.database_name = name
+#: The sources stage's outcome for a source: its schema is what is logged.
+_OUTCOME = SimpleNamespace(schema="sales_mysql")
 
 
 def _messages(caplog: pytest.LogCaptureFixture) -> str:
@@ -48,77 +48,73 @@ def _stub_rules(monkeypatch: pytest.MonkeyPatch, rules: Any = None) -> list[bool
 
 
 # --------------------------------------------------------------------------
-# run_ingest
+# run_feature_group_ingest
 # --------------------------------------------------------------------------
+
+
+def _frames(tables: int, columns: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return pd.DataFrame({"id": range(tables)}), pd.DataFrame({"id": range(columns)})
 
 
 @pytest.fixture
 def _stub_ingest(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Neutralise everything run_ingest touches except the logging."""
+    """Neutralise everything the ingest touches except the logging."""
     import auto_ontology.ingestion_service.ingest as mod
 
-    monkeypatch.setattr(mod, "ingest_catalog", lambda c: ([1, 2, 3], [1, 2]))
+    monkeypatch.setattr(mod, "ingest_schema", lambda database, outcome: _frames(3, 2))
     monkeypatch.setattr(mod, "is_pii_detection_enabled", lambda: True)
     monkeypatch.setattr(mod, "detect_and_tag_pii", lambda columns: None)
     monkeypatch.setattr(mod, "run_pii_propagation", lambda label: None)
     monkeypatch.setattr(mod.bound_vectors, "refresh_database", lambda name: None)
 
 
-def test_run_ingest_logs_success_with_counts(
+def _ingest() -> None:
+    from auto_ontology.ingestion_service.ingest import run_feature_group_ingest
+
+    run_feature_group_ingest("shop", _OUTCOME)
+
+
+def test_the_ingest_logs_success_with_counts(
     _stub_ingest: None, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from auto_ontology.ingestion_service.ingest import run_ingest
-
     with caplog.at_level(logging.INFO):
-        run_ingest(_Connector("pagila"))
+        _ingest()
 
     text = _messages(caplog)
-    assert "Data ingestion started for database pagila" in text
-    assert "Data ingestion finished successfully for database pagila" in text
+    assert "Data ingestion started for source sales_mysql" in text
+    assert "Data ingestion finished successfully for source sales_mysql" in text
     # The counts come from the catalog frames, not from the embed step.
-    assert "3 table(s), 2 column(s)" in text
+    assert "3 feature group(s), 2 feature(s)" in text
 
 
-def test_run_ingest_logs_what_the_vectors_refresh_did(
-    _stub_ingest: None, caplog: pytest.LogCaptureFixture
-) -> None:
-    """An empty embed result used to log nothing at all."""
-    from auto_ontology.ingestion_service.ingest import run_ingest
-
-    with caplog.at_level(logging.INFO):
-        run_ingest(_Connector("pagila"))
-
-    assert "Vectors of database pagila: None" in _messages(caplog)
-
-
-def test_run_ingest_logs_no_success_when_extraction_raises(
+def test_the_ingest_logs_no_success_when_the_write_raises(
     _stub_ingest: None,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import auto_ontology.ingestion_service.ingest as mod
 
-    def _boom(connector: Any) -> Any:
-        raise RuntimeError("catalog extraction failed")
+    def _boom(database: str, outcome: Any) -> Any:
+        raise RuntimeError("catalog write failed")
 
-    monkeypatch.setattr(mod, "ingest_catalog", _boom)
+    monkeypatch.setattr(mod, "ingest_schema", _boom)
 
     with caplog.at_level(logging.INFO), pytest.raises(RuntimeError):
-        mod.run_ingest(_Connector("pagila"))
+        _ingest()
 
     assert "finished successfully" not in _messages(caplog)
 
 
-def test_run_ingest_tags_persisted_columns_before_embedding(
+def test_the_ingest_tags_persisted_columns_before_embedding(
     _stub_ingest: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import auto_ontology.ingestion_service.ingest as mod
 
     order: list[str] = []
 
-    def ingest(_connector: Any) -> tuple[list[int], list[int]]:
+    def ingest(_database: str, _outcome: Any) -> tuple[pd.DataFrame, pd.DataFrame]:
         order.append("catalog")
-        return [1], [2]
+        return _frames(1, 1)
 
     def detect(_columns: Any) -> None:
         order.append("pii")
@@ -129,12 +125,12 @@ def test_run_ingest_tags_persisted_columns_before_embedding(
     def propagate(_label: str) -> None:
         order.append("propagate")
 
-    monkeypatch.setattr(mod, "ingest_catalog", ingest)
+    monkeypatch.setattr(mod, "ingest_schema", ingest)
     monkeypatch.setattr(mod, "detect_and_tag_pii", detect)
     monkeypatch.setattr(mod, "run_pii_propagation", propagate)
     monkeypatch.setattr(mod.bound_vectors, "refresh_database", refresh_database)
 
-    mod.run_ingest(_Connector("pagila"))
+    _ingest()
 
     assert order == ["catalog", "pii", "propagate", "embedding"]
 
@@ -152,9 +148,9 @@ def test_detection_failure_still_propagates_pii_to_attributes(
     monkeypatch.setattr(mod, "detect_and_tag_pii", fail)
     monkeypatch.setattr(mod, "run_pii_propagation", propagated.append)
 
-    mod.run_ingest(_Connector("pagila"))
+    _ingest()
 
-    assert propagated == ["pagila"]
+    assert propagated == ["shop"]
 
 
 def test_propagation_failure_is_contained(
@@ -173,7 +169,7 @@ def test_propagation_failure_is_contained(
     assert "could not propagate PII tags to attributes" in _messages(caplog)
 
 
-def test_run_ingest_skips_pii_when_disabled(
+def test_the_ingest_skips_pii_when_disabled(
     _stub_ingest: None,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -190,12 +186,11 @@ def test_run_ingest_skips_pii_when_disabled(
     )
 
     with caplog.at_level(logging.INFO):
-        mod.run_ingest(_Connector("pagila"))
+        _ingest()
 
     assert pii_runs == []
-    assert "PII detection skipped for database pagila" in _messages(caplog)
-    assert "Data ingestion finished successfully for database pagila" in _messages(
-        caplog
+    assert "Data ingestion finished successfully for source sales_mysql" in (
+        _messages(caplog)
     )
 
 
@@ -212,9 +207,9 @@ def test_pii_failure_does_not_fail_catalog_ingestion(
     monkeypatch.setattr(mod, "detect_and_tag_pii", fail)
 
     with caplog.at_level(logging.INFO):
-        mod.run_ingest(_Connector("pagila"))
+        _ingest()
 
     text = _messages(caplog)
-    assert "PII detection failed for database pagila" in text
+    assert "PII detection failed for database shop" in text
     assert "Unprocessed columns will be retried on the next ingest" in text
-    assert "Data ingestion finished successfully for database pagila" in text
+    assert "Data ingestion finished successfully for source sales_mysql" in text

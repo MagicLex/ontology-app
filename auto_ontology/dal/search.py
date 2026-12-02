@@ -15,8 +15,9 @@ give the reasons. In short:
 * **Synonyms match whole words.** A Term is also a hit when one of its
   synonyms holds every synonym token as a whole word.
 * **What is shown is what has a page.** A Term is a hit only when it is
-  ``semantic`` and a Table represents it; an attribute only when it is a
-  property of such a Term.
+  ``semantic`` and a Table represents it, or a document made it and nobody
+  rejected it; an attribute only when it is a property of a ``semantic``
+  Term a Table represents.
 * **The filters.** Object types (``View`` is a Table whose ``table_type`` is a
   view's), tags (any of the tag ids, or, with *include_untagged*, no tag at
   all; a label that cannot carry a tag is untagged), and data (database and
@@ -45,12 +46,12 @@ from typing import Any
 from auto_ontology.catalog.constants import Labels, TableTypes
 from auto_ontology.semantic.constants import (
     LABEL_COLUMN_ATTRIBUTE,
-    LABEL_PQL_ANALYSIS,
-    LABEL_SQL_ATTRIBUTE,
     LABEL_TERM,
     SEMANTIC_SOURCE,
 )
+from auto_ontology.dal.terms import in_glossary
 from auto_ontology.store import cypher
+from auto_ontology.store.graph_schema import DOCUMENT_SOURCE
 
 #: The most hits one list call returns. The count is uncapped.
 LIST_LIMIT = 200
@@ -71,8 +72,6 @@ _SEARCH_LABELS = (
     Labels.CUSTOM_ANALYSIS,
     LABEL_TERM,
     LABEL_COLUMN_ATTRIBUTE,
-    LABEL_SQL_ATTRIBUTE,
-    LABEL_PQL_ANALYSIS,
     LABEL_TAG,
 )
 
@@ -90,14 +89,13 @@ _TAGGABLE = frozenset(
         Labels.TABLE,
         Labels.COLUMN,
         LABEL_COLUMN_ATTRIBUTE,
-        LABEL_SQL_ATTRIBUTE,
     }
 )
 
 #: Labels that live under a schema, which the data filter keeps.
 _UNDER_A_SCHEMA = frozenset({Labels.TABLE, Labels.COLUMN})
 
-_ATTRIBUTES = frozenset({LABEL_COLUMN_ATTRIBUTE, LABEL_SQL_ATTRIBUTE})
+_ATTRIBUTES = frozenset({LABEL_COLUMN_ATTRIBUTE})
 
 # Punctuation that separates tokens. `_` is absent: it belongs to identifiers.
 _SEPARATORS = (
@@ -267,8 +265,11 @@ _SYNONYM_MATCH = (
     "any(synonym IN coalesce(n.synonyms, []) WHERE "
     "all(pattern IN $synonym_patterns WHERE toLower(synonym) =~ pattern))"
 )
+#: A Term a table represents, or one a document made that nobody rejected
+#: (HWORKS-3942).
 _TERM_VISIBLE = (
-    f"n.source = '{SEMANTIC_SOURCE}' AND EXISTS {{ MATCH ()-[:REPRESENTS]->(n) }}"
+    f"((n.source = '{SEMANTIC_SOURCE}' AND EXISTS {{ MATCH ()-[:REPRESENTS]->(n) }})"
+    f" OR (n.source = '{DOCUMENT_SOURCE}' AND coalesce(n.state, '') <> 'rejected'))"
 )
 _ATTRIBUTE_VISIBLE = (
     "EXISTS { MATCH (n)-[:PROPERTY_OF]->(m)\n"
@@ -451,7 +452,8 @@ def _details(label: str) -> str:
         f"  {_TERM_CERTIFIED if term else 'null'} AS certified,\n"
         f"  {'coalesce(n.certified, false)' if label in _ATTRIBUTES else 'null'}"
         " AS certified_flag,\n"
-        f"  {'n.synonyms' if term else 'null'} AS synonyms"
+        f"  {'n.synonyms' if term else 'null'} AS synonyms,\n"
+        f"  {in_glossary('n') if term else 'null'} AS glossary"
     )
 
 
@@ -515,7 +517,7 @@ def _breadcrumbs(ids_by_label: dict[str, list[str]]) -> dict[str, list[dict]]:
                 for crumb in (_crumb(row, prefix, kind) for prefix, kind in hops)
                 if crumb is not None
             ]
-    for label in (LABEL_COLUMN_ATTRIBUTE, LABEL_SQL_ATTRIBUTE):
+    for label in (LABEL_COLUMN_ATTRIBUTE,):
         for row in cypher.read_rows(
             "UNWIND $rows AS id\n"
             f"MATCH (a:{label} {{id: id}})\n"
@@ -555,6 +557,7 @@ def _with_breadcrumbs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "certified": certified,
                 "breadcrumbs": crumbs.get(row["id"], []),
                 "synonyms": row["synonyms"] or [],
+                "glossary": row["glossary"],
             }
         )
     return out

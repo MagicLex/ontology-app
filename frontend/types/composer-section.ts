@@ -17,7 +17,6 @@ export type ComposerTextCardSection = {
 	title: string;
 	body: string;
 	editable?: boolean;
-	suggestable?: boolean;
 	/** When set, renders a certification badge (view) / dropdown (edit) on the card. */
 	certification?: ComposerCertification;
 };
@@ -179,14 +178,6 @@ export type ComposerOwnerSection = {
 	editable?: boolean;
 };
 
-export type ComposerSqlBlockSection = {
-	type: ComposerSectionKind.SQL_BLOCK;
-	id: string;
-	title: string;
-	sql: string;
-	editable?: boolean;
-};
-
 export type ComposerSection =
 	| ComposerTextCardSection
 	| ComposerTagListSection
@@ -196,7 +187,6 @@ export type ComposerSection =
 	| ComposerRelatedTermsSection
 	| ComposerEntitiesSection
 	| ComposerEntityTagsSection
-	| ComposerSqlBlockSection
 	| ComposerOwnerSection;
 
 const composerSectionTypes: readonly ComposerSectionKind[] = [
@@ -208,7 +198,6 @@ const composerSectionTypes: readonly ComposerSectionKind[] = [
 	ComposerSectionKind.RELATED_TERMS_CHIPS,
 	ComposerSectionKind.ENTITY_CHIPS,
 	ComposerSectionKind.ENTITY_TAGS,
-	ComposerSectionKind.SQL_BLOCK,
 	ComposerSectionKind.OWNER,
 ];
 

@@ -374,3 +374,52 @@ def test_resolve_writes_the_detected_families() -> None:
         ("dw", "NEW", 3),
         ("dw", "OLD", 3),
     ]
+
+
+def test_the_semantic_foreign_keys_used_in_join_paths_are_join_evidence() -> None:
+    module = "auto_ontology.semantic.term_families"
+    joins = [
+        {
+            "source_table_id": "t1",
+            "source_column_name": "ROOM_ID",
+            "target_table_id": "t2",
+            "target_column_name": "ROOM_ID",
+            "use_in_join_paths": True,
+        },
+        {
+            "source_table_id": "t1",
+            "source_column_name": "ALT_ROOM",
+            "target_table_id": "t2",
+            "target_column_name": "ROOM_ID",
+            "use_in_join_paths": False,
+        },
+    ]
+    declared = [
+        {
+            "source_table_id": "t3",
+            "source_column": "A",
+            "target_table_id": "t4",
+            "target_column": "B",
+            "origin": "fk",
+        }
+    ]
+    with (
+        patch(f"{module}.fetch_family_candidates", return_value=[]),
+        patch(f"{module}.fetch_family_edges", return_value=declared),
+        patch(f"{module}.fetch_semantic_fk_join_groups", return_value=joins),
+        patch(f"{module}.detect_term_families", return_value=[]) as detect,
+        patch(f"{module}.replace_term_families", return_value=0),
+    ):
+        resolve_term_families("warehouse")
+
+    _, edges = detect.call_args.args
+    assert edges == [
+        *declared,
+        {
+            "source_table_id": "t1",
+            "source_column": "ROOM_ID",
+            "target_table_id": "t2",
+            "target_column": "ROOM_ID",
+            "origin": "semantic_fk",
+        },
+    ]

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Protocol
 
 from auto_ontology.dal.schema_version import require_current_schema
+from auto_ontology.store import changes
 from auto_ontology.store import lease as leases
 from auto_ontology.store.errors import LeaseHeldError
 from auto_ontology.store.garbage import GRAPH_RETENTION, VECTORS_RETENTION, Retention
@@ -76,6 +77,7 @@ __all__ = [
     "job_store",
     "pipeline",
     "pipeline_writer",
+    "publish_changes",
     "release",
     "renew",
 ]
@@ -247,7 +249,10 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
     (:func:`auto_ontology.store.context.job`).
 
     On entry the graph is initialised when it is at generation 0, and the
-    candidate gets the graph schema steps it lacks; a :meth:`Writer.reset
+    candidate gets the graph schema steps it lacks, which are published at
+    once as a generation of their own: the block's points publish only what
+    their steps changed (:func:`publish_changes`), and nothing else applies
+    the steps. A :meth:`Writer.reset
     <auto_ontology.store.writer.Writer.reset>` in the block has to be followed
     by :func:`~auto_ontology.store.graph_schema.migrate` again, which
     :meth:`Run.discard` does. The block publishes at its own points; what it
@@ -269,6 +274,7 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
     over a system built with the earlier layout, ``ValueError`` for a
     ``kind`` without a provenance source, and what the check-outs raise.
     """
+    from auto_ontology.hopsworks import embedding_cpu
     from auto_ontology.store import context, graph_schema
     from auto_ontology.store.writer import first_start, writer
     from auto_ontology.vectors import schema as vectors_schema
@@ -308,10 +314,15 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
                         logger.info("Applied the graph schema steps %s", applied)
                     if vectors is not None:
                         vectors.check_out(job_writer.head)
+                    if applied:
+                        _publish_steps(job_writer, vectors, applied)
                     yield job_writer
             finally:
                 if vectors is not None:
                     vectors.writer.close()
+                # Nothing embeds from here on, and the project's copy is
+                # built in this process next.
+                embedding_cpu.release()
                 _collect_garbage(store.lineage, job_writer.lease, store.retention)
                 if store.vectors is not None:
                     _collect_garbage(
@@ -324,6 +335,19 @@ def pipeline_writer(kind: str, wait_seconds: float = 0) -> Iterator[Writer]:
 
 #: Under a job's local directory: the vectors' candidate.
 _VECTORS = "vectors"
+
+
+def _publish_steps(
+    job_writer: Writer, vectors: JobVectors | None, applied: list[str]
+) -> None:
+    head = job_writer.publish()
+    logger.info(
+        "Published the graph schema steps %s as generation %d",
+        applied,
+        head.generation,
+    )
+    if vectors is not None:
+        vectors.publish(head)
 
 
 def _job_vectors(store: JobStore, job_writer: Writer) -> JobVectors | None:
@@ -389,6 +413,24 @@ def _copy_for_project(store: JobStore) -> None:
         shutil.rmtree(source, ignore_errors=True)
     if built is not None:
         logger.info("Built the project's copy of the graph: %s", built)
+
+
+def publish_changes(run: Run, what: str, start: changes.Mark) -> changes.Changes:
+    """The publication point after a step that started at ``start``
+    (:func:`auto_ontology.store.changes.mark`): :meth:`Run.publish` when the
+    step changed the graph, :meth:`Run.publish_vectors` when it changed only
+    the vectors, nothing when it changed neither. ``what`` names the step in
+    the log. Returns what changed; raises what the publication raises."""
+    if not run.publishes:
+        return changes.Changes()
+    found = changes.since(start)
+    if found.graph:
+        run.publish(what)
+    elif found.vectors:
+        run.publish_vectors(what)
+    else:
+        logger.info("Nothing to publish after %s: it changed nothing", what)
+    return found
 
 
 class Run(Protocol):

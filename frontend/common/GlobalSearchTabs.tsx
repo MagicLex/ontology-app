@@ -2,7 +2,8 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Icon, IconName } from '@/common/icons';
+import { Icon } from '@/common/icons';
+import { tabClass } from '@/common/Tabs';
 import {
 	SEARCH_TYPE_ICON,
 	SEARCH_TYPE_TAB_LABEL,
@@ -19,18 +20,13 @@ type GlobalSearchTabsProps = {
 	onSelect: (tabId: string) => void;
 };
 
-const tabClass = (selected: boolean) =>
-	selected
-		? 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-white'
-		: 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-body shadow-sm ring-1 ring-zinc-200 hover:bg-accent/10 hover:text-accent-deep dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-accent/15';
-
 export const totalGlobalSearchCount = (counts: Record<string, number>): number =>
 	Object.values(counts).reduce((sum, value) => sum + value, 0);
 
 const TAB_SKELETON_WIDTHS = ['w-16', 'w-20', 'w-28', 'w-24', 'w-16', 'w-20'] as const;
 
 export const GlobalSearchTabsSkeleton = () => (
-	<div className="flex flex-wrap gap-2 px-2 pb-2" aria-hidden>
+	<div className="flex flex-wrap gap-3 px-3 py-1.5" aria-hidden>
 		{TAB_SKELETON_WIDTHS.map((width, index) => (
 			<SkeletonBlock
 				key={`${width}-${index}`}
@@ -51,7 +47,7 @@ export const GlobalSearchTabs = ({ counts, selected, onSelect }: GlobalSearchTab
 		<div
 			role="tablist"
 			aria-label="Search result types"
-			className="flex flex-wrap gap-2 px-2 pb-2"
+			className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1 pb-1.5"
 		>
 			<button
 				type="button"
@@ -60,9 +56,10 @@ export const GlobalSearchTabs = ({ counts, selected, onSelect }: GlobalSearchTab
 				onClick={() => onSelect(GLOBAL_SEARCH_ALL_TAB)}
 				className={tabClass(selected === GLOBAL_SEARCH_ALL_TAB)}
 			>
-				<Icon name={IconName.Exploration} className="h-3.5 w-3.5 shrink-0" />
-				<span className="text-sm font-medium">All</span>
-				<span className="text-sm font-normal">{allCount.toLocaleString()}</span>
+				All
+				<span className="text-xs font-normal text-muted-foreground tabular-nums">
+					{allCount.toLocaleString()}
+				</span>
 			</button>
 			{typeTabs.map((type) => {
 				const isSelected = selected === type;
@@ -75,9 +72,9 @@ export const GlobalSearchTabs = ({ counts, selected, onSelect }: GlobalSearchTab
 						onClick={() => onSelect(type)}
 						className={tabClass(isSelected)}
 					>
-						<Icon name={SEARCH_TYPE_ICON[type]} className="h-3.5 w-3.5 shrink-0" />
-						<span className="text-sm font-medium">{SEARCH_TYPE_TAB_LABEL[type]}</span>
-						<span className="text-sm font-normal">
+						<Icon name={SEARCH_TYPE_ICON[type]} />
+						{SEARCH_TYPE_TAB_LABEL[type]}
+						<span className="text-xs font-normal text-muted-foreground tabular-nums">
 							{(counts[type] ?? 0).toLocaleString()}
 						</span>
 					</button>

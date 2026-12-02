@@ -46,12 +46,11 @@ def is_protected_tag(tag: dict[str, Any]) -> bool:
     return str(tag["name"]).strip().lower() == PII_TAG_NAME.lower()
 
 
-#: ``type`` on a tagged item: which of the five things the label points at.
+#: ``type`` on a tagged item: which of the four things the label points at.
 TARGET_TERM = "term"
 TARGET_TABLE = "table"
 TARGET_COLUMN = "column"
 TARGET_COLUMN_ATTRIBUTE = "column_attribute"
-TARGET_SQL_ATTRIBUTE = "sql_attribute"
 
 #: The label of the node each kind names.
 _TARGET_LABELS: dict[str, str] = {
@@ -59,11 +58,10 @@ _TARGET_LABELS: dict[str, str] = {
     TARGET_TABLE: "Table",
     TARGET_COLUMN: "Column",
     TARGET_COLUMN_ATTRIBUTE: "ColumnAttribute",
-    TARGET_SQL_ATTRIBUTE: "SqlAttribute",
 }
 
 #: The kinds that are a property of a Term, and taggable only as one.
-_ATTRIBUTE_KINDS = frozenset({TARGET_COLUMN_ATTRIBUTE, TARGET_SQL_ATTRIBUTE})
+_ATTRIBUTE_KINDS = frozenset({TARGET_COLUMN_ATTRIBUTE})
 
 _TAG = graph_schema.node(TAG)
 
@@ -72,7 +70,7 @@ Row = dict[str, Any]
 
 def _target_label(kind: str) -> str:
     """The label *kind* names. Raises ``ValueError`` for a kind that is none
-    of the five: a caller's mistake, not a missing object."""
+    of the four: a caller's mistake, not a missing object."""
     try:
         return _TARGET_LABELS[kind]
     except KeyError:
@@ -185,7 +183,7 @@ def existing_tag_ids(tag_ids: list[str]) -> set[str]:
     return {row["id"] for row in rows}
 
 
-#: Every label on tag ``$tag_id``, one row per object of the five kinds as
+#: Every label on tag ``$tag_id``, one row per object of the four kinds as
 #: ``n``, ``r`` and its ``type``, which the page and its total both read.
 #: Where each object sits is resolved for the page only (:func:`_places`): a
 #: Table and a Column always have their ``CONTAINS`` chain, as the foreign
@@ -222,15 +220,12 @@ _PLACES = {
         "RETURN id, d.name + '.' + s.name + '.' + t.name AS path,\n"
         "  d.id AS database_id, s.id AS schema_id, t.id AS table_id"
     ),
-    **{
-        kind: (
-            "UNWIND $rows AS id\n"
-            f"MATCH (n:{_TARGET_LABELS[kind]} {{id: id}})\n"
-            "OPTIONAL MATCH (n)-[:PROPERTY_OF]->(m:Term)\n"
-            "RETURN id, m.name AS path, m.id AS term_id"
-        )
-        for kind in (TARGET_COLUMN_ATTRIBUTE, TARGET_SQL_ATTRIBUTE)
-    },
+    TARGET_COLUMN_ATTRIBUTE: (
+        "UNWIND $rows AS id\n"
+        "MATCH (n:ColumnAttribute {id: id})\n"
+        "OPTIONAL MATCH (n)-[:PROPERTY_OF]->(m:Term)\n"
+        "RETURN id, m.name AS path, m.id AS term_id"
+    ),
 }
 
 _ANCESTORS = ("database_id", "schema_id", "table_id", "term_id")
@@ -253,7 +248,7 @@ def _places(rows: list[Row]) -> dict[str, Row]:
 def list_tag_targets(
     tag_id: str, *, skip: int = 0, limit: int | None = None
 ) -> list[dict[str, Any]]:
-    """One page of the objects carrying *tag_id*, across the five kinds.
+    """One page of the objects carrying *tag_id*, across the four kinds.
 
     Each row is ``id``, ``name``, ``path``, ``type``, ``tagged``,
     ``tagged_by``, the four ancestor ids (``None`` where the kind has none)

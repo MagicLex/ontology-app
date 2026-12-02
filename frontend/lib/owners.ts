@@ -9,18 +9,20 @@ import type { Owner } from '@/types/owners';
 /** Section id a save reads the chosen owner from. It is the column name. */
 export const OWNER_SECTION_ID = 'owner_id';
 
+// Keyed by the colours a group can be stored with; each is shown as the
+// nearest Hopsworks label colour.
 const GROUP_COLOR_CLASS: Record<string, string> = {
-	'#0ea5e9': 'bg-sky-500',
-	'#8b5cf6': 'bg-violet-500',
-	'#ec4899': 'bg-pink-500',
-	'#f97316': 'bg-orange-500',
-	'#14b8a6': 'bg-teal-500',
-	'#eab308': 'bg-yellow-500',
+	'#0ea5e9': 'bg-quartz-label-blue-shade1',
+	'#8b5cf6': 'bg-quartz-label-purple',
+	'#ec4899': 'bg-quartz-label-red',
+	'#f97316': 'bg-quartz-label-orange',
+	'#14b8a6': 'bg-quartz-primary',
+	'#eab308': 'bg-quartz-label-yellow',
 };
 
-/** Tailwind background for a group's stored hex, or a neutral swatch. */
+/** Tailwind background for a group's stored colour, or a neutral swatch. */
 export const groupColorClass = (color: string | null | undefined): string =>
-	(color != null && GROUP_COLOR_CLASS[color]) || 'bg-zinc-400';
+	(color != null && GROUP_COLOR_CLASS[color]) || 'bg-input';
 
 export const filterOwnersByPermission = (owners: Owner[], permission: string): Owner[] =>
 	owners.filter((owner) => owner.permissions.includes(permission));

@@ -2,7 +2,8 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Chat streaming endpoint — wraps the text-to-SQL pipeline.
+"""Chat streaming endpoint: a question answered through the system's
+semantic project (:mod:`auto_ontology.retrieval.semantic_chat`, plan D42).
 
 Each chat request runs in a prewarmed agent subprocess from
 ``WarmPool``. See ``worker.py`` for why subprocess isolation is
@@ -85,10 +86,9 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from auto_ontology.dal import datasources as datasources_dal
 from auto_ontology.dal.terms import semantic_layer_calculated
 from auto_ontology.dal.types import utcnow
-from auto_ontology.retrieval.text_to_sql.visualization import analyze_and_visualize
+from auto_ontology.retrieval.visualization import analyze_and_visualize
 from auto_ontology.server import capacity
 from auto_ontology.server.authz import current_caller, has_permission, may_read_values
 from auto_ontology.server.chat.helpers import (
@@ -105,6 +105,7 @@ from auto_ontology.server.chat.conversation_dal import (
     prepare_conversation,
 )
 from auto_ontology.server.chat import sources
+from auto_ontology.server.models import SourceSemanticQuery
 from auto_ontology.server.chat.settings_dal import is_visualization_enabled
 from auto_ontology.server.chat.worker import (
     SOURCES_EVENT,
@@ -135,9 +136,8 @@ SSE_RESPONSES: dict[int | str, dict[str, Any]] = {
     }
 }
 
-# Built once at import time, same fallback order as the main agent pipeline
-# (auto_ontology.retrieval.text_to_sql.main): prefer the cheaper non-reasoning model,
-# fall back to the main reasoning model. Neither client does I/O at
+# Built once at import time: prefer the cheaper non-reasoning model, fall
+# back to the main reasoning model. Neither client does I/O at
 # construction time, so this is safe to build eagerly; a missing API key
 # just leaves the client as ``None`` and ``_build_charts_event`` soft-fails
 # per run.
@@ -189,29 +189,6 @@ _SSE_HEADERS = {
 }
 
 
-def _resolve_chat_target_db(target_db: str | None) -> str | None:
-    """Resolve a catalog database UUID or name to its canonical name."""
-    if target_db is None or not target_db.strip():
-        return None
-
-    requested = target_db.strip()
-    databases = datasources_dal.fetch_databases(zone_ids=None)
-    for database in databases:
-        database_id = str(database.get("id") or "").strip()
-        database_name = str(database.get("name") or "").strip()
-        if database_name and (
-            requested == database_id or requested.casefold() == database_name.casefold()
-        ):
-            return database_name
-
-    raise HTTPException(
-        status_code=422,
-        detail=(
-            f"target_db {target_db!r} does not match a catalog database UUID or name."
-        ),
-    )
-
-
 @dataclass
 class _Slot:
     """In-flight stream descriptor stored in ``_active_slots``."""
@@ -253,6 +230,9 @@ class _Slot:
     # never got a query past validation has no ``sql`` event and so persists
     # none. See ``_pump``.
     last_sql: str | None = None
+    # The semantic query of the last ``sql`` event, persisted with a run that
+    # failed after the gateway planned it, as ``last_sql`` is.
+    last_semantic_query: dict[str, Any] | None = None
     # When the question was accepted: where the answer's sources record starts.
     started_at: datetime = field(default_factory=utcnow)
     # The answer sources' fields the worker read in its own generation: the
@@ -406,29 +386,28 @@ def _with_sources(
     slot: _Slot, event: dict[str, Any], generation: str | None
 ) -> dict[str, Any]:
     """``event``, a ``result`` or ``error``, with the answer's ``sources``
-    record in place of the ``sql_runs`` the worker reported. Each database is
-    attributed to the data source the worker's generation records
-    (:data:`~auto_ontology.server.chat.worker.SOURCES_EVENT`), whichever the
-    app serves by now. An event whose record cannot be built goes out
-    without one.
+    record, which takes the entities the question's names resolved to from
+    the worker (:data:`~auto_ontology.server.chat.worker.SOURCES_EVENT`). An
+    event whose record cannot be built goes out without one.
     """
     event = dict(event)
-    runs = event.pop("sql_runs", None) or []
+    answer = event.get("answer") or {}
     try:
+        semantic = answer.get("semantic_query") or slot.last_semantic_query
         record = sources.build_sources(
             question=slot.question,
             started_at=slot.started_at,
             finished_at=utcnow(),
-            runs=runs,
-            analyses_used=(event.get("answer") or {}).get("custom_analyses_used") or [],
+            semantic_query=(
+                SourceSemanticQuery.model_validate(semantic) if semantic else None
+            ),
             ontology_generation=generation,
             models=sources.configured_models(),
-            connections=slot.worker_sources.get("connections") or {},
-            find_mount=sources.mounts,
             entity_resolutions=slot.worker_sources.get("entity_resolutions") or [],
             entity_resolution_skipped=slot.worker_sources.get(
                 "entity_resolution_skipped"
             ),
+            passages=answer.get("passages") or (),
         )
     except Exception:  # noqa: BLE001 — the answer matters more than its record
         logger.exception("Could not record where the answer came from")
@@ -449,13 +428,17 @@ def _pump(slot: _Slot) -> None:
 
     The ``result`` or ``error`` event that ends a run goes out, and is
     persisted, with the answer's ``sources``, which name the generation the
-    worker read and what the worker read in it.
+    worker read and what the worker read in it. A ``result`` kept in a
+    conversation goes out with ``message_id``, the id its message is kept
+    under, which is what names the answer to the dashboard.
     """
 
     persisted = False
     generation = slot.worker.generation
 
     def persist_event(event: dict) -> None:
+        """Keep the turn ``event`` ends, once; a ``result`` then carries the
+        ``message_id`` of its message."""
         nonlocal persisted
         if persisted or slot.user_id is None or slot.analytics_id is None:
             return
@@ -464,14 +447,16 @@ def _pump(slot: _Slot) -> None:
         if event_type == "result":
             answer = event.get("answer") or {}
             response = str(answer.get("response") or "")
-            # An answer the agent gave up on (``unconstructable_sql_response``)
-            # carries no SQL, even when a query did run earlier in the turn.
-            # Fall back to the last one streamed so the failed query is still
-            # in history, matching what the user watched live.
+            # An answer that gave up carries no SQL, even when a query was
+            # planned earlier in the turn. Fall back to the last one streamed
+            # so the failed query is still in history, matching what the user
+            # watched live.
             sql_code = answer.get("sql_code") or slot.last_sql
+            semantic_query = answer.get("semantic_query") or slot.last_semantic_query
         elif event_type == "error":
             response = str(event.get("message") or "")
             sql_code = slot.last_sql
+            semantic_query = slot.last_semantic_query
         else:
             return
         if not response and not sql_code:
@@ -479,14 +464,17 @@ def _pump(slot: _Slot) -> None:
 
         try:
             if slot.conversation_id is not None:
-                persist_assistant_result(
+                message_id = persist_assistant_result(
                     conversation_id=slot.conversation_id,
                     user_id=slot.user_id,
                     analytics_id=slot.analytics_id,
                     response=response,
                     sql_code=sql_code,
                     sources=event.get("sources"),
+                    semantic_query=semantic_query,
                 )
+                if event_type == "result" and message_id:
+                    event["message_id"] = message_id
             else:
                 persist_analytics_result(
                     analytics_id=slot.analytics_id,
@@ -516,6 +504,7 @@ def _pump(slot: _Slot) -> None:
                 # Streamed straight through for the live view; remembered so
                 # the failure paths above have something to persist.
                 slot.last_sql = str(event.get("sql") or "") or None
+                slot.last_semantic_query = event.get("semantic_query")
             elif event.get("type") in ("result", "error"):
                 event = _with_sources(slot, event, generation)
             persist_event(event)
@@ -582,34 +571,48 @@ def _stream_slot(slot: _Slot) -> Generator[str, None, None]:
 async def chat_completions(
     request: ChatRequest, http_request: Request
 ) -> StreamingResponse:
-    """Run the agent on one chat message and stream OpenAI-style SSE frames back.
+    """Answer one chat message through the system's semantic project and
+    stream OpenAI-style SSE frames back.
 
-    The agent answers data questions with SQL, and answers greetings and
-    questions about the catalog's tables, attributes and terms from the catalog
-    without SQL. Emits a ``sql`` event once the agent has a validated query,
-    just before it executes, so callers can show the SQL while it runs. Emits
-    the final answer (with its SQL, when there is one) as a ``result`` event,
-    then — if that
-    answer has an executed result — generates and persists the chart/table
-    bubble itself and streams it back as a ``charts`` event before the stream
-    closes with ``[DONE]``. Callers that only care about the text/SQL answer
-    can still stop reading after ``result``; the chart step and its
-    persistence happen server-side regardless of whether anyone keeps
-    listening (see ``_build_charts_event``).
+    A question is answered by one query of the semantic project that
+    ``ontology.yaml`` names, run as the app's Hopsworks login: a metric query,
+    or a listing of rows or values; or in words, when no dimension or join
+    answers it or it asks about the ontology itself. The app writes no SQL of
+    its own. Emits a ``sql`` event once the gateway planned the query, with
+    the planned SQL and the ``semantic_query``, just before it runs. Emits the
+    final answer as a ``result`` event, whose ``answer`` carries
+    ``semantic_query`` (the request, the project and build, and what the
+    gateway said of the run: rows, cut, cache, export) and ``sql_code``, the
+    SQL the gateway planned. Then, if the answer has rows, it generates and
+    persists the chart/table bubble and streams it as a ``charts`` event
+    before the stream closes with ``[DONE]``.
 
-    Before the agent runs, the names in the question are looked up among the
+    When no metric fits, the answer may carry a drafted metric (``draft``,
+    with ``state`` ``pending_confirmation``), which its asker confirms through
+    ``POST /api/metric-drafts/{id}/confirm``.
+
+    Before the question is planned, the names in it are looked up among the
     entities of the Terms with certified entity columns, and each entity found
-    is given to the agent with every spelling the sources store for it that
-    the caller may read: a column tagged ``PII`` only for a caller who may
-    read its values.
+    is given as a value of its column's group-by, with every spelling the
+    caller may read: a column tagged ``PII`` only for a caller who may read
+    its values.
 
     The ``result`` event, or the ``error`` event of a run that failed, carries
     ``sources``: where the answer came from and when, an ``AnswerSources``
-    (the question, the ontology generation, each SQL statement that ran with
-    its database, data source and the tables it read, the saved analyses used,
-    the entities the question's names were resolved to, the models, the start
-    and end time). It is stored with the turn, so the conversation's history
-    returns it too.
+    (the question, the ontology generation, the semantic query, the entities
+    the question's names were resolved to, the models, the start and end
+    time, and the passages of the system's documents it cites, each with
+    the link that opens its file in the Hopsworks file browser). It is
+    stored with the turn, with ``semantic_query`` and ``sql_code``, so the
+    conversation's history returns them too. A ``result`` kept in a
+    conversation also carries ``message_id``, the id its message is kept
+    under, which ``POST /api/dashboard/tiles`` takes to save the answer as a
+    tile of the dashboard.
+
+    A system whose ``ontology.yaml`` names documents also answers from them:
+    a question the documents alone answer gets an answer with numbered
+    citations (``semantic_query.kind`` ``document``), and a query's answer
+    may say what the documents state beside its result.
 
     Requires a compiled semantic layer and vectors built for it; without
     either the request is rejected with 409 rather than run against a bare
@@ -621,15 +624,13 @@ async def chat_completions(
     """
     logger.info("Chat completions request: %s", request.model_dump())
 
-    # Block chat when the semantic layer hasn't been built — no connectors/graph
-    # run happens. The chat page gates on the status API; this is the backstop.
+    # Block chat when the semantic layer hasn't been built. The chat page
+    # gates on the status API; this is the backstop.
     if not await asyncio.to_thread(semantic_layer_calculated):
         raise HTTPException(status_code=409, detail=_SEMANTIC_MISSING_MSG)
     vectors = getattr(http_request.app.state, "vectors", None)
     if vectors is not None and not await asyncio.to_thread(vectors.ready):
         raise HTTPException(status_code=409, detail=_VECTORS_MISSING_MSG)
-
-    target_db = await asyncio.to_thread(_resolve_chat_target_db, request.target_db)
 
     user_id = resolve_internal_user(
         http_request, required=request.conversation_id is not None
@@ -682,7 +683,7 @@ async def chat_completions(
         displaced.cancelled.set()
         _release(displaced)
 
-    conversation_history: list[dict[str, str | None]] = []
+    conversation_history: list[dict[str, Any]] = []
     if request.conversation_id is not None and user_id is not None:
         try:
             prepared = await asyncio.to_thread(
@@ -710,6 +711,7 @@ async def chat_completions(
                 "question": turn.question,
                 "response": turn.response,
                 "sql_code": turn.sql_code,
+                "semantic_query": turn.semantic_query,
             }
             for turn in prepared.history
         ]
@@ -726,11 +728,15 @@ async def chat_completions(
 
     worker.submit(
         request.question,
-        prediction=request.prediction,
-        target_db=target_db,
         conversation_history=conversation_history,
         evidence=request.evidence,
         read_personal=may_read_values(caller, personal=True),
+        user_id=user_id,
+        conversation_id=(
+            str(request.conversation_id)
+            if request.conversation_id is not None
+            else None
+        ),
     )
     threading.Thread(target=_pump, args=(slot,), daemon=True).start()
     asyncio.create_task(_watch_disconnect(http_request, slot))

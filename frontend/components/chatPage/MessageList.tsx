@@ -4,12 +4,21 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { ChatMessage, GraphStep } from '@/types/chat';
-import { EmptyState } from '@/common/EmptyState';
+import type { DashboardTile } from '@/types/dashboard';
 import { Icon, IconName } from '@/common/icons';
 import { SkeletonBlock } from '@/common/Skeleton';
-import { EmptyStateVariant } from '@/enums/emptyState';
-import { MessageBubble } from './MessageBubble';
+import { tileAnswerId } from '@/lib/answerMessages';
+import { AddToDashboard } from './AddToDashboard';
+import { MessageBubble, messageElementId } from './MessageBubble';
 import { ThinkingMessage } from './ThinkingMessage';
+
+/** What lets an answer's chart or table be saved as a tile of the dashboard. */
+export type MessageListDashboard = {
+	conversationId: string;
+	/** The answers that are tiles already, by the id the server keeps their message under. */
+	tiles: ReadonlySet<string>;
+	onAdded: (tile: DashboardTile) => void;
+};
 
 type MessageListProps = {
 	messages: ChatMessage[];
@@ -20,6 +29,10 @@ type MessageListProps = {
 	messageListLoading?: boolean;
 	/** Shown under the welcome while the conversation is empty. */
 	starter?: ReactNode;
+	/** Absent where nothing can be added: no conversation to name the answer by. */
+	dashboard?: MessageListDashboard;
+	/** A message a link led to, by the id the server keeps it under: shown first, and marked. */
+	focusMessageId?: string | null;
 };
 
 export const MessageList = ({
@@ -29,8 +42,11 @@ export const MessageList = ({
 	liveSql,
 	messageListLoading = false,
 	starter,
+	dashboard,
+	focusMessageId = null,
 }: MessageListProps) => {
 	const bottomRef = useRef<HTMLDivElement>(null);
+	const shownFocusRef = useRef<string | null>(null);
 
 	// Re-pin to the bottom whenever the rendered content grows. `steps` is
 	// tracked by identity rather than length because a step event that only
@@ -38,51 +54,77 @@ export const MessageList = ({
 	// taller, and `liveSql` because the SQL block lands between step events —
 	// neither would scroll into view otherwise.
 	useEffect(() => {
+		// Once, when its conversation has loaded: what grows the list after
+		// that is a new turn, which is at the bottom.
+		if (focusMessageId != null && shownFocusRef.current !== focusMessageId) {
+			const focused = document.getElementById(messageElementId(focusMessageId));
+			if (focused != null) {
+				shownFocusRef.current = focusMessageId;
+				focused.scrollIntoView({ block: 'center' });
+				return;
+			}
+		}
 		bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-	}, [messages.length, isLoading, steps, liveSql]);
+	}, [messages.length, isLoading, steps, liveSql, focusMessageId]);
 
 	if (messageListLoading) {
 		return (
 			<div
-				className="flex flex-1 flex-col gap-4 p-6"
+				className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-6"
 				role="status"
 				aria-label="Loading messages"
 			>
-				<SkeletonBlock className="h-16 w-2/3" />
-				<SkeletonBlock className="ml-auto h-12 w-1/2" />
-				<SkeletonBlock className="h-20 w-3/5" />
+				<SkeletonBlock className="ml-auto h-10 w-1/2" />
+				<SkeletonBlock className="h-16 w-4/5" />
+				<SkeletonBlock className="h-24 w-full" />
 			</div>
 		);
 	}
 
 	if (messages.length === 0 && !isLoading) {
-		const welcome = (
-			<EmptyState
-				variant={EmptyStateVariant.Welcome}
-				illustration={
-					<div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15">
-						<Icon name={IconName.ChatBubble} className="h-7 w-7 text-accent" />
-					</div>
-				}
-				title="Ask a Question"
-				description="Type a natural-language question and the system will search your data, construct a SQL query, and return results."
-			/>
-		);
-		if (starter == null) return welcome;
 		return (
-			<div className="flex flex-1 flex-col overflow-y-auto">
-				{welcome}
-				{starter}
+			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+				<div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 py-10">
+					<div className="flex flex-col gap-2">
+						<Icon name={IconName.Logo} className="size-8 text-primary" aria-hidden />
+						<h1 className="text-lg font-medium text-foreground">Ask the ontology</h1>
+						<p className="max-w-xl text-sm text-muted-foreground">
+							Ask in your own words. The answer comes from the semantic layer&apos;s
+							metrics over your data and from what your documents state, with the
+							query it ran and the passages it cites.
+						</p>
+					</div>
+					{starter}
+				</div>
 			</div>
 		);
 	}
 
 	return (
-		<div className="flex-1 overflow-y-auto">
-			<div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
-				{messages.map((msg) => (
-					<MessageBubble key={msg.id} message={msg} />
-				))}
+		<div className="min-h-0 flex-1 overflow-y-auto">
+			<div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
+				{messages.map((msg, index) => {
+					const answerId = dashboard != null ? tileAnswerId(messages, index) : null;
+					return (
+						<MessageBubble
+							key={msg.id}
+							message={msg}
+							highlighted={
+								focusMessageId != null && msg.persistedId === focusMessageId
+							}
+							footer={
+								dashboard != null && answerId != null ? (
+									<AddToDashboard
+										conversationId={dashboard.conversationId}
+										messageId={answerId}
+										added={dashboard.tiles.has(answerId)}
+										onAdded={dashboard.onAdded}
+									/>
+								) : undefined
+							}
+						/>
+					);
+				})}
 				{isLoading && <ThinkingMessage steps={steps} liveSql={liveSql} />}
 				<div ref={bottomRef} />
 			</div>

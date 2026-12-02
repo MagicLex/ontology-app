@@ -13,9 +13,8 @@ drift, the UI draws a node labelled "5 relationships" whose panel lists 4, and
 nothing anywhere fails.
 
 The fixture is therefore built to make the two disagree if anything is wrong:
-edges by shared SQL *and* by foreign key, foreign keys in both directions, a
-pair connected by both mechanisms at once, and a self-referential key that must
-count as nothing.
+foreign keys in both directions, a pair connected by two keys at once, and a
+self-referential key that must count as nothing.
 """
 
 from __future__ import annotations
@@ -61,13 +60,6 @@ class World:
         db_id = self.ontology.database(f"{self.prefix}_{name}")
         return db_id, self.ontology.schema(db_id)
 
-    def statement(self, sql: str, *tables: str, columns: tuple[str, ...] = ()) -> str:
-        return self.ontology.statement(
-            sql,
-            tables=[self.tables[table] for table in tables],
-            columns=[self.columns[column] for column in columns],
-        )
-
     def foreign_key(self, source: str, target: str) -> None:
         self.ontology.foreign_key(self.columns[source], self.columns[target])
 
@@ -94,30 +86,25 @@ def world(ontology: Ontology) -> World:
 
 @pytest.fixture
 def graph(world):
-    """Four tables wired so every edge mechanism is exercised at once.
+    """Four tables wired so every edge shape is exercised at once.
 
-    * ``orders`` ↔ ``customers`` — a **foreign key and** a shared statement, so
-      the two must merge into one edge rather than appear twice;
-    * ``orders`` ↔ ``items`` — a foreign key only, pointing the other way;
-    * ``orders`` ↔ ``audit`` — a shared statement only;
-    * ``orders.parent_id`` → ``orders.id`` — self-referential, and must count
+    * ``orders`` and ``customers``: two foreign keys, one each way, which must
+      merge into one edge rather than appear twice;
+    * ``orders`` and ``items``: a foreign key pointing the other way;
+    * ``orders`` and ``audit``: a foreign key from ``audit``;
+    * ``orders.parent_id`` to ``orders.id``: self-referential, and must count
       as no relationship at all.
     """
     world.table("orders", columns=("id", "customer_id", "parent_id"))
-    world.table("customers", columns=("id",))
+    world.table("customers", columns=("id", "last_order_id"))
     world.table("items", columns=("id", "order_id"))
-    world.table("audit", columns=("id",))
+    world.table("audit", columns=("id", "order_id"))
 
     world.foreign_key("orders.customer_id", "customers.id")
+    world.foreign_key("customers.last_order_id", "orders.id")
     world.foreign_key("items.order_id", "orders.id")
+    world.foreign_key("audit.order_id", "orders.id")
     world.foreign_key("orders.parent_id", "orders.id")
-
-    world.statement(
-        f"SELECT 1 -- {world.prefix} orders+customers", "orders", "customers"
-    )
-    world.statement(f"SELECT 2 -- {world.prefix} orders+audit", "orders", "audit")
-    # No text: must not create an edge anywhere.
-    world.statement("   ", "orders", "items")
     return world
 
 
@@ -191,36 +178,7 @@ def test_a_pair_connected_both_ways_is_one_merged_edge(graph) -> None:
     edge = edges[key]
 
     assert edge["via_foreign_key"] is True
-    assert edge["queries"] == [f"SELECT 1 -- {graph.prefix} orders+customers"]
-    assert len(edge["foreign_keys"]) == 1
-
-
-def test_a_foreign_key_only_pair_carries_no_queries(graph) -> None:
-    edges = {
-        (edge["source"], edge["target"]): edge
-        for edge in _mine(e.fetch_data_exploration_edges(), graph)
-    }
-    key = tuple(sorted((graph.tables["orders"], graph.tables["items"])))
-    assert edges[key]["queries"] == []
-    assert edges[key]["via_foreign_key"] is True
-
-
-def test_a_sql_only_pair_is_not_flagged_as_a_foreign_key(graph) -> None:
-    edges = {
-        (edge["source"], edge["target"]): edge
-        for edge in _mine(e.fetch_data_exploration_edges(), graph)
-    }
-    key = tuple(sorted((graph.tables["orders"], graph.tables["audit"])))
-    assert edges[key]["via_foreign_key"] is False
-    assert edges[key]["foreign_keys"] == []
-
-
-def test_a_blank_statement_makes_no_edge(world) -> None:
-    """Otherwise the same pair is connected in one view and not another."""
-    world.table("alpha")
-    world.table("beta")
-    world.statement("   ", "alpha", "beta")
-    assert _mine(e.fetch_data_exploration_edges(), world) == []
+    assert len(edge["foreign_keys"]) == 2
 
 
 def test_foreign_key_columns_follow_the_normalised_edge_direction(world) -> None:
@@ -295,14 +253,12 @@ def test_no_zone_ids_means_unscoped_not_empty(graph) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_table_details_lists_statements_and_terms(world) -> None:
+def test_table_details_lists_terms(world) -> None:
     world.table("orders", columns=("id",))
-    world.statement(f"SELECT 1 -- {world.prefix}", "orders")
     world.term("Order", represents=("orders",))
 
     details = e.fetch_table_exploration_details(world.tables["orders"])
 
-    assert [q["sql"] for q in details["queries"]] == [f"SELECT 1 -- {world.prefix}"]
     assert [t["name"] for t in details["terms"]] == [f"{world.prefix}-Order"]
     assert details["terms_total"] == 1
 
@@ -337,45 +293,17 @@ def test_table_details_pages_terms_and_reports_the_full_total(world) -> None:
     assert page["terms_total"] == 3
 
 
-def test_table_details_and_the_edge_set_disagree_about_blank(world) -> None:
-    """An inconsistency in the original, preserved and pinned here.
-
-    `_non_empty_sql` trims before deciding, so a whitespace-only statement makes
-    no edge. This list only drops *falsy* text, so the same statement is listed
-    among the table's queries. A user therefore sees a query on the detail panel
-    that corresponds to no line on the graph.
-
-    Harmless enough to leave — nothing is lost, and a whitespace-only statement
-    should not exist in the first place — but "the two filters differ" is worth
-    one failing test if anyone unifies them by accident.
-    """
-    world.table("orders")
-    world.table("audit")
-    world.statement("   ", "orders", "audit")
-
-    details = e.fetch_table_exploration_details(world.tables["orders"])
-    assert [q["sql"] for q in details["queries"]] == ["   "]
-    assert _mine(e.fetch_data_exploration_edges(), world) == []
-
-
-def test_table_details_drops_an_empty_statement(world) -> None:
-    """Empty *is* dropped — it is only whitespace that slips through."""
-    world.table("orders")
-    world.statement("", "orders")
-    assert e.fetch_table_exploration_details(world.tables["orders"])["queries"] == []
-
-
 def test_an_out_of_zone_table_has_no_details(world) -> None:
     world.table("orders")
     world.table("secrets")
     zone_id = world.zone("Sales", "orders")
     assert e.fetch_table_exploration_details(
         world.tables["secrets"], zone_ids=[zone_id]
-    ) == {"queries": [], "terms": [], "terms_total": 0}
+    ) == {"terms": [], "terms_total": 0}
 
 
 # --------------------------------------------------------------------------
-# Term, column, attribute and statement details
+# Term, column and attribute details
 # --------------------------------------------------------------------------
 
 
@@ -398,12 +326,6 @@ def linked(world):
         column_id=world.columns["orders.customer_id"],
     )
     world.ontology.semantic_fk(world.columns["orders.customer_id"], world.attribute)
-    world.query = world.statement(
-        f"SELECT 1 -- {world.prefix}",
-        "orders",
-        "customers",
-        columns=("orders.customer_id",),
-    )
     return world
 
 
@@ -429,7 +351,6 @@ def test_column_details_reach_one_hop_in_every_direction(linked) -> None:
     details = e.fetch_column_exploration_details(linked.columns["orders.customer_id"])
     assert details["column_attribute"]["id"] == linked.attribute
     assert details["foreign_key_column"]["id"] == linked.columns["customers.id"]
-    assert [q["id"] for q in details["sql_queries"]] == [linked.query]
 
     target = e.fetch_column_exploration_details(linked.columns["customers.id"])
     assert [c["id"] for c in target["referencing_columns"]] == [
@@ -446,21 +367,7 @@ def test_column_details_are_empty_out_of_zone(linked) -> None:
         "column_attribute": None,
         "foreign_key_column": None,
         "referencing_columns": [],
-        "sql_queries": [],
     }
-
-
-def test_statement_details_list_what_hangs_off_it(linked) -> None:
-    details = e.fetch_sql_exploration_details(linked.query)
-    assert {t["id"] for t in details["tables"]} == {
-        linked.tables["orders"],
-        linked.tables["customers"],
-    }
-    assert [c["id"] for c in details["columns"]] == [
-        linked.columns["orders.customer_id"]
-    ]
-    assert details["custom_analyses"] == []
-    assert details["sql_attributes"] == []
 
 
 # --------------------------------------------------------------------------
@@ -470,7 +377,6 @@ def test_statement_details_list_what_hangs_off_it(linked) -> None:
 
 def test_graph_nodes_carry_their_counts_and_zones(world) -> None:
     world.table("orders", columns=("id", "total"))
-    world.statement(f"SELECT 1 -- {world.prefix}", "orders")
     world.term("Order", represents=("orders",))
     zone_id = world.zone("Sales", "orders")
 
@@ -480,7 +386,6 @@ def test_graph_nodes_carry_their_counts_and_zones(world) -> None:
         if n["id"] == world.tables["orders"]
     )
     assert node["columns_count"] == 2
-    assert node["sql_count"] == 1
     assert node["terms_count"] == 1
     assert [z["id"] for z in node["zones"]] == [zone_id]
     assert node["database_name"] == world.prefix

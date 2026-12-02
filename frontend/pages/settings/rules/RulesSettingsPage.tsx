@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router';
 import { rulesApi } from '@/api/rules';
 import { Placeholders } from '@/assets/images/placeholders';
 import { Button } from '@/common/Button';
+import { CHECKBOX_CLASS, INPUT_CLASS } from '@/common/fieldClasses';
 import { formatDate } from '@/common/date';
 import { EmptyState } from '@/common/EmptyState';
 import { Icon, IconName } from '@/common/icons';
@@ -16,6 +17,7 @@ import { ConfirmModal, ModalCreateNewItem } from '@/common/modal';
 import { PopoverMenu } from '@/common/PopoverMenu';
 import { SearchInput } from '@/common/SearchInput';
 import { SkeletonRows } from '@/common/Skeleton';
+import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -30,7 +32,7 @@ import { RuleAuthor } from './RuleAuthor';
 const SEARCH_DEBOUNCE_MS = 1000;
 
 /** The radio the export form draws, which these are the only others of. */
-const RADIO_CLASSNAME = 'mt-0.5 h-4 w-4 border-zinc-300 text-accent focus:ring-accent/30';
+const RADIO_CLASSNAME = `mt-0.5 ${CHECKBOX_CLASS}`;
 
 // What a delete does about the labels the rule applied. Two answers, both
 // defensible, which is why it is asked rather than decided here: the labels are
@@ -169,6 +171,7 @@ export function RulesSettingsPage() {
 		}
 
 		setRenaming(null);
+		notify.success('Rule renamed', trimmedName);
 		// Re-read rather than write the new name into the card, even though the
 		// answer carries the whole rule: the list is ordered by name, so a renamed
 		// rule generally belongs somewhere else in it, and patching the row in
@@ -189,6 +192,7 @@ export function RulesSettingsPage() {
 			return;
 		}
 
+		notify.success('Rule deleted', confirmDelete.name);
 		setConfirmDelete(null);
 		// Re-read rather than drop the card locally: the delete changed how many
 		// rules there are, and the pages already loaded were windows on the old
@@ -198,9 +202,9 @@ export function RulesSettingsPage() {
 	};
 
 	return (
-		<main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[linear-gradient(180deg,rgba(255,255,255,1)_0%,rgba(250,250,250,0.6)_100%)] dark:bg-[linear-gradient(180deg,rgba(9,9,11,1)_0%,rgba(24,24,27,0.5)_100%)]">
+		<main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
 			<InfiniteScroll
-				className="flex-1 px-7 py-6 sm:px-10 sm:py-7"
+				className="flex-1 px-5 py-5"
 				onLoadMore={loadMore}
 				isLoading={isLoadingMore}
 				hasMore={hasMore}
@@ -208,10 +212,8 @@ export function RulesSettingsPage() {
 				// keeps the cards already loaded and gets its own retry control.
 				error={rules.length > 0 ? error : null}
 			>
-				<div className="w-full space-y-5">
-					<h1 className="text-base font-semibold text-heading dark:text-zinc-100">
-						Rules
-					</h1>
+				<div className="w-full max-w-5xl space-y-5">
+					<h2 className="text-base font-semibold text-foreground">Rules</h2>
 
 					{/* A box for narrowing a list, so there is none until there is a
 					    list: the empty state is a page about making the first rule,
@@ -230,7 +232,7 @@ export function RulesSettingsPage() {
 					) : null}
 
 					{!loading && error != null && rules.length === 0 ? (
-						<div className="rounded-lg border border-red-200/90 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+						<div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive-foreground">
 							{error}
 						</div>
 					) : null}
@@ -271,14 +273,14 @@ export function RulesSettingsPage() {
 							{rules.map((rule) => (
 								<li
 									key={rule.id}
-									className="rounded-lg border border-zinc-200/90 bg-white/90 shadow-sm ring-1 ring-zinc-950/[0.04] dark:border-zinc-700/90 dark:bg-zinc-950/50 dark:ring-white/[0.06]"
+									className="rounded-lg border border-border bg-card"
 								>
 									<div className="flex items-center gap-2 px-4 py-3">
 										<Icon
 											name={IconName.Lightning}
-											className="h-4 w-4 shrink-0 text-body dark:text-zinc-300"
+											className="h-4 w-4 shrink-0 text-foreground"
 										/>
-										<span className="min-w-0 flex-1 truncate text-sm font-semibold text-heading dark:text-zinc-100">
+										<span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
 											{rule.name}
 										</span>
 										<div className="relative w-[26px] shrink-0">
@@ -341,7 +343,7 @@ export function RulesSettingsPage() {
 											/>
 										</div>
 									</div>
-									<div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-zinc-200/90 px-4 py-2.5 text-xs text-secondary dark:border-zinc-700/90 dark:text-zinc-400">
+									<div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
 										<Icon
 											name={IconName.Users}
 											className="h-3.5 w-3.5 shrink-0"
@@ -350,7 +352,7 @@ export function RulesSettingsPage() {
 										<RuleAuthor author={rule.created_by_user} />
 										<span className="ml-auto flex items-center gap-3">
 											<span>Last Modified</span>
-											<span className="text-body dark:text-zinc-300">
+											<span className="text-foreground">
 												{formatDate(rule.modified)}
 											</span>
 										</span>
@@ -379,12 +381,9 @@ export function RulesSettingsPage() {
 				<div>
 					<label
 						htmlFor="rule-name"
-						className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-heading dark:text-zinc-100"
+						className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground"
 					>
-						<Icon
-							name={IconName.Lightning}
-							className="h-4 w-4 text-secondary dark:text-zinc-400"
-						/>
+						<Icon name={IconName.Lightning} className="h-4 w-4 text-muted-foreground" />
 						Rule Name
 					</label>
 					<input
@@ -393,25 +392,25 @@ export function RulesSettingsPage() {
 						value={name}
 						onChange={(event) => setName(event.target.value)}
 						placeholder="Type Rule Name"
-						className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-500"
+						className={INPUT_CLASS}
 					/>
 					{/* The tags and the search are on the information card, and are not
 					    editable — worth saying inside the dialog that changes the one
 					    thing about a rule that is. */}
-					<p className="mt-1.5 text-xs text-secondary dark:text-zinc-400">
+					<p className="mt-1.5 text-xs text-muted-foreground">
 						Renaming does not change what the rule matches or the tags it applies.
 					</p>
 				</div>
 
 				{renameError ? (
-					<div className="rounded-lg border border-red-200/90 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+					<div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
 						{renameError}
 					</div>
 				) : null}
 
 				{/* Footer rule, as the tag dialog has: the negative margins cancel the
 				    body's padding so it spans the modal. */}
-				<div className="-mx-6 border-t border-zinc-200 dark:border-zinc-700" />
+				<div className="-mx-6 border-t border-border" />
 			</ModalCreateNewItem>
 
 			{/* The tags are the part worth asking about: they are on objects nobody
@@ -430,14 +429,14 @@ export function RulesSettingsPage() {
 						<>
 							<p>{`Are you sure you want to delete "${confirmDelete.name}"? This action cannot be undone.`}</p>
 							<fieldset className="mt-4">
-								<legend className="text-xs font-medium text-heading dark:text-zinc-200">
+								<legend className="text-xs font-medium text-foreground">
 									The tags this rule applied
 								</legend>
 								<div className="mt-2 space-y-2">
 									{DELETE_OPTIONS.map((option) => (
 										<label
 											key={option.label}
-											className="flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-200 px-3 py-2 hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800/80"
+											className="flex cursor-pointer items-start gap-2 rounded-lg border border-border px-3 py-2 hover:bg-muted/50"
 										>
 											<input
 												type="radio"
@@ -448,10 +447,10 @@ export function RulesSettingsPage() {
 												className={RADIO_CLASSNAME}
 											/>
 											<span>
-												<span className="block text-sm font-medium text-heading dark:text-zinc-100">
+												<span className="block text-sm font-medium text-foreground">
 													{option.label}
 												</span>
-												<span className="block text-xs text-secondary dark:text-zinc-400">
+												<span className="block text-xs text-muted-foreground">
 													{option.description}
 												</span>
 											</span>

@@ -94,7 +94,7 @@ def test_concatenates_every_schema_and_keeps_them_distinguishable() -> None:
     ):
         tables_df, columns_df = ingest_catalog(connector)
 
-    assert write.call_args.kwargs == {"num_workers": 4, "dialect": "postgres"}
+    assert write.call_args.kwargs == {"num_workers": 4}
     assert list(tables_df["id"]) == ["t1", "t2"]
     assert list(columns_df["id"]) == ["c1", "c2"]
     assert sorted(tables_df["table_schema"]) == ["analytics", "public"]

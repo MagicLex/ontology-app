@@ -34,8 +34,9 @@ export const pageWindow = (
 const defaultRangeText = ({ firstItemIndex, lastItemIndex, totalItems }: TableRangeMeta) =>
 	`${firstItemIndex}-${lastItemIndex} out of ${totalItems}`;
 
+// The design system's icon button, with the current page as its outline button.
 const BUTTON_CLASS =
-	'inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-30';
+	'inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-1.5 text-sm font-medium transition-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50';
 
 export const Pagination = ({
 	page,
@@ -53,7 +54,7 @@ export const Pagination = ({
 	return (
 		<nav
 			aria-label="Pagination"
-			className={`flex items-center gap-3 text-sm text-body dark:text-zinc-400 ${className ?? ''}`}
+			className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground ${className ?? ''}`}
 		>
 			<div className="flex items-center gap-1">
 				<button
@@ -61,13 +62,13 @@ export const Pagination = ({
 					aria-label="Previous page"
 					disabled={current <= 1}
 					onClick={() => onPageChange(current - 1)}
-					className={`${BUTTON_CLASS} hover:bg-zinc-100 dark:hover:bg-zinc-800`}
+					className={`${BUTTON_CLASS} border-transparent hover:bg-muted`}
 				>
 					<Icon name={IconName.ChevronRight} className="h-4 w-4 rotate-180" />
 				</button>
 				{pageWindow(current, pageCount).map((item, index) =>
 					item === ELLIPSIS ? (
-						<span key={`ellipsis-${index}`} className="px-1 text-secondary">
+						<span key={`ellipsis-${index}`} className="px-1 text-muted-foreground">
 							…
 						</span>
 					) : (
@@ -78,8 +79,8 @@ export const Pagination = ({
 							onClick={() => onPageChange(item)}
 							className={`${BUTTON_CLASS} ${
 								item === current
-									? 'bg-accent/15 text-accent-deep dark:text-accent-soft'
-									: 'hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
+									? 'border-border bg-background dark:border-input dark:bg-input/30'
+									: 'border-transparent hover:bg-muted'
 							}`}
 						>
 							{item}
@@ -91,12 +92,12 @@ export const Pagination = ({
 					aria-label="Next page"
 					disabled={current >= pageCount}
 					onClick={() => onPageChange(current + 1)}
-					className={`${BUTTON_CLASS} hover:bg-zinc-100 dark:hover:bg-zinc-800`}
+					className={`${BUTTON_CLASS} border-transparent hover:bg-muted`}
 				>
 					<Icon name={IconName.ChevronRight} className="h-4 w-4" />
 				</button>
 			</div>
-			<span className="whitespace-nowrap">
+			<span className="text-xs whitespace-nowrap text-muted-foreground">
 				{rangeTextFormatFn({ firstItemIndex, lastItemIndex, totalItems })}
 			</span>
 		</nav>

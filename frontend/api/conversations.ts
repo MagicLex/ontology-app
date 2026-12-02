@@ -4,6 +4,7 @@
 
 import type { AnswerSources } from '@/types/answerSources';
 import type { Conversation, ChatMessage } from '@/types/chat';
+import type { SemanticQuery } from '@/types/semanticQuery';
 
 export type ConversationSummary = {
 	id: string;
@@ -23,6 +24,8 @@ export type ConversationDetail = ConversationSummary & {
 		created_at: string;
 		/** Set on an answer; absent from a backend that does not store it. */
 		sources?: AnswerSources | null;
+		/** What an answer asked of the semantic layer; absent from older answers. */
+		semantic_query?: SemanticQuery | null;
 	}>;
 };
 
@@ -89,11 +92,14 @@ export function toConversation(detail: ConversationDetail): Conversation {
 export function toMessage(msg: ConversationDetail['messages'][number]): ChatMessage {
 	return {
 		id: msg.id,
+		persistedId: msg.id,
 		role: msg.role,
 		content: msg.content,
 		sql: msg.sql_code ?? undefined,
 		sqlResponse: msg.sql_response ?? undefined,
 		sources: msg.sources ?? undefined,
+		semanticQuery: msg.semantic_query ?? undefined,
+		draft: msg.semantic_query?.draft ?? undefined,
 		timestamp: new Date(msg.created_at).getTime(),
 	};
 }

@@ -56,14 +56,11 @@ def build_id_map() -> dict[str, str]:
     to describe the *same* entity on both backends or the normalised goldens
     compare nothing.
     """
-    from auto_ontology.dal.custom_analyses import list_custom_analyses
     from auto_ontology.dal.datasources import (
         fetch_databases,
         fetch_schemas_by_ids,
         fetch_schemas_for_database,
     )
-    from auto_ontology.dal.pql_analyses import list_pql_analyses
-    from auto_ontology.dal.sql_attributes import list_sql_attributes
     from auto_ontology.dal.terms import (
         fetch_all_terms,
         fetch_column_attributes_by_term_id,
@@ -93,42 +90,10 @@ def build_id_map() -> dict[str, str]:
                 f"/{attribute.get('source_column')}>"
             )
 
-    for attribute in list_sql_attributes():
-        id_map[attribute["id"]] = f"<sqlattr:{attribute['name']}>"
-    for analysis in list_custom_analyses():
-        id_map[analysis["id"]] = f"<analysis:{analysis['name']}>"
-    for analysis in list_pql_analyses():
-        id_map[analysis["id"]] = f"<pql:{analysis['name']}>"
     for zone in list_zones():
         id_map[zone["id"]] = f"<zone:{zone['name']}>"
 
-    # Statements carry no name, so they are keyed by their text -- stable across
-    # runs regardless of insertion order, which an id is not.
-    for statement in _all_statements():
-        digest = re.sub(r"\s+", " ", statement.get("sql") or "").strip()[:60]
-        if statement.get("id"):
-            id_map[statement["id"]] = f"<sql:{digest}>"
-
     return id_map
-
-
-def _all_statements() -> list[dict[str, Any]]:
-    """Every stored statement, reached through the reads that expose them.
-
-    No DAL function lists statements outright — they are always reached from a
-    table, an attribute or an analysis — so this unions those routes. A
-    statement no read can reach is one no golden can contain either, so nothing
-    is lost by not finding it.
-    """
-    from auto_ontology.dal.datasources import fetch_schemas_by_ids
-    from auto_ontology.dal.exploration import fetch_table_exploration_details
-
-    seen: dict[str, dict[str, Any]] = {}
-    for table_id in {row["table_id"] for row in fetch_schemas_by_ids()}:
-        for query in fetch_table_exploration_details(table_id).get("queries", []):
-            if query.get("id"):
-                seen[query["id"]] = query
-    return sorted(seen.values(), key=lambda row: row.get("sql") or "")
 
 
 # Keys whose value is wall-clock and therefore differs on every ingest. Redacted
@@ -265,28 +230,19 @@ class Capture:
 # are plumbing rather than reads.
 ZERO_ARG_READS: tuple[tuple[str, str], ...] = (
     ("attributes", "find_unlinked_fk_columns"),
-    ("connections", "list_connections"),
-    ("custom_analyses", "fetch_custom_analyses"),
     ("datasources", "fetch_all_schema_ids"),
     ("datasources", "fetch_all_tables_without_term"),
-    ("datasources", "fetch_join_edges"),
-    ("datasources", "fetch_sorted_tables"),
-    ("pql_analyses", "list_pql_analyses"),
-    ("sql_attributes", "list_sql_attributes"),
-    ("terms", "fetch_terms_with_sqls"),
     ("terms", "semantic_layer_calculated"),
     ("zones", "list_zones"),
 )
 
 # Reads whose only parameter is zone scoping, captured under every zone mode.
 ZONE_SCOPED_READS: tuple[tuple[str, str], ...] = (
-    ("custom_analyses", "list_custom_analyses"),
     ("datasources", "fetch_databases"),
     ("exploration", "fetch_data_exploration_edges"),
     ("exploration", "fetch_data_exploration_graph"),
     ("exploration", "fetch_semantic_exploration_graph"),
     ("exploration", "fetch_table_zones_map"),
-    ("sql_attributes", "fetch_sql_attribute_counts"),
     ("terms", "count_terms"),
     ("terms", "fetch_all_terms"),
     ("terms", "fetch_all_terms_and_attributes"),
@@ -317,14 +273,11 @@ def _fixture_ids() -> dict[str, Any]:
     with the DAL. Resolving by name through the same facade the captures use
     means the two backends are asked the same questions about the same fixture.
     """
-    from auto_ontology.dal.custom_analyses import list_custom_analyses
     from auto_ontology.dal.datasources import (
         fetch_databases,
         fetch_schemas_by_ids,
         fetch_schemas_for_database,
     )
-    from auto_ontology.dal.pql_analyses import list_pql_analyses
-    from auto_ontology.dal.sql_attributes import list_sql_attributes
     from auto_ontology.dal.terms import fetch_all_terms
     from auto_ontology.dal.zones import list_zones
 
@@ -366,18 +319,12 @@ def _fixture_ids() -> dict[str, Any]:
                 schema_public = schema["id"]
 
     terms = fetch_all_terms()
-    attributes = list_sql_attributes()
-    analyses = list_custom_analyses()
-    pql = list_pql_analyses()
     zones = list_zones()
 
     ids: dict[str, Any] = {
         "db_pagila": databases.get("pagila"),
         "schema_public": schema_public,
         "attr_film_id": _column_attribute_id("film id"),
-        "sqlattr_revenue": first(attributes, name="total revenue"),
-        "analysis_top_films": first(analyses, name="Top rented films"),
-        "pql_churn": pql[0]["id"] if pql else None,
         "zone_film": first(zones, name="Film domain"),
         "zone_cross": first(zones, name="Cross database"),
         "zone_retired": first(zones, name="Retired zone"),
@@ -434,11 +381,8 @@ def capture_arg_reads(cap: Capture, ids: dict[str, Any]) -> None:
     """Reads that take arguments, driven off the fixture's known entities."""
     from auto_ontology.dal import (
         attributes,
-        custom_analyses,
         datasources,
         exploration,
-        pql_analyses,
-        sql_attributes,
         terms,
         users,
         zones,
@@ -449,8 +393,6 @@ def capture_arg_reads(cap: Capture, ids: dict[str, Any]) -> None:
     term_film = ids["term_Film"]
     term_customer = ids["term_Customer"]
     attr = ids["attr_film_id"]
-    sqlattr = ids["sqlattr_revenue"]
-    analysis = ids["analysis_top_films"]
     run = cap.run
 
     # -- datasources -------------------------------------------------------
@@ -483,16 +425,8 @@ def capture_arg_reads(cap: Capture, ids: dict[str, Any]) -> None:
         lambda: datasources.fetch_tables_by_ids([film, rental]),
     )
     run(
-        "datasources.fetch_join_neighbors",
-        lambda: datasources.fetch_join_neighbors(film),
-    )
-    run(
         "datasources.fetch_schema_ids_for_database",
         lambda: datasources.fetch_schema_ids_for_database("pagila"),
-    )
-    run(
-        "datasources.fetch_bridge_table_candidates",
-        lambda: datasources.fetch_bridge_table_candidates("pagila"),
     )
     run(
         "datasources.fetch_col_table_contexts",
@@ -548,7 +482,6 @@ def capture_arg_reads(cap: Capture, ids: dict[str, Any]) -> None:
         "terms.fetch_terms_and_attributes_for_table",
         lambda: terms.fetch_terms_and_attributes_for_table(film),
     )
-    run("terms.fetch_table_schema_map", lambda: terms.fetch_table_schema_map("pagila"))
     run("terms.fetch_term_synonyms", lambda: terms.fetch_term_synonyms([attr]))
     run(
         "terms.find_column_attribute_by_column_id",
@@ -595,70 +528,6 @@ def capture_arg_reads(cap: Capture, ids: dict[str, Any]) -> None:
     run(
         "attributes.find_join_path__unknown",
         lambda: attributes.find_join_path("no-such-id", ids["col_film_film_id"]),
-    )
-
-    # -- sql_attributes ----------------------------------------------------
-    run(
-        "sql_attributes.get_sql_attribute_by_id",
-        lambda: sql_attributes.get_sql_attribute_by_id(sqlattr),
-    )
-    run(
-        "sql_attributes.get_full_sql_attribute_by_id",
-        lambda: sql_attributes.get_full_sql_attribute_by_id(sqlattr),
-    )
-    run(
-        "sql_attributes.fetch_sql_attributes_by_term_id",
-        lambda: sql_attributes.fetch_sql_attributes_by_term_id(term_film),
-    )
-    run(
-        "sql_attributes.count_sql_attributes_by_term_id",
-        lambda: sql_attributes.count_sql_attributes_by_term_id(term_film),
-    )
-    run(
-        "sql_attributes.fetch_sql_attributes_with_sql",
-        lambda: sql_attributes.fetch_sql_attributes_with_sql([sqlattr]),
-    )
-    run(
-        "sql_attributes.fetch_tables_from_sql_attributes",
-        lambda: sql_attributes.fetch_tables_from_sql_attributes([sqlattr]),
-    )
-    run(
-        "sql_attributes.find_attr_by_name",
-        lambda: sql_attributes.find_attr_by_name("total revenue", None),
-    )
-    run(
-        "sql_attributes.find_attr_by_name__absent",
-        lambda: sql_attributes.find_attr_by_name("no such attribute", None),
-    )
-
-    # -- custom / pql analyses --------------------------------------------
-    run(
-        "custom_analyses.get_custom_analysis_by_id",
-        lambda: custom_analyses.get_custom_analysis_by_id(analysis),
-    )
-    run(
-        "custom_analyses.fetch_custom_analyses_with_sql",
-        lambda: custom_analyses.fetch_custom_analyses_with_sql([analysis]),
-    )
-    run(
-        "custom_analyses.fetch_tables_from_custom_analyses",
-        lambda: custom_analyses.fetch_tables_from_custom_analyses([analysis]),
-    )
-    run(
-        "custom_analyses.find_analysis_by_name",
-        lambda: custom_analyses.find_analysis_by_name("Top rented films", None),
-    )
-    run(
-        "pql_analyses.get_pql_analysis_by_id",
-        lambda: pql_analyses.get_pql_analysis_by_id(ids["pql_churn"]),
-    )
-    run(
-        "pql_analyses.fetch_pql_analyses_by_ids",
-        lambda: pql_analyses.fetch_pql_analyses_by_ids([ids["pql_churn"]]),
-    )
-    run(
-        "pql_analyses.find_pql_analysis_by_name",
-        lambda: pql_analyses.find_pql_analysis_by_name("Customer churn", None),
     )
 
     # -- exploration -------------------------------------------------------

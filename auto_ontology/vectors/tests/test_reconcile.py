@@ -30,9 +30,9 @@ from auto_ontology.vectors.tests import support
 from auto_ontology.vectors.tests.support import SPACE, FakeEmbedder, LocalStore
 
 #: Objects of :func:`support.seed_shop` with a document: three Terms, three
-#: ColumnAttributes, two Tables, five Columns, a SqlAttribute, two
-#: CustomAnalyses (the rejected suggestion has none) and a PqlAnalysis.
-DOCUMENTS = 17
+#: ColumnAttributes, two Tables, five Columns, a CustomAnalysis (the rejected
+#: suggestion has none), a Metric and an acronym.
+DOCUMENTS = 16
 
 
 def test_a_first_pass_embeds_everything_and_a_second_nothing(
@@ -46,7 +46,7 @@ def test_a_first_pass_embeds_everything_and_a_second_nothing(
 
     assert first == Reconciled(DOCUMENTS, 0, DOCUMENTS, 0, 0, emptied=True)
     assert second == Reconciled(DOCUMENTS, DOCUMENTS, 0, 0, 0)
-    assert [len(call) for call in embed.calls] == [5, 5, 5, 2]
+    assert [len(call) for call in embed.calls] == [5, 5, 5, 1]
     assert {thread.name for thread in embed.threads} == {"MainThread"}
 
 
@@ -59,7 +59,8 @@ def test_a_change_of_metadata_alone_embeds_again_and_a_gone_object_is_deleted(
     text = vectors.stored([shop["Customer id"]])[shop["Customer id"]].text
     store_column_uniqueness(shop["customers"], {"id": False})
     context.graph().write(
-        "MATCH (p:PqlAnalysis) WHERE p.id = $id DETACH DELETE p", {"id": shop["churn"]}
+        "MATCH (m:Metric) WHERE m.id = $id DETACH DELETE m",
+        {"id": shop["order_count"]},
     )
     embed.calls.clear()
 
@@ -67,7 +68,7 @@ def test_a_change_of_metadata_alone_embeds_again_and_a_gone_object_is_deleted(
 
     assert found == Reconciled(DOCUMENTS - 1, DOCUMENTS - 2, 1, 0, 1)
     assert embed.embedded == [text]
-    stored = vectors.stored([shop["Customer id"], shop["churn"]])
+    stored = vectors.stored([shop["Customer id"], shop["order_count"]])
     assert list(stored) == [shop["Customer id"]]
     assert stored[shop["Customer id"]].metadata["is_unique"] is False
 

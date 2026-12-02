@@ -21,7 +21,7 @@ import relate
 from auto_ontology.jobs import embed, runtime
 from auto_ontology.jobs.runtime import JobStore, VectorsLineage
 from auto_ontology.jobs.tests.conftest import _forget
-from auto_ontology.store import context, history
+from auto_ontology.store import changes, context, history
 from auto_ontology.store.files import CHECKPOINT_PREFIX, LocalFileStore
 from auto_ontology.store.lineage import Lineage
 from auto_ontology.vectors import bound as bound_vectors
@@ -121,8 +121,12 @@ def test_a_job_publishes_the_vectors_built_for_the_graph_right_after_it(
 
     published = _vectors_of(with_vectors)
     assert published["graph"] == _graph_head(with_vectors).id
-    assert set(published["vectors"]) >= {shop["Order"], shop["orders"], shop["churn"]}
-    assert len(published["vectors"]) == 17
+    assert set(published["vectors"]) >= {
+        shop["Order"],
+        shop["orders"],
+        shop["order_count"],
+    }
+    assert len(published["vectors"]) == 16
     assert history.head(VECTORS_STORE).generation == 2
 
 
@@ -156,15 +160,15 @@ def test_a_discard_drops_the_vectors_written_since_the_last_publication(
         support.node("Term", name="Gone", description="Never published.")
         bound_vectors.reconcile()
         vectors = context.vectors()
-        assert len(vectors.store.fingerprints()) == 18
+        assert len(vectors.store.fingerprints()) == 17
 
         run.discard("a failed source")
 
-        assert len(context.vectors().store.fingerprints()) == 17
+        assert len(context.vectors().store.fingerprints()) == 16
         run.publish("what is left")
 
     assert shop["Order"] in _vectors_of(with_vectors)["vectors"]
-    assert len(_vectors_of(with_vectors)["vectors"]) == 17
+    assert len(_vectors_of(with_vectors)["vectors"]) == 16
 
 
 def test_a_writer_reconciles_vectors_built_for_another_generation(
@@ -215,7 +219,7 @@ def test_a_failed_embedding_publishes_the_rest_without_naming_the_graph(
 
     published = _vectors_of(with_vectors)
     assert published["graph"] == before != _graph_head(with_vectors).id
-    assert len(published["vectors"]) == 17
+    assert len(published["vectors"]) == 16
 
 
 def _term(name: str) -> str:
@@ -243,3 +247,74 @@ def test_garbage_collection_keeps_the_last_two_vectors_generations(
     assert held == sorted(
         f"{CHECKPOINT_PREFIX}{row['id']}" for row in accepted if row["generation"] > 0
     )
+
+
+def test_a_point_publishes_the_vectors_alone_when_only_they_changed(
+    with_vectors: JobStore, embedder: FakeEmbedder
+) -> None:
+    """Finding F4: a step that changed nothing publishes nothing, and one
+    that changed only the vectors, a stale vector made current, publishes
+    them alone."""
+    with runtime.pipeline("ingest") as run:
+        _seed_and_refresh(run)
+    graph, vectors = _graph_head(with_vectors), history.head(VECTORS_STORE)
+
+    with runtime.pipeline("compile") as run:
+        start = changes.mark()
+        assert runtime.publish_changes(run, "nothing", start) == changes.Changes()
+        assert (_graph_head(with_vectors), history.head(VECTORS_STORE)) == (
+            graph,
+            vectors,
+        )
+
+        bound = bound_vectors.bound()
+        assert isinstance(bound, runtime.JobVectors)
+        customer = _term("Customer")
+        bound.store.remove([customer])
+        start = changes.mark()
+        bound_vectors.reconcile()
+        found = runtime.publish_changes(run, "a stale vector", start)
+
+    assert found == changes.Changes(vectors=True)
+    assert _graph_head(with_vectors) == graph
+    assert history.head(VECTORS_STORE).generation == vectors.generation + 1
+    assert customer in _vectors_of(with_vectors)["vectors"]
+
+
+def test_the_embedding_model_a_job_loaded_is_released_before_its_project_copy(
+    with_vectors: JobStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from auto_ontology.hopsworks import embedding_cpu
+    from auto_ontology.hopsworks.embedding_cpu import LocalModel
+
+    class _Model:
+        def encode(self, sentences: list[str], **_: Any) -> list[list[float]]:
+            return [[1.0] for _ in sentences]
+
+        def get_embedding_dimension(self) -> int:
+            return 1
+
+    model = LocalModel(
+        _Model,
+        name="tiny version 1",
+        prefixes={"query": "", "passage": ""},
+        dimension=1,
+    )
+    embedding_cpu.install(model)
+    copied = runtime._copy_for_project
+    held_at_copy: list[bool] = []
+
+    def copy_for_project(store: JobStore) -> None:
+        held_at_copy.append(model._model is not None)
+        copied(store)
+
+    monkeypatch.setattr(runtime, "_copy_for_project", copy_for_project)
+    try:
+        model.wait()
+        with runtime.pipeline("ingest") as run:
+            _seed_and_refresh(run)
+            assert model._model is not None
+    finally:
+        embedding_cpu.install(None)
+
+    assert held_at_copy == [False]

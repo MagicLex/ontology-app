@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import shlex
-from typing import Any
 
 from auto_ontology.hopsworks import jobs
 
@@ -31,12 +30,6 @@ def _start(step: str, args: str | None = None) -> None:
         logger.exception("Could not start the %s job", step)
 
 
-def trigger_ingest(connection: dict[str, Any]) -> None:
-    """Ingest the source that was just added or changed."""
-    source = connection.get("data_source") or connection.get("database_name")
-    _start("ingest", f"--source {shlex.quote(source)}" if source else None)
-
-
 def trigger_semantic_compile() -> None:
     _start("compile")
 
@@ -44,8 +37,7 @@ def trigger_semantic_compile() -> None:
 def is_semantic_compilation_running() -> bool:
     """Whether the compile job, or the reset job run with ``--semantic``,
     which rebuilds a semantic layer with a compile pass, has an execution
-    queued or running. A reset that removes a source compiles nothing. False
-    when Hopsworks cannot be asked."""
+    queued or running. False when Hopsworks cannot be asked."""
     return jobs.is_running("compile") or jobs.is_running("reset", argument=_SEMANTIC)
 
 
@@ -61,8 +53,3 @@ def start_semantic_reset(database_name: str | None = None) -> bool:
     whether a run started, False when a reset run is queued or running.
     Raises what starting a job raises."""
     return jobs.start_pipeline_job("reset", _reset_arguments(database_name))
-
-
-def trigger_reset(database_name: str) -> None:
-    """Remove a deleted source's catalog, semantic layer and vectors."""
-    _start("reset", f"--all --database {shlex.quote(database_name)}")

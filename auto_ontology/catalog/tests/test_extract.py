@@ -23,7 +23,6 @@ def _connector(tables: list[dict], columns: list[dict]) -> SimpleNamespace:
         get_tables=lambda: pd.DataFrame(tables),
         get_columns=lambda: pd.DataFrame(columns),
         get_views=lambda: pd.DataFrame(),
-        get_queries=lambda: pd.DataFrame(),
         get_pks=lambda: pd.DataFrame(),
         get_fks=lambda: pd.DataFrame(),
     )

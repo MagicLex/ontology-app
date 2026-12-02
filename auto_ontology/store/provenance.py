@@ -42,14 +42,16 @@ class Source(StrEnum):
     """What can establish a fact."""
 
     SOURCE_CATALOG = "source_catalog"
+    FEATURE_GROUP = "feature_group"
     SOURCE_COMMENT = "source_comment"
     PLATFORM_INTELLIGENCE = "platform_intelligence"
     MODEL = "model"
     PERSON = "person"
-    IMPORT = "import"
-    QUERY_HISTORY = "query_history"
     RULE = "rule"
     ENTITY_RESOLUTION = "entity_resolution"
+    SEMANTIC_LAYER = "semantic_layer"
+    #: A document of the system (HWORKS-3942); ``src_ref`` is its path.
+    DOCUMENT = "document"
 
 
 #: The five property names, reserved on every node and relationship.
@@ -61,10 +63,10 @@ JOB_SOURCES: Mapping[str, Source] = MappingProxyType(
         "ingest": Source.SOURCE_CATALOG,
         "compile": Source.MODEL,
         "embed": Source.MODEL,
-        "import_model": Source.IMPORT,
         # A reset runs because a person asked for it.
         "reset": Source.PERSON,
         "resolve": Source.ENTITY_RESOLUTION,
+        "documents": Source.DOCUMENT,
     }
 )
 

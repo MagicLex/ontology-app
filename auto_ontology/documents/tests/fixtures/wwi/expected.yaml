@@ -1,0 +1,1292 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+#
+# What a correct extraction finds in the wwi example documents, written by
+# dev_tools/wwi_documents.py with them: the labelled set HWORKS-3942 P2 and
+# HWORKS-3744 measure extraction against, and HWORKS-3949's. `system` names
+# the Terms the labelled system has. A document's `terms` are the Terms a
+# correct extraction keeps: its own vocabulary, and a generic word only as
+# the Term of the system it `matches`; `not_terms` are what it must not make
+# a Term of, with the reason; `relationships` the statements of how terms
+# relate it keeps and `refused_relationships` those with an end that is no
+# Term or that no document defines. Each item's quote occurs in a passage of
+# its document once white
+# space is normalised, on the page, sheet or under the heading `where` names;
+# an item whose origin is scan is on a page without a text layer and occurs
+# only in what a vision model reads.
+language: en
+system:
+  terms:
+  - name: Sales Order
+    description: 'One row per sales order: who ordered, when, who sold it and its status.'
+    synonyms:
+    - Order
+  - name: Sales Order Line
+    description: One row per product on a sales order.
+  - name: Customer
+    description: One row per customer.
+  - name: Product
+    description: One row per product the company sells.
+    synonyms:
+    - Stock item
+documents:
+  wwi_glossary.pdf:
+    kinds:
+    - glossary
+    pages: 4
+    pages_without_text: []
+    terms:
+    - name: Customer
+      definition: A business that buys products from Wide World Importers, such as a novelty
+        shop, a supermarket or a gift store.
+      synonyms:
+      - client
+      - buyer
+      swedish:
+      - kund
+      quote: A business that buys products from Wide World Importers, such as a novelty shop,
+        a supermarket or a gift store.
+      where:
+        page: 1
+      generic: true
+      matches: Customer
+    - name: Sales order
+      definition: A customer's request for one or more products on one date, taken by a salesperson.
+      synonyms:
+      - order
+      - SO
+      swedish:
+      - försäljningsorder
+      quote: A customer's request for one or more products on one date, taken by a salesperson.
+      where:
+        page: 1
+      generic: true
+      matches: Sales Order
+    - name: Order line
+      definition: One product on a sales order, with its quantity and unit price.
+      synonyms:
+      - line item
+      swedish:
+      - orderrad
+      quote: One product on a sales order, with its quantity and unit price.
+      where:
+        page: 1
+      generic: true
+      matches: Sales Order Line
+    - name: Buying group
+      definition: A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees
+        one price list for all its members.
+      synonyms: []
+      swedish:
+      - inköpsgrupp
+      quote: A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees one
+        price list for all its members.
+      where:
+        page: 3
+      generic: false
+    - name: Chiller stock
+      definition: Products that must be kept between 3 and 4 degrees, such as the chocolate
+        frogs; a pick list holds them last.
+      synonyms:
+      - cold stock
+      swedish:
+      - kylvara
+      quote: Products that must be kept between 3 and 4 degrees, such as the chocolate frogs;
+        a pick list holds them last.
+      where:
+        page: 3
+      generic: false
+    - name: Days sales outstanding
+      definition: the average number of days between an invoice and its payment, over the
+        last 90 days.
+      synonyms:
+      - DSO
+      swedish:
+      - kundkredittid
+      quote: 'Days sales outstanding: the average number of days between an invoice and its
+        payment, over the last 90 days.'
+      where:
+        page: 3
+      generic: false
+    - name: Product
+      definition: An item Wide World Importers sells, such as a mug or a toy.
+      synonyms: []
+      swedish:
+      - produkt
+      quote: An item Wide World Importers sells, such as a mug or a toy.
+      where:
+        page: 3
+      generic: true
+      matches: Product
+    - name: Order
+      definition: The order desk's short name for a sales order.
+      synonyms: []
+      swedish: []
+      quote: The order desk's short name for a sales order.
+      where:
+        page: 4
+      generic: true
+      matches: Sales Order
+    - name: Stock item
+      definition: The warehouse's own name for a product, as its stock records list it.
+      synonyms: []
+      swedish: []
+      quote: The warehouse's own name for a product, as its stock records list it.
+      where:
+        page: 4
+      generic: false
+      matches: Product
+    - name: Frog run
+      definition: The order desk's name for a sales order of chiller stock only, which ships
+        the day it is taken.
+      synonyms: []
+      swedish: []
+      quote: The order desk's name for a sales order of chiller stock only, which ships the
+        day it is taken.
+      where:
+        page: 4
+      generic: false
+    not_terms:
+    - name: Revenue
+      reason: generic word
+      quote: The quantity times the unit price, summed over the order lines of delivered and
+        shipped orders. Cancelled orders carry no revenue.
+      where:
+        page: 1
+    - name: Customer category
+      reason: generic word
+      quote: 'The kind of shop a customer runs: Novelty Shop, Supermarket, Gift Store, Computer
+        Store or Corporate.'
+      where:
+        page: 1
+    - name: Sales territory
+      reason: generic word
+      quote: The region a state or province belongs to for sales reporting, such as West or
+        Northeast.
+      where:
+        page: 1
+    - name: Credit limit
+      reason: generic word
+      quote: The largest amount a customer may owe Wide World Importers at one time, in US
+        dollars.
+      where:
+        page: 1
+    - name: Stock on hand
+      reason: generic word
+      quote: The units of a product in the warehouse now.
+      where:
+        page: 1
+    - name: DSO
+      reason: abbreviation
+      quote: 'Days sales outstanding: the average number of days between an invoice and its
+        payment, over the last 90 days.'
+      where:
+        page: 3
+    - name: EAN
+      reason: abbreviation
+      quote: European Article Number.
+      where:
+        page: 3
+    - name: User
+      reason: generic word
+      quote: A person who signs in to the order system.
+      where:
+        page: 3
+    - name: SALES_ORDER_LINES
+      reason: identifier
+      quote: The table that holds one row per product on a sales order.
+      where:
+        page: 3
+    - name: Order date
+      reason: generic word
+      quote: The day a customer places a sales order.
+      where:
+        page: 4
+    - name: Unit price
+      reason: generic word
+      quote: What one unit of a product costs on the price list.
+      where:
+        page: 4
+    - name: Dispatch note
+      reason: no definition
+      quote: Följesedel.
+      where:
+        page: 4
+      definition: Följesedel.
+      swedish:
+      - följesedel
+    - name: Net sales value
+      reason: no definition
+      quote: Net sales value (NSV).
+      where:
+        page: 4
+      definition: Net sales value (NSV).
+    - name: sales_orders
+      reason: identifier
+      quote: The sales tables are sales_orders, sales_order_lines, sales_customers and sales_products.
+      where:
+        page: 3
+    - name: sales_order_lines
+      reason: identifier
+      quote: The sales tables are sales_orders, sales_order_lines, sales_customers and sales_products.
+      where:
+        page: 3
+    - name: sales_customers
+      reason: identifier
+      quote: The sales tables are sales_orders, sales_order_lines, sales_customers and sales_products.
+      where:
+        page: 3
+    - name: sales_products
+      reason: identifier
+      quote: The sales tables are sales_orders, sales_order_lines, sales_customers and sales_products.
+      where:
+        page: 3
+    acronyms:
+    - name: WWI
+      expansion: Wide World Importers
+      quote: 'WWI: Wide World Importers.'
+      where:
+        page: 2
+    - name: SO
+      expansion: Sales order
+      quote: 'SO: Sales order.'
+      where:
+        page: 2
+    - name: SKU
+      expansion: Stock keeping unit, the code of one product
+      quote: 'SKU: Stock keeping unit, the code of one product.'
+      where:
+        page: 2
+    - name: AR
+      expansion: Accounts receivable
+      quote: 'AR: Accounts receivable.'
+      where:
+        page: 2
+    - name: DSO
+      expansion: Days sales outstanding
+      quote: 'DSO: Days sales outstanding.'
+      where:
+        page: 2
+    - name: ETA
+      expansion: Estimated time of arrival
+      quote: 'ETA: Estimated time of arrival.'
+      where:
+        page: 2
+    - name: EAN
+      expansion: European Article Number
+      quote: 'EAN: European Article Number.'
+      where:
+        page: 2
+    relationships:
+    - type: IS_A
+      from: Chiller stock
+      to: Product
+      generic_ends:
+      - Product
+      quote: Chiller stock is a kind of product.
+      where:
+        page: 2
+    - type: PART_OF
+      from: Order line
+      to: Sales order
+      generic_ends:
+      - Order line
+      - Sales order
+      quote: An order line is part of a sales order.
+      where:
+        page: 2
+    - type: PART_OF
+      from: Customer
+      to: Buying group
+      generic_ends:
+      - Customer
+      quote: A customer is part of a buying group.
+      where:
+        page: 2
+    - type: RELATED_TO
+      from: Customer
+      to: Sales order
+      name: places
+      cardinality: one to many
+      generic_ends:
+      - Customer
+      - Sales order
+      quote: 'A customer places sales orders: one customer places many sales orders.'
+      where:
+        page: 2
+    - type: IS_A
+      from: Frog run
+      to: Sales order
+      generic_ends:
+      - Sales order
+      quote: A frog run is a kind of sales order.
+      where:
+        page: 2
+    refused_relationships:
+    - type: IS_A
+      from: Corporate customer
+      to: Customer
+      generic_ends:
+      - Corporate customer
+      - Customer
+      quote: A corporate customer is a kind of customer.
+      where:
+        page: 2
+      reason: generic word
+    - type: IS_A
+      from: Novelty item
+      to: Product
+      generic_ends:
+      - Novelty item
+      - Product
+      quote: A novelty item is a kind of product.
+      where:
+        page: 2
+      reason: generic word
+    - type: PART_OF
+      from: City
+      to: State or province
+      generic_ends:
+      - City
+      - State or province
+      quote: A city is part of a state or province.
+      where:
+        page: 2
+      reason: generic word
+    - type: PART_OF
+      from: Frog run
+      to: Dock slot
+      generic_ends: []
+      quote: A frog run is part of a dock slot.
+      where:
+        page: 2
+      reason: a term no document defines
+  wwi_order_guide.docx:
+    kinds:
+    - guide
+    processes:
+    - name: Taking a sales order
+      steps:
+      - order: 1
+        text: The salesperson records the order in the order system with the customer and
+          the order date.
+        role: Salesperson
+        system: Order system
+        quote: The salesperson records the order in the order system with the customer and
+          the order date.
+      - order: 2
+        text: The order system checks the customer's credit limit; an order over the remaining
+          credit waits until the credit controller approves it.
+        role: Credit controller
+        system: Order system
+        quote: The order system checks the customer's credit limit; an order over the remaining
+          credit waits until the credit controller approves it.
+      - order: 3
+        text: The salesperson adds an order line per product with the quantity and the unit
+          price from the price list.
+        role: Salesperson
+        system: Order system
+        quote: The salesperson adds an order line per product with the quantity and the unit
+          price from the price list.
+      - order: 4
+        text: The warehouse picker picks the goods and the order's status becomes Shipped
+          when they leave the warehouse.
+        role: Warehouse picker
+        system: Warehouse management system
+        quote: The warehouse picker picks the goods and the order's status becomes Shipped
+          when they leave the warehouse.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Taking a sales order
+    - name: Handling a return
+      steps:
+      - order: 1
+        text: The customer service agent registers the return in the CRM with the order number.
+        role: Customer service agent
+        system: CRM
+        quote: The customer service agent registers the return in the CRM with the order number.
+      - order: 2
+        text: The warehouse receives the returned goods and checks them.
+        role: Warehouse picker
+        system: Warehouse management system
+        quote: The warehouse receives the returned goods and checks them.
+      - order: 3
+        text: The finance clerk issues a credit note in the finance system.
+        role: Finance clerk
+        system: Finance system
+        quote: The finance clerk issues a credit note in the finance system.
+      - order: 4
+        text: The customer service agent sets the order's status to Cancelled when every line
+          of it is returned.
+        role: Customer service agent
+        system: Order system
+        quote: The customer service agent sets the order's status to Cancelled when every
+          line of it is returned.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Handling a return
+    roles:
+    - Credit controller
+    - Customer service agent
+    - Finance clerk
+    - Salesperson
+    - Warehouse picker
+    systems:
+    - CRM
+    - Finance system
+    - Order system
+    - Warehouse management system
+    business_rules:
+    - text: An order with status Cancelled is left out of revenue.
+      quote: An order with status Cancelled is left out of revenue.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Business rules
+    - text: Revenue is counted on the order date, not on the delivery date.
+      quote: Revenue is counted on the order date, not on the delivery date.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Business rules
+    - text: Unit prices are stored in US cents and shown in dollars.
+      quote: Unit prices are stored in US cents and shown in dollars.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Business rules
+    relationships:
+    - type: RELATED_TO
+      from: Pick wave
+      to: Chiller stock
+      name: holds
+      cardinality: one to many
+      generic_ends: []
+      quote: 'A pick wave holds chiller stock: one pick wave holds many chiller stock products.'
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Orders, invoices and shipments
+    refused_relationships:
+    - type: IS_A
+      from: Credit note
+      to: Invoice
+      generic_ends:
+      - Credit note
+      - Invoice
+      quote: A credit note is a kind of invoice.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Orders, invoices and shipments
+      reason: generic word
+    - type: PART_OF
+      from: Pick list
+      to: Shipment
+      generic_ends:
+      - Pick list
+      - Shipment
+      quote: A pick list is part of a shipment.
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Orders, invoices and shipments
+      reason: generic word
+    - type: RELATED_TO
+      from: Salesperson
+      to: Sales order
+      name: takes
+      cardinality: one to many
+      generic_ends:
+      - Salesperson
+      - Sales order
+      quote: 'A salesperson takes sales orders: one salesperson takes many sales orders.'
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Orders, invoices and shipments
+      reason: generic word
+    - type: RELATED_TO
+      from: Sales order
+      to: Invoice
+      name: is invoiced by
+      cardinality: one to one
+      generic_ends:
+      - Sales order
+      - Invoice
+      quote: 'A sales order is invoiced by one invoice: one sales order, one invoice.'
+      where:
+        heading:
+        - 'Wide World Importers: order to delivery guide'
+        - Orders, invoices and shipments
+      reason: generic word
+  wwi_codes.xlsx:
+    kinds:
+    - glossary
+    terms:
+    - name: Chiller stock
+      codes:
+      - CH
+      definition: Products kept between 3 and 4 degrees; picked last.
+      synonyms: []
+      quote: Products kept between 3 and 4 degrees; picked last.
+      where:
+        sheet: Stock class
+      generic: false
+    - name: Buying group
+      codes:
+      - TT
+      - WT
+      definition: null
+      synonyms: []
+      where:
+        sheet: Buying group
+      generic: false
+    not_terms:
+    - name: Delivered
+      reason: generic word
+      quote: The customer has received every line of the order.
+      where:
+        sheet: Order status
+    - name: Shipped
+      reason: generic word
+      quote: The goods have left the warehouse.
+      where:
+        sheet: Order status
+    - name: Cancelled
+      reason: generic word
+      quote: The order was cancelled or every line was returned.
+      where:
+        sheet: Order status
+    - name: D
+      reason: code value
+      quote: '| D |'
+      where:
+        sheet: Order status
+    - name: S
+      reason: code value
+      quote: '| S |'
+      where:
+        sheet: Order status
+    - name: C
+      reason: code value
+      quote: '| C |'
+      where:
+        sheet: Order status
+    - name: CH
+      reason: code value
+      quote: '| CH |'
+      where:
+        sheet: Stock class
+    - name: DG
+      reason: code value
+      quote: '| DG |'
+      where:
+        sheet: Stock class
+    - name: TT
+      reason: code value
+      quote: '| TT |'
+      where:
+        sheet: Buying group
+    - name: WT
+      reason: code value
+      quote: '| WT |'
+      where:
+        sheet: Buying group
+    - name: CO
+      reason: code value
+      quote: '| CO |'
+      where:
+        sheet: Delivery method
+    - name: PU
+      reason: code value
+      quote: '| PU |'
+      where:
+        sheet: Delivery method
+    - name: PT
+      reason: code value
+      quote: '| PT |'
+      where:
+        sheet: Delivery method
+    - name: Tailspin Toys
+      reason: code value
+      quote: '| TT | Tailspin Toys | Tailspin Toys |'
+      where:
+        sheet: Buying group
+      definition: Tailspin Toys
+      codes:
+      - TT
+    - name: Wingtip Toys
+      reason: code value
+      quote: '| WT | Wingtip Toys | Wingtip Toys |'
+      where:
+        sheet: Buying group
+      definition: Wingtip Toys
+      codes:
+      - WT
+    - name: Courier
+      reason: code value
+      quote: '| CO | Courier |'
+      where:
+        sheet: Delivery method
+      definition: Courier
+      codes:
+      - CO
+    - name: Pickup
+      reason: code value
+      quote: '| PU | Pickup |'
+      where:
+        sheet: Delivery method
+      definition: Pickup
+      codes:
+      - PU
+    - name: Post
+      reason: code value
+      quote: '| PT | Post |'
+      where:
+        sheet: Delivery method
+      definition: Post
+      codes:
+      - PT
+    - name: Order amounts
+      reason: column group
+      quote: '| Order amounts | sales_order_lines.quantity, sales_order_lines.unit_price |
+        Per order line. |'
+      where:
+        sheet: Order figures
+    - name: Order dates
+      reason: column group
+      quote: '| Order dates | sales_orders.order_date | In the warehouse''s time zone. |'
+      where:
+        sheet: Order figures
+    - name: Credit
+      reason: column group
+      quote: '| Credit | sales_customers.credit_limit |  |'
+      where:
+        sheet: Order figures
+    - name: Novelty Shop
+      reason: generic word
+      quote: A shop that sells novelty items and gifts.
+      where:
+        sheet: Customer category
+    - name: Supermarket
+      reason: generic word
+      quote: A grocery chain store.
+      where:
+        sheet: Customer category
+    - name: Gift Store
+      reason: generic word
+      quote: A shop that sells gifts and cards.
+      where:
+        sheet: Customer category
+    - name: Computer Store
+      reason: generic word
+      quote: A shop that sells computers and accessories.
+      where:
+        sheet: Customer category
+    - name: Corporate
+      reason: generic word
+      quote: A company that buys for its own staff.
+      where:
+        sheet: Customer category
+    - name: Dry goods
+      reason: generic word
+      quote: Products kept at room temperature.
+      where:
+        sheet: Stock class
+    - name: West
+      reason: generic word
+      quote: '| West | California, Washington |'
+      where:
+        sheet: Sales territory
+    - name: Southwest
+      reason: generic word
+      quote: '| Southwest | Texas |'
+      where:
+        sheet: Sales territory
+    - name: Northeast
+      reason: generic word
+      quote: '| Northeast | New York, Massachusetts |'
+      where:
+        sheet: Sales territory
+    - name: Southeast
+      reason: generic word
+      quote: '| Southeast | Florida, Georgia |'
+      where:
+        sheet: Sales territory
+    - name: Great Lakes
+      reason: generic word
+      quote: '| Great Lakes | Illinois |'
+      where:
+        sheet: Sales territory
+    business_rules:
+    - text: An order of status Delivered counts as revenue.
+      quote: '| D | Delivered | The customer has received every line of the order. | yes |'
+      where:
+        sheet: Order status
+    - text: An order of status Shipped counts as revenue.
+      quote: '| S | Shipped | The goods have left the warehouse. | yes |'
+      where:
+        sheet: Order status
+    - text: An order of status Cancelled does not count as revenue.
+      quote: '| C | Cancelled | The order was cancelled or every line was returned. | no |'
+      where:
+        sheet: Order status
+    columns:
+    - table: sales_order_lines
+      column: quantity
+      description: 'Order amounts: Per order line.'
+      quote: '| Order amounts | sales_order_lines.quantity, sales_order_lines.unit_price |
+        Per order line. |'
+      where:
+        sheet: Order figures
+    - table: sales_order_lines
+      column: unit_price
+      description: 'Order amounts: Per order line.'
+      quote: '| Order amounts | sales_order_lines.quantity, sales_order_lines.unit_price |
+        Per order line. |'
+      where:
+        sheet: Order figures
+    - table: sales_orders
+      column: order_date
+      description: 'Order dates: In the warehouse''s time zone.'
+      quote: '| Order dates | sales_orders.order_date | In the warehouse''s time zone. |'
+      where:
+        sheet: Order figures
+    - table: sales_customers
+      column: credit_limit
+      description: Credit
+      quote: '| Credit | sales_customers.credit_limit |  |'
+      where:
+        sheet: Order figures
+  wwi_handbook.md:
+    kinds:
+    - glossary
+    - guide
+    terms:
+    - name: Backorder
+      definition: An order line that waits for stock.
+      synonyms: []
+      swedish:
+      - restorder
+      quote: An order line that waits for stock.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+      generic: false
+    - name: Pick wave
+      definition: A batch of sales orders the warehouse picks together; a new wave starts
+        every two hours.
+      synonyms: []
+      swedish:
+      - plockvåg
+      quote: A batch of sales orders the warehouse picks together; a new wave starts every
+        two hours.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+      generic: false
+    - name: Frog floor
+      definition: The stock on hand, `stock_on_hand`, below which chiller stock is ordered
+        again.
+      synonyms: []
+      swedish:
+      - grodgolv
+      quote: The stock on hand, `stock_on_hand`, below which chiller stock is ordered again.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+      generic: false
+    - name: Frog pallet
+      definition: A frog pallet is a pallet that carries chiller stock only and is loaded
+        last.
+      synonyms: []
+      quote: A **frog pallet** is a pallet that carries chiller stock only and is loaded last.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+      generic: false
+    - name: Blue lane
+      definition: Blue lanes are the picking aisles next to the loading dock.
+      synonyms: []
+      quote: '**Blue lanes** are the picking aisles next to the loading dock.'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+      generic: false
+    not_terms:
+    - name: Price list
+      reason: generic word
+      quote: The unit price of every product, valid from a date.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - name: Month end
+      reason: generic word
+      quote: The last calendar day of a month, when revenue is reported.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - name: Shelf value
+      reason: column group
+      quote: '| Shelf value | `STOCK_ITEMS.unit_price`, `STOCK_ITEMS.stock_on_hand` | The
+        list price times the units in the warehouse. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 4. Report figures
+    - name: Range split
+      reason: column group
+      quote: '| Range split | `STOCK_ITEMS.category` | One line of the report per category.
+        |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 4. Report figures
+    - name: DM
+      reason: code value
+      quote: '`DM` = Damaged in transit'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 5. Return reasons
+    - name: WI
+      reason: code value
+      quote: '`WI` = Wrong item sent'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 5. Return reasons
+    - name: Damaged in transit
+      reason: code value
+      quote: '`DM` = Damaged in transit'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 5. Return reasons
+      definition: '`DM` = Damaged in transit'
+      codes:
+      - DM
+    - name: Wrong item sent
+      reason: code value
+      quote: '`WI` = Wrong item sent'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 5. Return reasons
+      definition: '`WI` = Wrong item sent'
+      codes:
+      - WI
+    - name: Supplier-held
+      reason: listed value
+      quote: A backorder can be supplier-held, customs-held or dock-split.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - name: Customs-held
+      reason: listed value
+      quote: A backorder can be supplier-held, customs-held or dock-split.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - name: Dock-split
+      reason: listed value
+      quote: A backorder can be supplier-held, customs-held or dock-split.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - name: Desk-checked
+      reason: notation label
+      quote: '| Desk-checked | The description was confirmed against the order system. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 6. How to read the dictionary
+    - name: Name-guessed
+      reason: notation label
+      quote: '| Name-guessed | The description was taken from the column''s name and is not
+        confirmed. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 6. How to read the dictionary
+    - name: Cross-table
+      reason: notation label
+      quote: '| Cross-table | The column means the same in every sales table. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 6. How to read the dictionary
+    - name: Amounts in `unit_price` and `credit_limit`
+      reason: identifier
+      quote: Amounts in `unit_price` and `credit_limit` are US cents.
+      definition: are US cents.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 6. How to read the dictionary
+    - name: Agreed credit ceiling
+      reason: column phrase
+      quote: '`sales_customers.credit_limit` is the **agreed credit ceiling** of a customer.'
+      definition: '`sales_customers.credit_limit` is the agreed credit ceiling of a customer.'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 6. How to read the dictionary
+    - name: Quantity
+      reason: column phrase
+      quote: Quantities are counted in units, never in cases.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 6. How to read the dictionary
+    relationships:
+    - type: IS_A
+      from: Backorder
+      to: Order line
+      generic_ends:
+      - Order line
+      quote: A backorder is a kind of order line.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - type: RELATED_TO
+      from: Product
+      to: Order line
+      name: appears on
+      cardinality: one to many
+      generic_ends:
+      - Product
+      - Order line
+      quote: 'A product appears on order lines: one product appears on many order lines.'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    - type: RELATED_TO
+      from: Pick wave
+      to: Sales order
+      name: groups
+      cardinality: one to many
+      generic_ends:
+      - Sales order
+      quote: 'A pick wave groups sales orders: one pick wave groups many sales orders.'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+    refused_relationships:
+    - type: PART_OF
+      from: State or province
+      to: Sales territory
+      generic_ends:
+      - State or province
+      - Sales territory
+      quote: A state or province is part of a sales territory.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 1. Glossary
+      reason: generic word
+    processes:
+    - name: Closing a month
+      steps:
+      - order: 1
+        text: The finance clerk exports the month's invoices.
+        role: Finance clerk
+        system: Finance system
+        quote: The finance clerk exports the month's invoices.
+      - order: 2
+        text: The finance clerk compares the invoiced orders with the shipped orders of the
+          month.
+        role: Finance clerk
+        system: Order system
+        quote: The finance clerk compares the invoiced orders with the shipped orders of the
+          month.
+      - order: 3
+        text: The sales manager approves the month's revenue report.
+        role: Sales manager
+        system: Reporting
+        quote: The sales manager approves the month's revenue report.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 2. Closing a month
+    roles:
+    - Finance clerk
+    - Sales manager
+    systems:
+    - Finance system
+    - Order system
+    - Reporting
+    business_rules:
+    - text: A month is closed on the third working day of the next month.
+      quote: A month is closed on the third working day of the next month.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 2. Closing a month
+    - text: sales_order_lines joins sales_orders on order_id.
+      quote: sales_order_lines joins sales_orders on order_id.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 2. Closing a month
+    tables:
+    - table: sales_orders
+      description: 'One row per sales order: who ordered, when, who sold it and its status.'
+      quote: 'One row per sales order: who ordered, when, who sold it and its status.'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_orders
+    - table: sales_order_lines
+      description: One row per product on a sales order.
+      quote: One row per product on a sales order.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_order_lines
+    - table: sales_customers
+      description: One row per customer.
+      quote: One row per customer.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_products
+      description: One row per product the company sells.
+      quote: One row per product the company sells.
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - STOCK_ITEMS - sales_products
+    columns:
+    - table: sales_orders
+      column: order_id
+      description: The order's number, unique per order.
+      quote: '| `order_id` | The order''s number, unique per order. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_orders
+    - table: sales_orders
+      column: customer_id
+      description: The customer who placed the order.
+      quote: '| `customer_id` | The customer who placed the order. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_orders
+    - table: sales_orders
+      column: order_date
+      description: The day the order was taken.
+      quote: '| `order_date` | The day the order was taken. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_orders
+    - table: sales_orders
+      column: salesperson
+      description: The salesperson who took the order.
+      quote: '| `salesperson` | The salesperson who took the order. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_orders
+    - table: sales_orders
+      column: status
+      description: Delivered, Shipped or Cancelled.
+      quote: '| `status` | Delivered, Shipped or Cancelled. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_orders
+    - table: sales_order_lines
+      column: order_line_id
+      description: The line's number, unique per line.
+      quote: '| `order_line_id` | The line''s number, unique per line. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_order_lines
+    - table: sales_order_lines
+      column: order_id
+      description: The order the line belongs to.
+      quote: '| `order_id` | The order the line belongs to. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_order_lines
+    - table: sales_order_lines
+      column: product_id
+      description: The product ordered.
+      quote: '| `product_id` | The product ordered. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_order_lines
+    - table: sales_order_lines
+      column: quantity
+      description: Units ordered.
+      quote: '| `quantity` | Units ordered. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_order_lines
+    - table: sales_order_lines
+      column: unit_price
+      description: Price of one unit in US cents when the order was taken.
+      quote: '| `unit_price` | Price of one unit in US cents when the order was taken. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_order_lines
+    - table: sales_customers
+      column: customer_id
+      description: The customer's number.
+      quote: '| `customer_id` | The customer''s number. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_customers
+      column: name
+      description: The customer's trading name.
+      quote: '| `name` | The customer''s trading name. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_customers
+      column: category
+      description: The customer category, such as Gift Store.
+      quote: '| `category` | The customer category, such as Gift Store. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_customers
+      column: city_id
+      description: The city of the customer's main shop.
+      quote: '| `city_id` | The city of the customer''s main shop. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_customers
+      column: credit_limit
+      description: The customer's credit limit in US cents.
+      quote: '| `credit_limit` | The customer''s credit limit in US cents. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_customers
+      column: account_opened
+      description: The day the customer's account was opened.
+      quote: '| `account_opened` | The day the customer''s account was opened. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - sales_customers
+    - table: sales_products
+      column: product_id
+      description: The product's number.
+      quote: '| `product_id` | The product''s number. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - STOCK_ITEMS - sales_products
+    - table: sales_products
+      column: name
+      description: The product's name.
+      quote: '| `name` | The product''s name. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - STOCK_ITEMS - sales_products
+    - table: sales_products
+      column: category
+      description: Novelty, Toys, Mugs, Packaging or Clothing.
+      quote: '| `category` | Novelty, Toys, Mugs, Packaging or Clothing. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - STOCK_ITEMS - sales_products
+    - table: sales_products
+      column: unit_price
+      description: The list price of one unit in US cents.
+      quote: '| `unit_price` | The list price of one unit in US cents. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - STOCK_ITEMS - sales_products
+    - table: sales_products
+      column: stock_on_hand
+      description: Units in the warehouse now.
+      quote: '| `stock_on_hand` | Units in the warehouse now. |'
+      where:
+        heading:
+        - Wide World Importers sales handbook
+        - 3. Data dictionary
+        - STOCK_ITEMS - sales_products
+  wwi_returns_notice.pdf:
+    kinds:
+    - guide
+    pages: 2
+    pages_without_text:
+    - 2
+    business_rules:
+    - text: Goods may be returned within 30 days of delivery.
+      quote: Goods may be returned within 30 days of delivery.
+      origin: scan
+      where:
+        page: 2
+    - text: A returned order line is refunded at its unit price.
+      quote: A returned order line is refunded at its unit price.
+      origin: scan
+      where:
+        page: 2
+    - text: Opened packaging is refunded at half price.
+      quote: Opened packaging is refunded at half price.
+      origin: scan
+      where:
+        page: 2

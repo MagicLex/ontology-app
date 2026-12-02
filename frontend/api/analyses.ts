@@ -16,16 +16,6 @@ export type CustomAnalysesListParams = PageParams & {
 	query?: string;
 };
 
-export type CustomAnalysisCreatePayload = {
-	name: string;
-	description: string;
-	sql: string;
-};
-
-type CreateResponse = ResponseWithError<{ data: CustomAnalysis }>;
-type UpdateResponse = ResponseWithError<{ data: CustomAnalysis }>;
-type DeleteResponse = ResponseWithError<{ data: { id: string } }>;
-type ValidateResponse = ResponseWithError<{ data: { valid: boolean; sql: string } }>;
 type SuggestionsResponse = ResponseWithError<ResponseWithCount<CustomAnalysis[]>>;
 type DecisionResponse = ResponseWithError<{ data: SuggestionDecision }>;
 type RunResponse = ResponseWithError<{ data: SavedQueryRows }>;
@@ -36,23 +26,9 @@ export const analyses = {
 			...(params?.query ? { query: params.query } : {}),
 			...pageQuery(params),
 		}),
-	validate: (sql: string): Promise<ValidateResponse> =>
-		requests.post<{ data: { valid: boolean; sql: string } }>('custom-analyses/validate', {
-			sql,
-		}),
-	create: (payload: CustomAnalysisCreatePayload): Promise<CreateResponse> =>
-		requests.post<{ data: CustomAnalysis }>('custom-analyses', payload),
-	update: (id: string, payload: CustomAnalysisCreatePayload): Promise<UpdateResponse> =>
-		requests.put<{ data: CustomAnalysis }>(
-			`custom-analyses/${encodeURIComponent(id)}`,
-			payload,
-		),
-	delete: (id: string): Promise<DeleteResponse> =>
-		requests.delete<{ data: { id: string } }>(`custom-analyses/${encodeURIComponent(id)}`),
-	/** The questions the ontology suggested, of one database when `database` is given. */
-	suggestions: (database?: string, states?: AnalysisState[]): Promise<SuggestionsResponse> =>
+	/** The questions the ontology suggested, of every database. */
+	suggestions: (states?: AnalysisState[]): Promise<SuggestionsResponse> =>
 		requests.get<ResponseWithCount<CustomAnalysis[]>>('custom-analyses/suggestions', {
-			...(database ? { database } : {}),
 			...(states?.length ? { state: states } : {}),
 		}),
 	certify: (id: string): Promise<DecisionResponse> =>

@@ -4,7 +4,7 @@
 
 /**
  * The tags-on-an-object half of tagging, shared by every page that has a
- * detail view: terms, their column and SQL attributes, and catalog tables and
+ * detail view: terms, their column attributes, and catalog tables and
  * columns.
  *
  * The three pieces here are the three a page needs, and they are together

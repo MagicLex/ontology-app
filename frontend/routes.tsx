@@ -13,6 +13,9 @@ import { useMe } from '@/hooks/useMe';
 const ChatView = lazy(() =>
 	import('@/components/chatPage/ChatView').then((m) => ({ default: m.ChatView })),
 );
+const DashboardView = lazy(() =>
+	import('@/components/dashboardPage/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
 const DiscoveryView = lazy(() =>
 	import('@/components/discoveryPage/DiscoveryView').then((m) => ({ default: m.DiscoveryView })),
 );
@@ -34,6 +37,11 @@ const DataWorkspaceView = lazy(() =>
 );
 const AnalyticsView = lazy(() =>
 	import('@/components/analyticsPage/AnalyticsView').then((m) => ({ default: m.AnalyticsView })),
+);
+const DocumentsSettingsPage = lazy(() =>
+	import('@/pages/settings/documents/DocumentsSettingsPage').then((m) => ({
+		default: m.DocumentsSettingsPage,
+	})),
 );
 const SourcesSettingsPage = lazy(() =>
 	import('@/pages/settings/sources/SourcesSettingsPage').then((m) => ({
@@ -68,11 +76,14 @@ const AgentSettingsPage = lazy(() =>
 		default: m.AgentSettingsPage,
 	})),
 );
-const ImportExportPage = lazy(() =>
-	import('@/pages/settings/import-export/ImportExportPage').then((m) => ({
-		default: m.ImportExportPage,
-	})),
-);
+
+/** Every member reads the Documents page; the other settings are an admin's. */
+const SettingsIndex = () => {
+	const { isAdmin } = useMe();
+	return <Navigate to={isAdmin ? 'sources' : 'documents'} replace />;
+};
+
+const admin = (page: ReactNode) => <RequireAdmin>{page}</RequireAdmin>;
 
 /** Readers have no chat, so they land on Discovery. */
 const HomeRedirect = () => {
@@ -124,6 +135,14 @@ export const router = createHashRouter([
 					</RequirePermission>
 				),
 			},
+			{
+				path: 'dashboard',
+				element: (
+					<RequirePermission permission={Permission.ChatUse}>
+						<DashboardView />
+					</RequirePermission>
+				),
+			},
 			{ path: 'discovery', element: <DiscoveryPage /> },
 			{ path: 'terms', element: <TermsView /> },
 			{ path: 'analysis', element: <AnalysisView /> },
@@ -139,21 +158,20 @@ export const router = createHashRouter([
 			},
 			{
 				path: 'settings',
-				element: (
-					<RequireAdmin>
-						<SettingsPanelLayout />
-					</RequireAdmin>
-				),
+				element: <SettingsPanelLayout />,
 				children: [
-					{ index: true, element: <Navigate to="sources" replace /> },
-					{ path: 'sources', element: <SourcesSettingsPage /> },
-					{ path: 'tags', element: <TagsSettingsView /> },
-					{ path: 'rules', element: <RulesSettingsPage /> },
-					{ path: 'pii', element: <PiiSettingsPage /> },
-					{ path: 'semantic-input', element: <SemanticInputPage /> },
-					{ path: 'semantic-compilation', element: <SemanticCompilationPage /> },
-					{ path: 'agent-settings', element: <AgentSettingsPage /> },
-					{ path: 'import-export', element: <ImportExportPage /> },
+					{ index: true, element: <SettingsIndex /> },
+					{ path: 'sources', element: admin(<SourcesSettingsPage />) },
+					{ path: 'documents', element: <DocumentsSettingsPage /> },
+					{ path: 'tags', element: admin(<TagsSettingsView />) },
+					{ path: 'rules', element: admin(<RulesSettingsPage />) },
+					{ path: 'pii', element: admin(<PiiSettingsPage />) },
+					{ path: 'semantic-input', element: admin(<SemanticInputPage />) },
+					{
+						path: 'semantic-compilation',
+						element: admin(<SemanticCompilationPage />),
+					},
+					{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
 				],
 			},
 			{ path: '*', element: <Navigate to="/" replace /> },

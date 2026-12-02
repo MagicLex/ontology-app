@@ -17,5 +17,4 @@ export enum Permission {
 	ChatUse = 'chat:use',
 	CatalogEdit = 'catalog:edit',
 	AnalysisManage = 'analysis:manage',
-	ConversationDelete = 'conversation:delete',
 }

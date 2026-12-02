@@ -52,10 +52,10 @@ export const ZoomControls = ({ controller }: ZoomControlsProps) => {
 
 	return (
 		<div className="flex items-center gap-2">
-			<div className="flex h-10 items-center rounded-lg border border-zinc-200 bg-white shadow-md dark:border-zinc-700 dark:bg-zinc-900">
+			<div className="flex h-8 items-center rounded-lg border border-border bg-card dark:border-input">
 				<Button
 					theme={ButtonTheme.Icon}
-					size={Size.LARGE}
+					size={Size.SMALL}
 					iconOnly
 					type="button"
 					onClick={zoomOut}
@@ -63,12 +63,12 @@ export const ZoomControls = ({ controller }: ZoomControlsProps) => {
 				>
 					−
 				</Button>
-				<span className="w-12 text-center text-xs text-body dark:text-zinc-300">
+				<span className="w-11 text-center text-xs text-foreground tabular-nums">
 					{Math.round(zoom * 100)}%
 				</span>
 				<Button
 					theme={ButtonTheme.Icon}
-					size={Size.LARGE}
+					size={Size.SMALL}
 					iconOnly
 					type="button"
 					onClick={zoomIn}
@@ -77,10 +77,10 @@ export const ZoomControls = ({ controller }: ZoomControlsProps) => {
 					+
 				</Button>
 			</div>
-			<div className="overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-md dark:border-zinc-700 dark:bg-zinc-900">
+			<div>
 				<Button
-					theme={ButtonTheme.Icon}
-					size={Size.LARGE}
+					theme={ButtonTheme.Secondary}
+					size={Size.REGULAR}
 					iconOnly
 					type="button"
 					onClick={resetView}

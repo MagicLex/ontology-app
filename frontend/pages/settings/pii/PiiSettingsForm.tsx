@@ -40,21 +40,17 @@ export const PiiSettingsForm = ({ initialEnabled }: { initialEnabled: boolean })
 
 	return (
 		<div className="h-full overflow-auto p-6">
-			<div className="mx-auto max-w-xl">
-				<h1 className="mb-1 text-lg font-semibold text-heading dark:text-zinc-100">
-					PII Settings
-				</h1>
-				<p className="mb-4 text-xs text-secondary">
+			<div className="w-full max-w-5xl">
+				<h2 className="mb-1 text-base font-semibold text-foreground">PII Settings</h2>
+				<p className="mb-4 text-sm text-muted-foreground">
 					When enabled, ingest classifies catalog columns and attaches the shared PII tag.
 					Turn it off to skip that step; existing tags are left in place.
 				</p>
 
-				<div className="flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
+				<div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
 					<div className="flex flex-col pr-4">
-						<span className="text-sm font-medium text-heading dark:text-zinc-100">
-							PII Detection
-						</span>
-						<span className="text-xs text-secondary">
+						<span className="text-sm font-medium text-foreground">PII Detection</span>
+						<span className="text-xs text-muted-foreground">
 							{enabled
 								? 'On — ingest classifies columns and tags PII.'
 								: 'Off — ingest skips PII classification.'}

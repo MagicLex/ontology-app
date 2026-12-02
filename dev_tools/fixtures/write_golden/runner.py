@@ -47,7 +47,6 @@ def empty_store() -> None:
     Raises :class:`OracleError` when a row survives, since a run that does not
     start from nothing is not a recording of the scenario.
     """
-    from auto_ontology.connectors.registry import invalidate_connectors_cache
     from auto_ontology.dal import groups, rules, settings, tags
 
     seed_graph_fixture.reset_graph()
@@ -59,7 +58,6 @@ def empty_store() -> None:
         settings.delete_acronym(acronym["id"])
     for group in groups.list_groups():
         groups.delete_group(group["id"])
-    invalidate_connectors_cache()
 
     graph = read_graph()
     left = {kind: len(rows) for kind, rows in graph.nodes.items() if rows}
@@ -76,21 +74,10 @@ def _seams(clock: Clock) -> Iterator[None]:
     nor are the vectors, which no binding of the scenario carries; the clock
     is the DAL's own source of Python time.
     """
-    from auto_ontology.connectors import sources
     from auto_ontology.dal import types as dal_types
-
-    def nothing(*args: Any, **kwargs: Any) -> None:
-        return None
-
-    def connector(data_source: str) -> SimpleNamespace:
-        return SimpleNamespace(
-            database_name=scenario.SOURCE_DATABASES[data_source], close=nothing
-        )
 
     replaced = [
         (dal_types, "datetime", SimpleNamespace(now=clock.now)),
-        (sources, "create_connector", connector),
-        (sources.hopsworks, "connection_string", lambda source: source["data_source"]),
     ]
     with contextlib.ExitStack() as stack:
         for module, name, replacement in replaced:
@@ -221,11 +208,10 @@ class Run:
                 )
         return state, bound
 
-    def seed(self, source: seed_graph_fixture.Source = "recording") -> dict[str, Any]:
-        """Build the fixture the read golden uses, its catalog read from
-        *source*, and return its whole state."""
+    def seed(self) -> dict[str, Any]:
+        """Build the fixture the read golden uses and return its whole state."""
         empty_store()
-        seed_graph_fixture.build(reset=False, source=source)
+        seed_graph_fixture.build(reset=False)
         self._state, _ = self._observe()
         return self._state
 
@@ -278,14 +264,11 @@ class Run:
 @contextlib.contextmanager
 def scenario_run() -> Iterator[Run]:
     """A :class:`Run` with the seams in place; the store is emptied on the way out."""
-    from auto_ontology.connectors.registry import invalidate_connectors_cache
-
     run = Run()
     with _seams(run.clock):
         try:
             yield run
         finally:
-            invalidate_connectors_cache()
             empty_store()
 
 

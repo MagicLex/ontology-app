@@ -13,7 +13,11 @@ environment at import time:
 2. log in to Hopsworks and set ``ONTOLOGY_TABLE_PREFIX`` from the app's table prefix;
 3. for a job, set ``MYSQL_*`` from the member's online storage connector (the
    app gets them from the platform);
-4. set the model environment (:mod:`auto_ontology.hopsworks.models`).
+4. set the model environment (:mod:`auto_ontology.hopsworks.models`);
+5. with ``embedding.mode: cpu``, start loading the embedding model
+   (:mod:`auto_ontology.hopsworks.embedding_cpu`): the app is served once it
+   has loaded, and a job waits for it here, before its step takes the lease;
+   a step of :data:`EMBED_WHEN_NEEDED` loads it when it first embeds.
 """
 
 from __future__ import annotations
@@ -41,9 +45,12 @@ JOB_MODULES = {
     "compile": "compile",
     "embed": "embed",
     "reset": "reset",
-    "import": "import_model",
     "resolve": "resolve",
+    "documents": "documents",
 }
+#: Steps whose cpu-mode embedding model loads on the first text they embed,
+#: not at start: a documents run that finds nothing changed embeds nothing.
+EMBED_WHEN_NEEDED = frozenset({"documents"})
 
 
 def _arguments(value: Any) -> dict[str, str]:
@@ -95,8 +102,10 @@ def own_tables(config: OntologyConfig, table_prefix: str) -> str:
     return f"^(?:{'|'.join(alternatives)})"
 
 
-def bootstrap(argv: list[str], *, job: bool) -> list[str]:
-    """Prepare the process environment; returns the arguments left for the step."""
+def bootstrap(argv: list[str], *, job: bool, embed_at_start: bool = True) -> list[str]:
+    """Prepare the process environment; returns the arguments left for the
+    step. Without ``embed_at_start`` the cpu mode's model loads when the
+    step first embeds."""
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--config")
     # Appended by Hopsworks to every scheduled run; no step uses them.
@@ -124,7 +133,26 @@ def bootstrap(argv: list[str], *, job: bool) -> list[str]:
         job_database_env(feature_store(config.feature_store))
     chosen = models.configure(config)
     logger.info("Ontology %s: models %s", config.name, chosen)
+    if config.embedding.mode == "cpu":
+        load_embedding_model(
+            config, chosen["embedding"]["endpoint"], job=job, now=embed_at_start
+        )
     return rest
+
+
+def load_embedding_model(
+    config: OntologyConfig, files: str, *, job: bool, now: bool = True
+) -> None:
+    """Start loading the cpu mode's model, whose files are at ``files``; a
+    job waits for it, and so meets a model that does not fit the system
+    before it takes the lease. Raises what the load raises, for a job.
+    Without ``now`` the model is the process's but loads on the first text
+    embedded, which then meets that error instead."""
+    from auto_ontology.hopsworks import embedding_cpu
+
+    model = embedding_cpu.start(config.embedding, files, now=now)
+    if job and now:
+        model.wait()
 
 
 def app_handle() -> Any:
@@ -164,6 +192,8 @@ def job(step: str) -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    rest = bootstrap(sys.argv[1:], job=True)
+    rest = bootstrap(
+        sys.argv[1:], job=True, embed_at_start=step not in EMBED_WHEN_NEEDED
+    )
     module = import_module(f"auto_ontology.jobs.{JOB_MODULES[step]}")
     sys.exit(module.main(rest))

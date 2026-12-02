@@ -38,6 +38,16 @@ logger = logging.getLogger(__name__)
 # "database" is redundant anyway: a Schema belongs to exactly one database.
 _COLUMN_MERGE_KEYS = ["table_schema", "table_name", "column_name"]
 
+# What the source owns of a table in both: refreshed when it changed.
+_TABLE_SOURCE_OWNED = (
+    "table_type",
+    "pk",
+    "feature_group",
+    "feature_group_version",
+    "feature_group_id",
+    "feature_store",
+)
+
 
 def accumulate_added_column_props(added_column, edges_to_add, new_schema):
     new_table_node_props = new_schema.get_table_node_props(added_column.table_name)
@@ -141,7 +151,7 @@ def update_diff_from_existing_schema(new_schema, latest_timestamp):
             new_props = new_schema.get_table_node_props(table_name)
             changed = {
                 key: new_props.get(key)
-                for key in ("table_type", "pk")
+                for key in _TABLE_SOURCE_OWNED
                 if key in new_props and new_props.get(key) != existing_props.get(key)
             }
             if changed:
@@ -211,7 +221,16 @@ def update_diff_from_existing_schema(new_schema, latest_timestamp):
             suffixes=("_graph", "_files"),
         )
 
-        list_of_props = ["data_type", "is_nullable", "ordinal_position"]
+        list_of_props = [
+            prop
+            for prop in (
+                "data_type",
+                "is_nullable",
+                "ordinal_position",
+                "source_column",
+            )
+            if f"{prop}_graph" in columns_merge and f"{prop}_files" in columns_merge
+        ]
         if len(list_of_props) > 0:
             column_diffs = []
             for prop in list_of_props:

@@ -45,7 +45,7 @@ export const ProgressBar = ({
 	return (
 		<div className={`w-full ${className}`}>
 			{showHeader ? (
-				<div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-secondary">
+				<div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-muted-foreground">
 					{label ? <span>{label}</span> : <span />}
 					{showValue && !isIndeterminate ? (
 						<span className="tabular-nums">{displayPercent}%</span>
@@ -59,15 +59,15 @@ export const ProgressBar = ({
 				aria-valuemax={isIndeterminate ? undefined : 100}
 				aria-valuenow={isIndeterminate ? undefined : displayPercent}
 				aria-valuetext={isIndeterminate ? undefined : `${displayPercent}%`}
-				className={`overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700 ${trackSizeClasses[size]}`}
+				className={`overflow-hidden rounded-full bg-accent ${trackSizeClasses[size]}`}
 			>
 				{isIndeterminate ? (
 					<div
-						className={`${trackSizeClasses[size]} w-1/3 rounded-full bg-accent motion-safe:animate-progress-indeterminate`}
+						className={`${trackSizeClasses[size]} w-1/3 rounded-full bg-primary motion-safe:animate-progress-indeterminate`}
 					/>
 				) : (
 					<div
-						className={`${trackSizeClasses[size]} rounded-full bg-accent transition-[width] duration-300 ease-out`}
+						className={`${trackSizeClasses[size]} rounded-full bg-primary transition-[width] duration-300 ease-out`}
 						style={{ width: `${displayPercent}%` }}
 					/>
 				)}

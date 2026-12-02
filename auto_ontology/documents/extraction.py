@@ -1,0 +1,260 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+
+"""The documents job's second half before its graph write (HWORKS-3942 plan
+D7): for each document whose statements are not of its current version,
+the data dictionary in code (:mod:`.dictionary`), the other passages by the
+model (:mod:`.extract`), the quote check, what may be a Term
+(:mod:`.vocabulary`), the matching of its terms with the system's
+(:mod:`.matching`), and what the graph gets of it (:mod:`.writes`).
+
+Every document of the run is extracted and matched before any is settled,
+so a generic word one document defines is kept when another document of
+the run makes a Term of it, and a relation's end may be a term of another
+document of the run.
+
+The model calls of a run are bounded by a budget. A document is extracted
+whole or not at all: one whose sections would take the run past its budget
+waits for the next run, and so do the ones after it, unless it is the run's
+first, which goes whatever it costs, so that a document larger than the
+budget is still extracted.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+from auto_ontology.documents import extract, language, vocabulary
+from auto_ontology.documents.dictionary import DictionaryReader
+from auto_ontology.documents.extract import Model, ask_roles
+from auto_ontology.documents.items import Extraction, Snapshot, SystemTerm, TermItem
+from auto_ontology.documents.matching import Nearest, ask_confirm, match_terms
+from auto_ontology.documents.model import ReadDocument
+from auto_ontology.documents.store import PassageRow
+from auto_ontology.documents.vocabulary import Ends, Identifiers, Refusals
+from auto_ontology.documents.writes import DocumentInfo, DocumentWrite, build
+
+#: Model calls a run makes unless ``--extract-calls`` says.
+EXTRACT_CALLS = 200
+
+#: ``texts -> vectors``, each embedded the same way.
+Embed = Callable[[list[str]], list[Sequence[float] | None]]
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A document to extract: its passages as stored, in reading order, and
+    the file read into blocks for its dictionary tables."""
+
+    info: DocumentInfo
+    read: ReadDocument
+    passages: tuple[PassageRow, ...]
+    role_words: tuple[str, ...] = ()
+
+
+@dataclass
+class ExtractionReport:
+    """What the extraction of a run did, for the run report."""
+
+    documents: int = 0
+    extracted: int = 0
+    #: Document paths left for the next run by the budget.
+    waiting: list[str] = field(default_factory=list)
+    calls: int = 0
+    failed_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    #: Items kept, by kind, before the graph write.
+    items: Counter[str] = field(default_factory=Counter)
+    #: Items dropped, by kind and reason.
+    dropped: Counter[str] = field(default_factory=Counter)
+    #: Items whose quote was in another passage of their section.
+    relocated: int = 0
+    #: Terms matched to the system's by name, synonym or meaning, and new.
+    matched: Counter[str] = field(default_factory=Counter)
+    dictionary_tables: int = 0
+    dictionary_columns: int = 0
+    #: Dictionary sections, the system's tables or not, and their passages,
+    #: none of which the model read.
+    dictionary_sections: int = 0
+    dictionary_passages: int = 0
+    #: Dictionary entries the system has no table or column for.
+    unmatched: int = 0
+    unmatched_examples: list[str] = field(default_factory=list)
+    #: What the model listed that is no Term, by reason
+    #: (:data:`~.vocabulary.REASONS`, and ``relation: <reason>`` for a
+    #: relation an end of which is none), and a few names of each.
+    refused: Counter[str] = field(default_factory=Counter)
+    refused_examples: dict[str, list[str]] = field(default_factory=dict)
+
+
+def nearest_by(embed: Embed, terms: Sequence[SystemTerm]) -> Nearest:
+    """:data:`~.matching.Nearest` over ``terms``, embedded with ``embed`` on
+    the first question, by cosine similarity."""
+    vectors: list[tuple[str, list[float]]] = []
+
+    def unit(vector: Sequence[float]) -> list[float]:
+        norm = math.sqrt(sum(float(x) ** 2 for x in vector)) or 1.0
+        return [float(x) / norm for x in vector]
+
+    def nearest(text: str) -> list[tuple[str, float]]:
+        if not vectors and terms:
+            texts = [f"{t.name}: {t.description or ''}" for t in terms]
+            vectors.extend(
+                (term.id, unit(vector))
+                for term, vector in zip(terms, embed(texts), strict=True)
+                if vector
+            )
+        (asked,) = embed([text])
+        if not asked or not vectors:
+            return []
+        question = unit(asked)
+        scored = [
+            (term_id, sum(a * b for a, b in zip(question, vector, strict=True)))
+            for term_id, vector in vectors
+        ]
+        return sorted(scored, key=lambda hit: -hit[1])
+
+    return nearest
+
+
+def document_language(passages: Sequence[PassageRow]) -> str | None:
+    """The language its entry gives the passages of a document, else the
+    one most of their characters are in."""
+    given = next((p.language for p in passages if p.language), None)
+    return given or language.majority(p.text for p in passages)[0]
+
+
+def _lists(document: Pending) -> dict[str, str]:
+    """The heading each passage of ``document`` is under, its sheet's name
+    for a workbook: the name of the list a row of a code list is in."""
+    return {
+        passage.passage_id: (
+            passage.heading.split(" > ")[-1] if passage.heading else ""
+        )
+        or passage.sheet
+        for passage in document.passages
+    }
+
+
+def _count(report: ExtractionReport, items: Extraction) -> None:
+    for kind, found in (
+        ("terms", items.terms),
+        ("synonyms", [s for t in items.terms for s in t.synonyms]),
+        ("acronyms", items.acronyms),
+        ("relations", items.relations),
+        ("processes", items.processes),
+        ("steps", [s for p in items.processes for s in p.steps]),
+        ("rules", items.rules),
+        ("descriptions", items.descriptions),
+    ):
+        report.items[kind] += len(found)
+
+
+@dataclass
+class Extracted:
+    """One document's items as the run keeps them."""
+
+    document: Pending
+    items: Extraction
+
+
+def extract_items(
+    pending: Sequence[Pending],
+    snapshot: Snapshot,
+    model: Model,
+    *,
+    budget: int = EXTRACT_CALLS,
+    nearest: Nearest | None = None,
+) -> tuple[list[Extracted], Ends, ExtractionReport]:
+    """The items of each of ``pending`` the budget lets this run extract,
+    in order, as :mod:`.vocabulary` keeps them; the Terms their relations'
+    ends are; and the report."""
+    report = ExtractionReport(documents=len(pending))
+    roles = ask_roles(model)
+    confirm = ask_confirm(model)
+    refusals = Refusals()
+    found_items: list[
+        tuple[Pending, Extraction, Identifiers, set[str], list[TermItem]]
+    ] = []
+    for index, document in enumerate(pending):
+        reader = DictionaryReader(snapshot, roles, document.role_words)
+        dictionary = reader.read(document.read, document.passages)
+        parts = extract.sections(document.passages, dictionary.passages)
+        if index and model.usage.calls + len(parts) > budget:
+            report.waiting = [p.info.path for p in pending[index:]]
+            break
+        found = extract.extract(
+            model,
+            document.info.name,
+            document.info.kinds,
+            parts,
+            document.role_words,
+            document_language(document.passages),
+        )
+        items = found.items
+        items.extend(dictionary.items)
+        identifiers = Identifiers(snapshot, dictionary.identifiers)
+        terms, screened, refused, coded = vocabulary.screen(
+            items.terms, items.acronyms, identifiers
+        )
+        refusals.update(screened)
+        matched, _ = match_terms(
+            terms, snapshot.terms, nearest=nearest, confirm=confirm
+        )
+        items.terms = vocabulary.by_meaning(matched, snapshot.terms)
+        report.matched.update(
+            f"by_{term.matched_by}" if term.matched_by else "new"
+            for term in items.terms
+        )
+        report.dropped += found.dropped + dictionary.dropped
+        report.relocated += found.relocated
+        report.dictionary_tables += dictionary.tables
+        report.dictionary_columns += dictionary.columns
+        report.dictionary_sections += dictionary.sections
+        report.dictionary_passages += len(dictionary.passages)
+        report.unmatched += len(dictionary.unmatched)
+        report.unmatched_examples += dictionary.unmatched[
+            : max(0, 20 - len(report.unmatched_examples))
+        ]
+        found_items.append((document, items, identifiers, refused, coded))
+        report.extracted += 1
+    ends = Ends.of(snapshot, (t for _, items, *_ in found_items for t in items.terms))
+    kept: list[Extracted] = []
+    for document, items, identifiers, refused, coded in found_items:
+        items.terms, settled, more = vocabulary.settle(items.terms, ends)
+        items.terms = vocabulary.owned(items.terms, coded, _lists(document), ends)
+        refusals.update(settled)
+        items.relations, related = vocabulary.relations(
+            items.relations, items.acronyms, identifiers, ends, refused | more
+        )
+        refusals.update(related)
+        _count(report, items)
+        kept.append(Extracted(document, items))
+    report.refused = refusals.counts
+    report.refused_examples = refusals.examples
+    report.calls = model.usage.calls
+    report.failed_calls = model.usage.failed
+    report.input_tokens = model.usage.input_tokens
+    report.output_tokens = model.usage.output_tokens
+    return kept, ends, report
+
+
+def extract_documents(
+    pending: Sequence[Pending],
+    snapshot: Snapshot,
+    model: Model,
+    *,
+    budget: int = EXTRACT_CALLS,
+    nearest: Nearest | None = None,
+) -> tuple[list[DocumentWrite], ExtractionReport]:
+    """What the graph gets of each of ``pending`` the budget lets this run
+    extract, in order, and the report."""
+    kept, ends, report = extract_items(
+        pending, snapshot, model, budget=budget, nearest=nearest
+    )
+    writes = [build(found.document.info, found.items, snapshot, ends) for found in kept]
+    return writes, report

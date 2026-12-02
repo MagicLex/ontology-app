@@ -70,3 +70,108 @@ def test_a_step_the_launcher_does_not_run_exits_before_logging_in(
 
     with pytest.raises(SystemExit, match="No pipeline step 'graph': the steps are"):
         launch.job("graph")
+
+
+class _Loading:
+    """A model :func:`~auto_ontology.hopsworks.embedding_cpu.start` began
+    loading, whose load fails with ``error``."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.waited = False
+
+    def wait(self) -> None:
+        self.waited = True
+        raise self.error
+
+
+@pytest.mark.parametrize("job", [True, False])
+def test_a_job_waits_for_the_embedding_model_before_its_step_and_the_app_does_not(
+    monkeypatch: pytest.MonkeyPatch, job: bool
+) -> None:
+    from auto_ontology.hopsworks import embedding_cpu
+    from auto_ontology.hopsworks.models import ModelConfigError
+
+    loading = _Loading(ModelConfigError("answers 384 dimensions"))
+    started: list[tuple[EmbeddingConfig, str]] = []
+
+    def start(config: EmbeddingConfig, files: str, *, now: bool = True) -> _Loading:
+        assert now
+        started.append((config, files))
+        return loading
+
+    monkeypatch.setattr(embedding_cpu, "start", start)
+    config = OntologyConfig(
+        name="sales-ontology",
+        app="sales-ontology",
+        feature_store=None,
+        embedding=EmbeddingConfig(
+            mode="cpu", model="e5", model_version=1, dimension=768
+        ),
+        llm=ModelConfig(mode="external"),
+    )
+
+    if job:
+        with pytest.raises(ModelConfigError, match="384 dimensions"):
+            launch.load_embedding_model(config, "/hopsfs/Models/e5/1/Files", job=True)
+    else:
+        launch.load_embedding_model(config, "/hopsfs/Models/e5/1/Files", job=False)
+
+    assert started == [(config.embedding, "/hopsfs/Models/e5/1/Files")]
+    assert loading.waited is job
+
+
+@pytest.mark.parametrize(
+    ("step", "at_start"), [("documents", False), ("compile", True), ("ingest", True)]
+)
+def test_the_documents_job_loads_the_embedding_model_only_when_it_embeds(
+    monkeypatch: pytest.MonkeyPatch, step: str, at_start: bool
+) -> None:
+    from types import SimpleNamespace
+
+    asked: list[bool] = []
+
+    def bootstrap(argv: list[str], *, job: bool, embed_at_start: bool) -> list[str]:
+        asked.append(embed_at_start)
+        return []
+
+    monkeypatch.setattr(launch, "_in_spawned_child", lambda: False)
+    monkeypatch.setattr(launch, "bootstrap", bootstrap)
+    monkeypatch.setattr(
+        launch, "import_module", lambda name: SimpleNamespace(main=lambda rest: 0)
+    )
+
+    with pytest.raises(SystemExit) as ended:
+        launch.job(step)
+
+    assert (ended.value.code, asked) == (0, [at_start])
+
+
+def test_a_model_loaded_when_needed_is_installed_and_not_loaded_until_then(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from auto_ontology.hopsworks import embedding_cpu
+    from auto_ontology.hopsworks.tests.test_embedding_cpu import FakeModel
+
+    loads: list[str] = []
+    fake = FakeModel(dimension=768)
+    monkeypatch.setattr(
+        embedding_cpu, "_load", lambda config, files: loads.append(files) or fake
+    )
+    config = OntologyConfig(
+        name="sales-ontology",
+        app="sales-ontology",
+        feature_store=None,
+        embedding=EmbeddingConfig(
+            mode="cpu", model="e5", model_version=1, dimension=768
+        ),
+        llm=ModelConfig(mode="external"),
+    )
+    try:
+        launch.load_embedding_model(config, "files", job=True, now=False)
+        assert loads == []
+
+        assert len(embedding_cpu.encode(["a"], "passage", timeout=10)) == 1
+        assert loads == ["files"]
+    finally:
+        embedding_cpu.install(None)

@@ -33,6 +33,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
         lambda kind, wait_seconds=0: contextlib.nullcontext(UNPUBLISHED),
     )
     monkeypatch.setattr(compile_job, "is_semantic_compilation_enabled", lambda: True)
+    monkeypatch.setattr(compile_job, "written_language", lambda: None)
     monkeypatch.setattr(
         compile_job.embed, "database_names", lambda: ["crm", "retail", "sales"]
     )
@@ -50,6 +51,9 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
         ),
     )
     monkeypatch.setattr(compile_job, "resolve_entities", lambda: seen.append("resolve"))
+    monkeypatch.setattr(
+        compile_job, "write_back", lambda name: seen.append(("write back", name))
+    )
     monkeypatch.setattr(
         compile_job,
         "publish_compiled",
@@ -69,6 +73,8 @@ def test_compiled_databases_are_published_then_resolved(
         ("compile", "sales"),
         ("propose", ["retail", "sales"]),
         ("publish", ["retail", "sales"], True),
+        ("write back", "retail"),
+        ("write back", "sales"),
         "resolve",
     ]
 

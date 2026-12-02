@@ -3,9 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AnswerSources } from '@/types/answerSources';
+import type { MetricDraft, SemanticQuery } from '@/types/semanticQuery';
 
 export type ChatMessage = {
 	id: string;
+	/** The id the server keeps the message under; absent from one it does not keep, or not yet. */
+	persistedId?: string;
 	role: 'user' | 'assistant';
 	content: string;
 	sql?: string;
@@ -13,6 +16,10 @@ export type ChatMessage = {
 	thoughts?: string;
 	/** Where the answer came from and when; only on an answer. */
 	sources?: AnswerSources;
+	/** What the answer asked of the semantic layer; only on an answer. */
+	semanticQuery?: SemanticQuery;
+	/** The metric drafted for a question no metric answered. */
+	draft?: MetricDraft;
 	timestamp: number;
 };
 
@@ -25,8 +32,6 @@ export type ChatRequest = {
 	 * runs the question statelessly, with no chart step or history.
 	 */
 	conversationId?: string | null;
-	/** Scope retrieval/SQL to one connected database when multiple are loaded. */
-	target_db?: string | null;
 };
 
 /**
@@ -56,6 +61,8 @@ export type SqlEvent = {
 	type: 'sql';
 	node: string;
 	sql: string;
+	/** The semantic query the SQL was planned from. */
+	semantic_query?: SemanticQuery;
 };
 
 /** Shape of the executed SQL result, as returned by `sql_response_from_db`. */
@@ -68,9 +75,15 @@ export type ResultEvent = {
 		sql_code?: string;
 		sql_response_from_db?: SqlResult;
 		thoughts?: string;
+		semantic_query?: SemanticQuery;
+		draft?: MetricDraft;
+		/** `pending_confirmation` while a drafted metric waits for its asker. */
+		state?: string;
 	};
 	/** Absent from a backend that does not record it, or when recording failed. */
 	sources?: AnswerSources;
+	/** The id the answer's message is kept under, when the turn is kept in a conversation. */
+	message_id?: string;
 };
 
 export type ErrorEvent = {

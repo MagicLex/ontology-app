@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from auto_ontology.utils import llm_invoke
@@ -476,25 +476,6 @@ def test_text_fallback_is_not_attempted_twice(monkeypatch: Any) -> None:
     assert calls == [primary, reasoning]
 
 
-def test_invoke_text_falls_back_for_a_non_reasoning_client(monkeypatch: Any) -> None:
-    primary = object()
-    reasoning = object()
-    llm_invoke._remember_non_reasoning(primary)
-    calls: list[object] = []
-
-    def once(llm: object, _prompt: str) -> str:
-        calls.append(llm)
-        if llm is primary:
-            raise RuntimeError("down")
-        return "pql"
-
-    monkeypatch.setattr(llm_invoke, "_invoke_text_once", once)
-    monkeypatch.setattr(llm_invoke, "get_llm_client", lambda **_kwargs: reasoning)
-
-    assert llm_invoke.invoke_text(primary, "predict") == "pql"
-    assert calls == [primary, reasoning]
-
-
 def test_missing_reasoning_client_keeps_the_original_failure(monkeypatch: Any) -> None:
     primary = object()
     llm_invoke._remember_non_reasoning(primary)
@@ -509,3 +490,114 @@ def test_missing_reasoning_client_keeps_the_original_failure(monkeypatch: Any) -
     monkeypatch.setattr(llm_invoke, "get_llm_client", unavailable)
 
     assert llm_invoke.invoke_with_structured_output(primary, [], _Schema) is None
+
+
+def test_every_role_gets_an_openai_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bare deployment name, with no provider prefix, still gets ``ChatOpenAI``."""
+    from langchain_openai import ChatOpenAI
+
+    monkeypatch.setenv("NON_REASONING_HEADERS", '{"Authorization": "ApiKey k"}')
+    monkeypatch.setenv("NON_REASONING_THINKING", "false")
+
+    client = llm_invoke._build_client(
+        model="qwen3",
+        api_key="k",
+        base_url="http://serving.example/v1",
+        max_tokens=64,
+        role="NON_REASONING",
+    )
+
+    assert isinstance(client, ChatOpenAI)
+    assert client.model_name == "qwen3"
+    assert client.max_retries == 0
+    assert client.request_timeout == llm_invoke.LLM_INVOKE_TIMEOUT_S
+    assert client.default_headers == {"Authorization": "ApiKey k"}
+    assert client.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+class _Answer(BaseModel):
+    text: str
+
+
+class _TimesOutOnce:
+    """A client whose first call times out the way ``ChatOpenAI`` does."""
+
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    def with_structured_output(self, _schema: type, **_kwargs: Any) -> "_TimesOutOnce":
+        return self
+
+    def invoke(self, _messages: list[BaseMessage]) -> object:
+        import httpx
+        import openai
+
+        self.calls += 1
+        if self.calls == 1:
+            request = httpx.Request(
+                "POST", "http://serving.example/v1/chat/completions"
+            )
+            raise openai.APITimeoutError(request=request)
+        return self.answer
+
+
+def test_a_timed_out_text_call_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(llm_invoke.time, "sleep", lambda _seconds: None)
+    llm = _TimesOutOnce(AIMessage(content="ok"))
+
+    assert llm_invoke.safe_invoke_text(llm, "question") == "ok"
+    assert llm.calls == 2
+
+
+def test_a_timed_out_structured_call_is_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(llm_invoke.time, "sleep", lambda _seconds: None)
+    llm = _TimesOutOnce(_Answer(text="ok"))
+
+    result = llm_invoke.safe_invoke_with_structured_output(
+        llm, [HumanMessage(content="question")], _Answer
+    )
+
+    assert result == _Answer(text="ok")
+    assert llm.calls == 2
+
+
+def test_a_repeatable_client_sends_temperature_and_seed_in_the_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Also for a model named gpt-5, whose temperature langchain drops when
+    it is given as the client's own field."""
+    monkeypatch.setenv("REASONING_THINKING", "false")
+
+    def build(**more: Any) -> Any:
+        return llm_invoke._build_client(
+            model="gpt-5.4",
+            api_key="k",
+            base_url="http://serving.example/v1",
+            max_tokens=64,
+            **more,
+        )
+
+    assert build(repeatable=True).extra_body == {
+        "chat_template_kwargs": {"enable_thinking": False},
+        "temperature": 0,
+        "seed": 3744,
+    }
+    assert build().extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+def test_a_refusal_of_temperature_or_seed_is_a_400_that_names_it() -> None:
+    class _Status(Exception):
+        def __init__(self, status_code: int, message: str) -> None:
+            super().__init__(message)
+            self.status_code = status_code
+
+    refuses = llm_invoke.refuses_sampling
+
+    assert refuses(_Status(400, "Unsupported value: 'temperature' does not support 0"))
+    assert refuses(_Status(422, "extraneous key [seed] is not permitted"))
+    assert not refuses(_Status(400, "The response was filtered"))
+    assert not refuses(_Status(503, "temperature sensor: upstream unavailable"))
+    assert not refuses(TimeoutError("seed"))

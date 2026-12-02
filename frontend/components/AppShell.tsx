@@ -10,6 +10,7 @@ import { AppTopBar } from '@/common/AppTopBar';
 import { EmptyState } from '@/common/EmptyState';
 import { Icon, IconName } from '@/common/icons';
 import { NavRail } from '@/common/NavRail';
+import { Notifier } from '@/common/notifier';
 import { Spinner } from '@/common/Spinner';
 import { BreadcrumbProvider } from '@/contexts/BreadcrumbContext';
 import { EmptyStateVariant } from '@/enums/emptyState';
@@ -18,7 +19,7 @@ import { tagQueries } from '@/lib/queries/tags';
 
 const CenteredSpinner = ({ label }: { label: string }) => (
 	<div className="flex h-full flex-1 items-center justify-center">
-		<Spinner aria-label={label} className="h-8 w-8 text-secondary" />
+		<Spinner aria-label={label} className="size-6 text-primary" />
 	</div>
 );
 
@@ -40,7 +41,7 @@ export const AppShell = () => {
 			<div className="flex h-full items-center justify-center p-6">
 				<EmptyState
 					variant={EmptyStateVariant.Welcome}
-					illustration={<Icon name={IconName.Logo} className="h-10 w-10 text-accent" />}
+					illustration={<Icon name={IconName.Logo} className="h-10 w-10 text-primary" />}
 					title="No access to this ontology"
 					description={error.message}
 				/>
@@ -60,6 +61,7 @@ export const AppShell = () => {
 					</Suspense>
 				</div>
 			</div>
+			<Notifier />
 		</BreadcrumbProvider>
 	);
 };

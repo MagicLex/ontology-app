@@ -2,6 +2,8 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from 'react';
+
 import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
 import { Icon, IconName } from '@/common/icons';
@@ -10,11 +12,14 @@ import { PropertyRow } from '@/common/PropertyRow';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
 import { ExplorationLayer } from '@/enums/exploration';
+import type { DocumentGraph, DocumentGraphLink } from '@/types/documents';
 import type {
 	ExplorationGraph,
+	ExplorationLink,
 	ExplorationTermNode,
 	SemanticExplorationGraph,
 } from '@/types/exploration';
+import { STATED_NODE_TYPE } from './statedKinds';
 
 /** Build the semantic-layer graph (Terms + their relationships) from the server DTO. */
 export const buildSemanticGraph = (graph: SemanticExplorationGraph): ExplorationGraph => ({
@@ -27,15 +32,138 @@ export const buildSemanticGraph = (graph: SemanticExplorationGraph): Exploration
 		nodeType: 'term' as const,
 		relationshipCount: node.relationship_count,
 		columnAttributesCount: node.column_attributes_count,
-		sqlAttributesCount: node.sql_attributes_count,
+		glossary: node.glossary ?? false,
 	})),
 	links: graph.links.map((link) => ({
 		source: link.source,
 		target: link.target,
-		queries: [],
 		relationshipTypes: link.relationship_types ?? [],
 	})),
 });
+
+const STATEMENT_LABEL: Record<string, string> = {
+	IS_A: 'is a',
+	PART_OF: 'part of',
+	ABOUT: 'about',
+	SAME_AS: 'same as',
+};
+
+// A cardinality as the document words it, in the short form an edge's label
+// has room for.
+const CARDINALITY: Record<string, string> = {
+	'one to one': '1:1',
+	'one to many': '1:n',
+	'many to one': 'n:1',
+	'many to many': 'n:m',
+};
+
+/** What a stated edge says on the canvas: `is a`, or a relationship's name and cardinality. */
+export const statementLabel = (link: DocumentGraphLink): string => {
+	if (link.kind !== 'RELATED_TO') return STATEMENT_LABEL[link.kind] ?? link.kind;
+	const name = link.name ?? 'related to';
+	if (!link.cardinality) return name;
+	return `${name} ${CARDINALITY[link.cardinality.toLowerCase()] ?? `(${link.cardinality})`}`;
+};
+
+const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+/**
+ * The semantic graph with what documents state drawn into it (plan D13):
+ * their Terms beside those from data, marked by `source`; their roles,
+ * systems, business rules and documents, and what those link to; the stated
+ * relationships as labelled edges, which take the place of a shared-table
+ * edge between the same two Terms; and each node's `CITES` to its
+ * documents. Without documents the graph is returned as it is.
+ */
+export const mergeDocumentGraph = (
+	graph: ExplorationGraph,
+	documents: DocumentGraph | null,
+): ExplorationGraph => {
+	if (documents == null || documents.nodes.length === 0) return graph;
+	const neighbours = new Map<string, Set<string>>();
+	const touch = (a: string, b: string) => {
+		if (!neighbours.has(a)) neighbours.set(a, new Set());
+		neighbours.get(a)?.add(b);
+	};
+	documents.links.forEach((link) => {
+		touch(link.source, link.target);
+		touch(link.target, link.source);
+	});
+	const degree = (id: string) => neighbours.get(id)?.size ?? 0;
+
+	const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+	documents.nodes.forEach((stated) => {
+		const nodeType = STATED_NODE_TYPE[stated.kind ?? ''];
+		if (nodeType == null) return;
+		const existing = nodes.get(stated.id);
+		if (nodeType === 'term') {
+			const base =
+				existing?.layer === ExplorationLayer.Semantic && existing.nodeType === 'term'
+					? existing
+					: null;
+			nodes.set(stated.id, {
+				id: stated.id,
+				name: base?.name ?? stated.name,
+				description: base?.description ?? stated.text,
+				synonyms: base?.synonyms ?? [
+					...new Set(stated.items.flatMap((item) => item.synonyms)),
+				],
+				layer: ExplorationLayer.Semantic,
+				nodeType: 'term',
+				relationshipCount: (base?.relationshipCount ?? 0) + degree(stated.id),
+				columnAttributesCount: base?.columnAttributesCount ?? 0,
+				source: stated.source,
+				glossary: base?.glossary === true || stated.glossary === true,
+				statement: stated,
+			});
+			return;
+		}
+		if (existing != null) return;
+		nodes.set(stated.id, {
+			id: stated.id,
+			name: stated.name,
+			description: stated.text,
+			layer: ExplorationLayer.Semantic,
+			nodeType,
+			relationshipCount: degree(stated.id),
+			statement: stated,
+		});
+	});
+
+	const stated = new Map<string, ExplorationLink>();
+	documents.links.forEach((link) => {
+		const key = pairKey(link.source, link.target);
+		const found = stated.get(key);
+		if (link.kind === 'CITES') {
+			if (found == null) {
+				stated.set(key, {
+					source: link.source,
+					target: link.target,
+					relationshipTypes: [],
+					cites: true,
+				});
+			}
+			return;
+		}
+		if (found == null || found.cites) {
+			stated.set(key, {
+				source: link.source,
+				target: link.target,
+				relationshipTypes: [link.kind],
+				statements: [link],
+				label: statementLabel(link),
+			});
+			return;
+		}
+		found.statements = [...(found.statements ?? []), link];
+		found.relationshipTypes = [...found.relationshipTypes, link.kind];
+		found.label = `${found.label} · ${statementLabel(link)}`;
+	});
+	const links = graph.links.filter(
+		(link) => !stated.get(pairKey(link.source, link.target))?.statements,
+	);
+	return { nodes: [...nodes.values()], links: [...links, ...stated.values()] };
+};
 
 type ActiveTermCardProps = {
 	node: ExplorationTermNode;
@@ -43,7 +171,8 @@ type ActiveTermCardProps = {
 	onView: () => void;
 	onShowRelationships: () => void;
 	onShowColumnAttributes: () => void;
-	onShowSqlAttributes: () => void;
+	/** What documents state of the Term, under its own details. */
+	children?: ReactNode;
 };
 
 /** Detail card shown when a Term node is selected on the semantic graph. */
@@ -53,11 +182,11 @@ export const ActiveTermCard = ({
 	onView,
 	onShowRelationships,
 	onShowColumnAttributes,
-	onShowSqlAttributes,
+	children,
 }: ActiveTermCardProps) => (
-	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-		<header className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-700">
-			<p className="text-xs font-semibold text-body dark:text-zinc-300">
+	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
+		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
+			<p className="text-xs font-semibold text-foreground">
 				Showing info on this Semantic Object
 			</p>
 			<Button
@@ -73,10 +202,7 @@ export const ActiveTermCard = ({
 		</header>
 		<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
 			<div className="flex items-start gap-2">
-				<Icon
-					name={IconName.Terms}
-					className="mt-0.5 h-5 w-5 shrink-0 text-body dark:text-zinc-300"
-				/>
+				<Icon name={IconName.Terms} className="mt-0.5 h-5 w-5 shrink-0 text-foreground" />
 				<div className="min-w-0 flex-1 space-y-1">
 					<Text as="h2" text={node.name} variant={TextVariant.Heading} />
 					{node.synonyms.length > 0 && (
@@ -102,7 +228,7 @@ export const ActiveTermCard = ({
 				<PropertyRow label="ID" value={node.id} monospace />
 			</div>
 			<div className="grid grid-cols-2 gap-2">
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
+				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
 					Related Terms: {node.relationshipCount}
 					<DetailLinkButton
 						count={node.relationshipCount}
@@ -110,7 +236,7 @@ export const ActiveTermCard = ({
 						label="View related Terms"
 					/>
 				</span>
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
+				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
 					Attribute Columns: {node.columnAttributesCount}
 					<DetailLinkButton
 						count={node.columnAttributesCount}
@@ -118,15 +244,8 @@ export const ActiveTermCard = ({
 						label="View Attribute Columns"
 					/>
 				</span>
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
-					SQL Attributes: {node.sqlAttributesCount}
-					<DetailLinkButton
-						count={node.sqlAttributesCount}
-						onClick={onShowSqlAttributes}
-						label="View SQL attributes"
-					/>
-				</span>
 			</div>
+			{children}
 		</div>
 	</section>
 );

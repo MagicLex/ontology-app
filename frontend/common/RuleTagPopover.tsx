@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { tagsApi } from '@/api/tags';
 import { Button } from '@/common/Button';
+import { INPUT_CLASS } from '@/common/fieldClasses';
 import { Icon, IconName } from '@/common/icons';
 import { Label } from '@/common/Label';
 import { Popover } from '@/common/Popover';
@@ -180,15 +181,15 @@ const RuleTagForm = ({
 
 	return (
 		<>
-			<div className="flex items-baseline gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-700">
+			<div className="flex items-baseline gap-2 border-b border-border px-4 py-3">
 				<Icon
 					name={IconName.Lightning}
-					className="h-4 w-4 shrink-0 self-center text-body dark:text-zinc-300"
+					className="h-4 w-4 shrink-0 self-center text-foreground"
 				/>
-				<h3 className="text-sm font-semibold text-heading dark:text-zinc-100">
+				<h3 className="text-sm font-semibold text-foreground">
 					Create a New Rule Based Tag
 				</h3>
-				<span className="text-xs text-secondary dark:text-zinc-400">
+				<span className="text-xs text-muted-foreground">
 					({itemsToTagLabel(itemsCount, matchedCount)})
 				</span>
 			</div>
@@ -197,7 +198,7 @@ const RuleTagForm = ({
 				<div>
 					<label
 						htmlFor="rule-name"
-						className="mb-1.5 block text-sm font-semibold text-heading dark:text-zinc-100"
+						className="mb-1.5 block text-sm font-semibold text-foreground"
 					>
 						Rule Name
 					</label>
@@ -210,19 +211,19 @@ const RuleTagForm = ({
 						autoFocus
 						// Same frame and height as the search field below it, so the two
 						// controls in this panel read as one set.
-						className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-500"
+						className={INPUT_CLASS}
 					/>
-					<p className="mt-1.5 text-xs text-secondary dark:text-zinc-400">
+					<p className="mt-1.5 text-xs text-muted-foreground">
 						Every item this search matches is labelled with these tags, and so is every
 						item that matches it later.
 					</p>
 				</div>
 
 				<div>
-					<p className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-heading dark:text-zinc-100">
+					<p className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground">
 						<Icon
 							name={IconName.Tag}
-							className="h-4 w-4 shrink-0 text-secondary dark:text-zinc-400"
+							className="h-4 w-4 shrink-0 text-muted-foreground"
 						/>
 						Add Tag/s…
 					</p>
@@ -257,7 +258,7 @@ const RuleTagForm = ({
 						    narrows the list — would make the whole panel jump. Long tag
 						    lists scroll in here, with the scrollbar's gutter always
 						    reserved so the chips do not shift when it appears. */}
-						<div className="h-[120px] overflow-y-auto rounded-lg border border-zinc-200 p-2 [scrollbar-gutter:stable] dark:border-zinc-700">
+						<div className="h-[120px] overflow-y-auto rounded-lg border border-border p-2 [scrollbar-gutter:stable]">
 							{loading ? (
 								<div className="flex flex-wrap gap-2" role="status">
 									{SKELETON_TAG_WIDTHS.map((width, index) => (
@@ -291,13 +292,13 @@ const RuleTagForm = ({
 										void handleCreateTag();
 									}}
 									disabled={creating}
-									className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-accent-deep transition-colors hover:bg-accent/10 disabled:cursor-default disabled:opacity-60 dark:text-accent-soft dark:hover:bg-accent/15"
+									className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-primary-strong transition-colors hover:bg-primary/10 disabled:cursor-default disabled:opacity-60"
 								>
 									<Icon name={IconName.Plus} className="h-4 w-4 shrink-0" />
 									{`${trimmedSearch} (Create Tag - Max. ${MAX_TAG_NAME_LENGTH})`}
 								</button>
 							) : (
-								<p className="px-2 text-xs text-secondary dark:text-zinc-400">
+								<p className="px-2 text-xs text-muted-foreground">
 									{options.length === 0
 										? 'No tags exist yet'
 										: unselected.length === 0
@@ -310,17 +311,17 @@ const RuleTagForm = ({
 				</div>
 
 				{error !== null ? (
-					<div className="rounded-lg border border-red-200/90 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+					<div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
 						{error}
 					</div>
 				) : null}
 			</div>
 
-			<div className="flex items-center justify-between gap-3 border-t border-zinc-200 px-4 py-3 dark:border-zinc-700">
+			<div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">
 				<Link
 					to="/settings/rules"
 					onClick={onNavigate}
-					className="inline-flex items-center gap-1.5 text-xs text-secondary no-underline transition-colors hover:text-accent-deep dark:text-zinc-400 dark:hover:text-accent-soft"
+					className="inline-flex items-center gap-1.5 text-xs text-muted-foreground no-underline transition-colors hover:text-primary-strong"
 				>
 					<Icon name={IconName.Tag} className="h-3.5 w-3.5 shrink-0" />
 					Manage Rule Based Tags
@@ -366,7 +367,6 @@ export const RuleTagPopover = ({
 				size={Size.REGULAR}
 				type="button"
 				onClick={toggle}
-				iconPosition="left"
 			>
 				<Icon name={IconName.Lightning} className="h-4 w-4" />
 				Create a Ruled Tag

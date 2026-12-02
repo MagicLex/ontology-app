@@ -83,12 +83,9 @@ _NULLABLE_FALSE = {"NO", "FALSE", "F", "N", "0"}
 def coerce_nullable(value: object) -> bool | None:
     """Coerce one ``is_nullable`` value to a boolean.
 
-    Connectors are required to return real booleans (see
-    :meth:`auto_ontology.connectors.base.SQLDatabase.get_columns`), and every connector
-    in this repo does. This exists for the two cases that still arrive as
-    text: a third-party connector that returns ``information_schema``'s
-    ``'YES'``/``'NO'`` verbatim, and catalogs written before the column became
-    a boolean.
+    A catalog's frames carry real booleans or ``information_schema``'s
+    ``'YES'``/``'NO'`` verbatim, and catalogs written before the column
+    became a boolean carry text too.
 
     Both spellings are truthy as strings, which is what made ``bool(stored)``
     report the entire catalog as nullable. Unrecognised values raise rather

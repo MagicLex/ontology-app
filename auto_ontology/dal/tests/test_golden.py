@@ -85,12 +85,8 @@ def test_golden_covers_every_dal_module() -> None:
     covered = {name.split(".", 1)[0] for name in GOLDEN["results"]}
     expected = {
         "attributes",
-        "connections",
-        "custom_analyses",
         "datasources",
         "exploration",
-        "pql_analyses",
-        "sql_attributes",
         "terms",
         "users",
         "zones",
@@ -136,6 +132,15 @@ OPTIONAL_KEYS: dict[str, frozenset[str]] = {
             "schema_id",
         }
     ),
+    # Whether a Term is in the organisation's glossary (HWORKS-3744), a key
+    # the graph's nodes gained after the recording.
+    **dict.fromkeys(
+        (
+            "exploration.fetch_semantic_exploration_graph[admin]",
+            "exploration.fetch_semantic_exploration_graph[scoped]",
+        ),
+        frozenset({"glossary"}),
+    ),
 }
 
 
@@ -164,8 +169,16 @@ def test_read_matches_golden(name: str, live) -> None:
 
 
 #: The reads recorded, each replayed and compared. Four went with the
-#: builders the vectors' renderers replaced (plan D17).
-RECORDED_READS = 118
+#: builders the vectors' renderers replaced (plan D17), and those of the
+#: concepts plan revision 6 removed with them (D47, D48), by name: the four
+#: of PQL analyses, the 12 of SQL attributes, the eight of custom analyses
+#: (the fixture has none: an analysis is only suggested), four of datasources
+#: that read the query history or the bridge tables (``fetch_sorted_tables``,
+#: ``fetch_join_edges``, ``fetch_join_neighbors``,
+#: ``fetch_bridge_table_candidates``) and two of terms
+#: (``fetch_table_schema_map``, ``fetch_terms_with_sqls``), and
+#: ``connections.list_connections`` with the connectors.
+RECORDED_READS = 87
 
 
 def test_every_recorded_read_ran(live: capture_dal_golden.Capture) -> None:

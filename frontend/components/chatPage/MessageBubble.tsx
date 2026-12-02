@@ -2,15 +2,20 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { ChatMessage } from '@/types/chat';
-import { CopyButton } from '@/common/Button';
+import { CodeBlock } from '@/common/CodeBlock';
 import { formatDate } from '@/common/date';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
+import { IconName } from '@/common/icons';
 import { SqlBlock } from '@/common/SqlBlock';
+import { AnswerCard } from './AnswerCard';
+import { AnswerCitations } from './AnswerCitations';
 import { AnswerSourcesSection } from './AnswerSourcesSection';
+import { DraftMetricCard } from './DraftMetricCard';
 import { DynamicTable } from './DynamicTable';
 import { FormattedContent } from './FormattedContent';
+import { SemanticQuerySection } from './SemanticQuerySection';
 
 type SingleCellResult = { column: string; value: string };
 
@@ -18,56 +23,62 @@ type QueryResultsSectionProps = {
 	sqlResponse: string | undefined;
 	parsedTable: ParsedTable | null;
 	singleCell: SingleCellResult | null;
-	className?: string;
 };
 
 const QueryResultsSection = ({
 	sqlResponse,
 	parsedTable,
 	singleCell,
-	className,
-}: QueryResultsSectionProps) => (
-	<div className={className}>
-		<div className="mb-1 text-xs font-medium text-secondary dark:text-zinc-400">
-			Query results
-		</div>
-		{!sqlResponse && <p className="text-xs italic text-secondary dark:text-zinc-500">null</p>}
-		{sqlResponse && singleCell && (
-			<div className="rounded-lg border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
-				<span className="text-xs text-secondary dark:text-zinc-400">
-					{singleCell.column}:{' '}
-				</span>
-				<span className="text-sm font-semibold text-heading dark:text-zinc-100">
-					{singleCell.value}
-				</span>
-			</div>
-		)}
-		{sqlResponse && parsedTable && !singleCell && <DynamicTable table={parsedTable} />}
-		{sqlResponse && !parsedTable && (
-			<div className="group relative overflow-hidden rounded-lg bg-zinc-900 dark:bg-zinc-950">
-				<div className="flex items-center justify-between border-b border-zinc-700 px-3 py-1.5">
-					{/* Dark in both themes, so the light-theme text tokens do not apply here. */}
-					<span className="text-xs font-medium text-zinc-400">Raw</span>
-					<CopyButton text={sqlResponse} />
-				</div>
-				<pre className="overflow-x-auto p-3 text-xs leading-relaxed text-zinc-100">
-					<code>{sqlResponse}</code>
-				</pre>
-			</div>
-		)}
-	</div>
-);
+}: QueryResultsSectionProps) => {
+	const rows = parsedTable?.rows.length;
+	return (
+		<AnswerCard
+			label="Query results"
+			icon={IconName.Table}
+			meta={
+				rows != null && !singleCell ? (
+					<span className="shrink-0 text-muted-foreground">
+						{rows === 1 ? '1 row' : `${rows.toLocaleString()} rows`}
+					</span>
+				) : undefined
+			}
+		>
+			{!sqlResponse && <p className="text-muted-foreground italic">null</p>}
+			{sqlResponse && singleCell && (
+				<p className="flex flex-wrap items-baseline gap-x-2">
+					<span className="text-muted-foreground">{singleCell.column}</span>
+					<span className="text-base font-semibold text-foreground tabular-nums">
+						{singleCell.value}
+					</span>
+				</p>
+			)}
+			{sqlResponse && parsedTable && !singleCell && <DynamicTable table={parsedTable} />}
+			{sqlResponse && !parsedTable && <CodeBlock code={sqlResponse} title="Raw" />}
+		</AnswerCard>
+	);
+};
 
 type MessageBubbleProps = {
 	message: ChatMessage;
+	/** Under an answer's parts: what can be done with it. */
+	footer?: ReactNode;
+	/** The message a link led to, which is marked. */
+	highlighted?: boolean;
 };
+
+/** The id of the element of the message the server keeps under `persistedId`. */
+export const messageElementId = (persistedId: string): string => `message-${persistedId}`;
+
+const HIGHLIGHT_CLASS = 'rounded-md outline-2 outline-offset-8 outline-primary/50';
 
 /** True when the assistant message embeds a ResultChart fence (illumex Message 2). */
 const hasEmbeddedChart = (content: string): boolean =>
 	/(^|\n)```(?:chart|chart-carousel)\b/.test(content);
 
-export const MessageBubble = ({ message }: MessageBubbleProps) => {
+export const MessageBubble = ({ message, footer, highlighted = false }: MessageBubbleProps) => {
 	const isUser = message.role === 'user';
+	const elementId =
+		message.persistedId != null ? messageElementId(message.persistedId) : undefined;
 	const parsedTable = useMemo(() => parseSqlResponse(message.sqlResponse), [message.sqlResponse]);
 
 	const singleCellResult = useMemo<SingleCellResult | null>(() => {
@@ -81,57 +92,61 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
 	// Message 1 — text + SQL (no table)
 	// Message 2 — charts only, OR table only
 	const showCharts = !isUser && hasEmbeddedChart(message.content);
-	const showSql = !isUser && Boolean(message.sql) && !showCharts;
+	// An answer through the semantic layer shows its query with the SQL the
+	// gateway planned in place of a bare SQL block.
+	const semanticQuery = isUser || showCharts ? undefined : message.semanticQuery;
+	const draft = isUser ? undefined : (message.draft ?? message.semanticQuery?.draft ?? undefined);
+	const showSql = !isUser && Boolean(message.sql) && !showCharts && !semanticQuery;
 	const showQueryResults = !isUser && !showCharts && Boolean(message.sqlResponse);
 	const showText = Boolean(message.content.trim());
 	const sources = isUser ? undefined : message.sources;
 
-	// Stretch assistant bubbles that carry SQL / charts / tables to the same
-	// width so Message 2 matches Message 1's SQL block.
-	const wideAssistant =
-		!isUser && (showSql || showCharts || showQueryResults || Boolean(sources));
+	const time = (
+		<time className="block text-[11px] text-muted-foreground">
+			{formatDate(message.timestamp, 'HH:mm')}
+		</time>
+	);
+
+	// As the factory chat has it: the member's message a tinted block on the
+	// right, the answer plain text on the page with its parts as cards.
+	if (isUser) {
+		return (
+			<div id={elementId} className="ml-10 flex flex-col items-end gap-1">
+				<div className="max-w-full rounded-lg bg-primary/10 px-3 py-2 text-sm whitespace-pre-wrap text-foreground wrap-anywhere">
+					{message.content}
+				</div>
+				{time}
+			</div>
+		);
+	}
 
 	return (
-		<div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-			<div
-				className={`max-w-[80%] rounded-2xl px-4 py-3 ${wideAssistant ? 'w-full' : ''} ${
-					isUser
-						? 'bg-accent text-white'
-						: 'bg-zinc-100 text-heading dark:bg-zinc-800 dark:text-zinc-100'
-				}`}
-			>
-				{showText && (
-					<FormattedContent
-						content={message.content}
-						className="text-sm leading-relaxed"
-					/>
-				)}
-
-				{showSql && (
-					<SqlBlock
-						sql={message.sql!}
-						label={
-							message.sql!.trim().toUpperCase().startsWith('PREDICT') ? 'PQL' : 'SQL'
-						}
-						className={showText ? 'mt-3' : undefined}
-					/>
-				)}
-
-				{showQueryResults && (
-					<QueryResultsSection
-						sqlResponse={message.sqlResponse}
-						parsedTable={parsedTable}
-						singleCell={singleCellResult}
-						className={showText || showSql ? 'mt-3' : undefined}
-					/>
-				)}
-
-				{sources && <AnswerSourcesSection sources={sources} className="mt-3" />}
-
-				<time className="mt-1.5 block text-right text-[10px] opacity-50">
-					{formatDate(message.timestamp, 'HH:mm')}
-				</time>
-			</div>
+		<div
+			id={elementId}
+			className={`flex min-w-0 flex-col gap-2 ${highlighted ? HIGHLIGHT_CLASS : ''}`}
+		>
+			{showText && (
+				<FormattedContent
+					content={message.content}
+					className="text-sm leading-relaxed text-foreground"
+				/>
+			)}
+			{draft && <DraftMetricCard draft={draft} />}
+			{showQueryResults && (
+				<QueryResultsSection
+					sqlResponse={message.sqlResponse}
+					parsedTable={parsedTable}
+					singleCell={singleCellResult}
+				/>
+			)}
+			{sources?.passages && sources.passages.length > 0 && (
+				<AnswerCitations passages={sources.passages} />
+			)}
+			{semanticQuery && <SemanticQuerySection query={semanticQuery} sql={message.sql} />}
+			{showSql && <SqlBlock sql={message.sql!} />}
+			{sources && <AnswerSourcesSection sources={sources} />}
+			{footer}
+			{time}
 		</div>
 	);
 };

@@ -9,8 +9,8 @@ environment:
 
     uv run pytest auto_ontology/dal/tests/access_timing.py -s -p no:cacheprovider
 
-The catalog is the catalog group's reference one without its keys, joins and
-tags (:mod:`.catalog_timing`): 3 databases of 5 schemas of 100 tables of 23
+The catalog is the catalog group's reference one without its keys and tags
+(:mod:`.catalog_timing`): 3 databases of 5 schemas of 100 tables of 23
 columns, and a term for every fifth table. On it hang 68 zones, one per
 database, one per schema and 50 of a single table, named so that each name is
 held by about seven zones, and 20 groups of 25 members among 200 accounts.

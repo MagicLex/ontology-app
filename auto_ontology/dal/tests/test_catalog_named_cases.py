@@ -20,9 +20,9 @@ import relate
 
 from auto_ontology.dal import datasources as ds
 from auto_ontology.catalog.store import db as catalog_db
-from auto_ontology.catalog.store import queries, schemas
+from auto_ontology.catalog.store import schemas
 from auto_ontology.dal.tests import support
-from auto_ontology.store import cypher, graph_schema, provenance
+from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph, graph_transaction
 from auto_ontology.store.errors import UnknownCheckpointError
 from auto_ontology.store.writer import Writer
@@ -93,11 +93,6 @@ def test_a_new_node_gets_the_defaults_its_sql_columns_had(job: Writer) -> None:
     database = ds.fetch_node_properties_by_id(ids["shop"], "Database")
     assert isinstance(database["created"], datetime)
     assert database["pulled"] is None
-
-    sql_id = _node("Sql", sql_full_query="SELECT 1")
-    sql = _props("Sql", sql_id)
-    assert (sql["total_counter"], sql["query_count"], sql["join_count"]) == (0, 0, 0)
-    assert sql["sql_hash"] == graph_schema.md5_hex("SELECT 1")
 
 
 def test_none_removes_a_property_and_an_absent_one_reads_as_none(job: Writer) -> None:
@@ -172,22 +167,6 @@ def test_the_node_key_refuses_a_duplicate_and_a_missing_part(job: Writer) -> Non
         )
 
 
-def test_a_statement_is_one_node_per_text_whatever_id_it_arrives_with(
-    job: Writer,
-) -> None:
-    from auto_ontology.catalog.store.rows import upsert_row
-
-    first = upsert_row(
-        "Sql", {"id": "parse-1"}, {"id": "parse-1", "sql_full_query": "SELECT 2"}
-    )
-    second = upsert_row(
-        "Sql", {"id": "parse-2"}, {"id": "parse-2", "sql_full_query": "SELECT 2"}
-    )
-    assert first == second == "parse-1"
-    assert queries.get_sql_by_full_query("SELECT 2") == "parse-1"
-    assert queries.get_sql_by_full_query("SELECT 2 ") is None
-
-
 def test_a_node_matched_by_its_key_takes_the_new_values_and_keeps_its_id(
     job: Writer,
 ) -> None:
@@ -241,17 +220,6 @@ def test_a_column_page_is_a_slice_of_one_total_order_ties_included(job: Writer) 
     assert past is not None and past["columns"] == []
 
 
-def test_the_busiest_tables_tie_on_name_and_count_and_break_on_id(job: Writer) -> None:
-    ids = _shop()
-    rows = ds.fetch_sorted_tables()
-    keys = [(-r["query_count"], r["name"], r["id"]) for r in rows]
-    assert keys == sorted(keys)
-    assert {r["id"] for r in rows if r["name"] == "orders"} == {
-        ids["public.orders"],
-        ids["archive.orders"],
-    }
-
-
 def test_tables_without_a_term_tie_on_name_and_break_on_id(job: Writer) -> None:
     _shop()
     rows = ds.fetch_all_tables_without_term("shop")
@@ -266,7 +234,11 @@ def test_tables_without_a_term_tie_on_name_and_break_on_id(job: Writer) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_a_seen_foreign_key_is_restamped_and_an_unseen_one_goes(job: Writer) -> None:
+def test_a_seen_foreign_key_keeps_its_stamp_and_an_unseen_one_goes(
+    job: Writer,
+) -> None:
+    """Finding F4: an ingest that sees a key again changes nothing of it, so
+    an ingest of an unchanged source changes nothing at all."""
     import pandas as pd
 
     _shop()
@@ -284,43 +256,12 @@ def test_a_seen_foreign_key_is_restamped_and_an_unseen_one_goes(job: Writer) -> 
         ]
     )
     with graph_transaction():
-        schemas.add_fks(fks, seen, "shop")
-        schemas.delete_old_fks(seen, "shop")
+        kept = schemas.add_fks(fks, seen, "shop")
+        schemas.delete_old_fks(kept, "shop")
     stamps = graph().read(
         "MATCH (:Column)-[r:FOREIGN_KEY]->(:Column) RETURN r.last_seen AS at"
     )
-    assert [row["at"] for row in stamps] == [seen]
-
-
-def test_an_imported_foreign_key_without_a_stamp_survives_the_sweep(
-    job: Writer,
-) -> None:
-    ids = _shop()
-    with provenance.source(provenance.Source.IMPORT, "model.yaml"):
-        cypher.write(
-            "MATCH (a:Column {id: $a}) MATCH (b:Column {id: $b})\n"
-            "CREATE (a)-[r:FOREIGN_KEY]->(b) SET r += $prov",
-            a=ids["public.orders.note"],
-            b=ids["public.customers.name"],
-        )
-    schemas.delete_old_fks(datetime(2026, 3, 1, tzinfo=UTC), "shop")
-    left = graph().read("MATCH ()-[r:FOREIGN_KEY]->() RETURN r.last_seen AS at")
-    assert [row["at"] for row in left] == [None]
-
-
-def test_a_statement_seen_again_adds_its_count_and_takes_the_new_time(
-    job: Writer,
-) -> None:
-    from auto_ontology.catalog.model.node import CatalogNode
-
-    sql_id = _node("Sql", sql_full_query="SELECT 3", total_counter=2)
-    later = datetime(2026, 4, 1, tzinfo=UTC)
-    node = CatalogNode(
-        name="q", label="Sql", props={"total_counter": 5, "last_query_timestamp": later}
-    )
-    queries.update_counters_and_timestamps_for_query_and_affected_data(sql_id, node)
-    stored = _props("Sql", sql_id)
-    assert (stored["total_counter"], stored["last_query_timestamp"]) == (7, later)
+    assert [row["at"] for row in stamps] == [datetime(2026, 1, 1, tzinfo=UTC)]
 
 
 # ---------------------------------------------------------------------------
@@ -431,13 +372,8 @@ def _hang_everything_on(ids: dict[str, str]) -> None:
     """A relationship of every kind the catalog has into ``public``, and nodes
     of other groups that must survive its delete."""
     graph().write(
-        "MATCH (o:Column {id: $order}) MATCH (c:Column {id: $customer})\n"
-        "MATCH (t:Table {id: $table}) MATCH (k:Table {id: $other})\n"
+        "MATCH (o:Column {id: $order}) MATCH (t:Table {id: $table})\n"
         "MATCH (s:Schema {id: $schema})\n"
-        "CREATE (q:Sql {id: 'q', sql_full_query: 'SELECT', sql_hash: 'h'})\n"
-        "CREATE (q)-[:SQL]->(t), (q)-[:SQL]->(o)\n"
-        "CREATE (o)-[:JOIN {refs: ['q|x']}]->(c), (o)-[:UNION {refs: []}]->(c)\n"
-        "CREATE (t)-[:JOIN {join_columns: '[]'}]->(k)\n"
         "CREATE (m:Term {id: 'm', name: 'Order', source: 'semantic'})\n"
         "CREATE (t)-[:REPRESENTS]->(m)\n"
         "CREATE (a:ColumnAttribute {id: 'a', name: 'order id', source: 'semantic',\n"
@@ -448,9 +384,7 @@ def _hang_everything_on(ids: dict[str, str]) -> None:
         "CREATE (z:Zone {id: 'z', name: 'z', enabled: true}), (z)-[:ZONE_OF]->(s), (z)-[:ZONE_OF]->(t)",
         {
             "order": ids["public.orders.customer_id"],
-            "customer": ids["archive.customers.id"],
             "table": ids["public.orders"],
-            "other": ids["archive.customers"],
             "schema": ids["public"],
         },
     )
@@ -462,8 +396,8 @@ def test_deleting_a_schema_leaves_no_orphan_node_or_relationship(job: Writer) ->
     catalog_db.delete_schema(ids["public"])
 
     # Left: the database, the archive schema with its 2 tables and 5 columns,
-    # and the Sql, Term, ColumnAttribute, Tag and Zone.
-    assert support.graph_counts() == (1 + 1 + 2 + 5 + 5, 1 + 2 + 5 + 1 + 1)
+    # and the Term, ColumnAttribute, Tag and Zone.
+    assert support.graph_counts() == (1 + 1 + 2 + 5 + 4, 1 + 2 + 5 + 1 + 1)
     kinds = graph().read(
         "MATCH (a)-[r]->(b) RETURN type(r) AS type, labels(a)[0] AS a, labels(b)[0] AS b"
     )
@@ -503,7 +437,6 @@ def test_deleting_a_database_takes_everything_under_it(job: Writer) -> None:
     left = graph().read("MATCH (n) WHERE NOT n:Ontology RETURN labels(n)[0] AS label")
     assert sorted(row["label"] for row in left) == [
         "ColumnAttribute",
-        "Sql",
         "Tag",
         "Term",
         "Zone",
@@ -570,7 +503,6 @@ def test_a_read_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         "fetch_schemas_by_ids": lambda: ds.fetch_schemas_by_ids([ids["public"]]),
         "fetch_table_by_id": lambda: ds.fetch_table_by_id(table),
         "fetch_table_by_name": lambda: ds.fetch_table_by_name("orders"),
-        "fetch_join_neighbors": lambda: ds.fetch_join_neighbors(table),
         "count_columns_for_table": lambda: ds.count_columns_for_table(table),
         "fetch_parent_table_id_for_column": lambda: ds.fetch_parent_table_id_for_column(
             column
@@ -586,15 +518,11 @@ def test_a_read_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         "fetch_tables_by_ids": lambda: ds.fetch_tables_by_ids([table]),
         "fetch_table_column_names": lambda: ds.fetch_table_column_names("shop"),
         "fetch_table_context": lambda: ds.fetch_table_context(table),
-        "fetch_bridge_table_candidates": lambda: ds.fetch_bridge_table_candidates(
-            "shop"
-        ),
         "find_column_id_by_table_and_name": lambda: ds.find_column_id_by_table_and_name(
             "ORDERS", "NOTE", "shop"
         ),
         "find_table_id_by_name": lambda: ds.find_table_id_by_name("ORDERS"),
         "find_table_key_columns": lambda: ds.find_table_key_columns("orders", "shop"),
-        "fetch_table_key_profile": lambda: ds.fetch_table_key_profile(table),
         "fetch_node_properties_by_id": lambda: ds.fetch_node_properties_by_id(
             column, ["Table", "Column"]
         ),
@@ -608,7 +536,6 @@ def test_a_read_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         "resolve_id by key": lambda: rows.resolve_id(
             "Schema", {"database_name": "shop", "name": "public"}
         ),
-        "get_sql_by_full_query": lambda: queries.get_sql_by_full_query("SELECT"),
         "delete_table": lambda: catalog_db.delete_table(ids["archive.orders"]),
         "patch_catalog_node": lambda: ds.patch_catalog_node(
             column, {"description": "x"}
@@ -630,7 +557,6 @@ def test_a_read_of_everything_is_the_only_one_that_scans(job: Writer) -> None:
     """The check above can see a scan: these read a whole label by contract."""
     _shop()
     assert support.scans(job, ds.fetch_all_schema_ids)
-    assert support.scans(job, ds.fetch_sorted_tables)
 
 
 # ---------------------------------------------------------------------------
@@ -648,7 +574,7 @@ def test_the_schema_steps_ran_once_and_are_recorded(job: Writer) -> None:
         {"model": graph_schema.GRAPH_MODEL, "steps": [s.id for s in graph_schema.STEPS]}
     ]
     names = {row["name"] for row in graph().read("SHOW CONSTRAINTS")}
-    assert {"table_key", "column_key", "sql_key", "database_key"} <= names
+    assert {"table_key", "column_key", "database_key"} <= names
 
 
 def test_a_store_of_a_newer_graph_model_is_refused(job: Writer) -> None:

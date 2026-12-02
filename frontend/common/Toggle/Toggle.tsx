@@ -36,13 +36,15 @@ export const Toggle = ({ checked, disabled = false, onChange, ...props }: Toggle
 			tabIndex={disabled ? -1 : 0}
 			onClick={disabled ? undefined : toggle}
 			onKeyDown={disabled ? undefined : handleKeyDown}
-			className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:outline-none ${
+			className={`relative inline-flex h-[18.4px] w-8 shrink-0 items-center rounded-full border border-transparent transition-all outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 ${
 				disabled ? 'pointer-events-none cursor-default opacity-50' : 'cursor-pointer'
-			} ${checked ? 'bg-accent' : 'bg-zinc-300 dark:bg-zinc-600'}`}
+			} ${checked ? 'bg-primary' : 'bg-input dark:bg-input/80'}`}
 		>
 			<span
-				className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-					checked ? 'translate-x-5' : 'translate-x-0.5'
+				className={`pointer-events-none block size-4 rounded-full transition-transform ${
+					checked
+						? 'translate-x-[calc(100%-2px)] bg-background dark:bg-primary-foreground'
+						: 'translate-x-0 bg-background dark:bg-foreground'
 				}`}
 			/>
 		</div>

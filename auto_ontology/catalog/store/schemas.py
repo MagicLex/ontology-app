@@ -25,6 +25,7 @@ from auto_ontology.catalog.model.schema import Schema
 from auto_ontology.catalog.normalize import normalize_columns, normalize_tables
 from auto_ontology.catalog.store.registry import entity_spec
 from auto_ontology.catalog.store.rows import upsert_row
+from auto_ontology.hopsworks.mount import cut
 from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph_transaction
 
@@ -49,7 +50,8 @@ def get_schema_columns(database_name: str, schema_name: str) -> pd.DataFrame:
         "MATCH (t)-[:CONTAINS]->(c:Column)\n"
         "RETURN d.name AS database, s.name AS table_schema, t.name AS table_name,\n"
         "  c.name AS column_name, c.id AS id, c.data_type AS data_type,\n"
-        "  c.is_nullable AS is_nullable, c.ordinal_position AS ordinal_position",
+        "  c.is_nullable AS is_nullable, c.ordinal_position AS ordinal_position,\n"
+        "  c.source_column AS source_column",
         database_name=database_name,
         schema_name=schema_name,
     )
@@ -64,7 +66,10 @@ def get_schema_tables(database_name: str, schema_name: str) -> pd.DataFrame:
         "MATCH (s:Schema {database_id: d.id, name: $schema_name})\n"
         "MATCH (s)-[:CONTAINS]->(t:Table)\n"
         "RETURN d.name AS database, s.name AS table_schema, t.name AS table_name,\n"
-        "  t.id AS id, t.description AS description, t.table_type AS table_type",
+        "  t.id AS id, t.description AS description, t.table_type AS table_type,\n"
+        "  t.feature_group AS feature_group,\n"
+        "  t.feature_group_version AS feature_group_version,\n"
+        "  t.feature_group_id AS feature_group_id, t.feature_store AS feature_store",
         database_name=database_name,
         schema_name=schema_name,
     )
@@ -227,8 +232,21 @@ def merge_schema_nodes(nodes: list[dict], created: datetime, pending: PendingRow
 #: ``description`` is deliberately absent: it is curated in the UI and must
 #: survive a re-ingest.
 _SOURCE_OWNED = {
-    Labels.TABLE: ("table_type", "pk"),
-    Labels.COLUMN: ("data_type", "is_nullable", "ordinal_position", "sample_values"),
+    Labels.TABLE: (
+        "table_type",
+        "pk",
+        "feature_group",
+        "feature_group_version",
+        "feature_group_id",
+        "feature_store",
+    ),
+    Labels.COLUMN: (
+        "data_type",
+        "is_nullable",
+        "ordinal_position",
+        "sample_values",
+        "source_column",
+    ),
 }
 
 
@@ -279,14 +297,16 @@ def merge_schema_edges(
 
 def add_fks(
     fks_df: pd.DataFrame | None, last_seen: datetime, database_name: str
-) -> None:
-    """Record each foreign key, stamping *last_seen* so stale ones can be found.
+) -> list[str]:
+    """Record each foreign key, with *last_seen* when no ingest recorded it
+    before, and return the keys of the source as :func:`delete_old_fks`
+    takes them. A key an ingest recorded already is left as it was.
 
     A key either of whose columns is not in *database_name*'s catalog is
     skipped: a foreign key onto a table outside the ingested set is normal.
     """
     if fks_df is None or fks_df.empty:
-        return
+        return []
 
     ids = _column_ids_by_name(database_name)
 
@@ -309,24 +329,38 @@ def add_fks(
         "MATCH (a:Column {id: row.source})\n"
         "MATCH (b:Column {id: row.target})\n"
         f"MERGE (a)-[r:{graph_schema.FOREIGN_KEY}]->(b) ON CREATE SET r += $prov\n"
-        + cypher.changing("r", "SET r.last_seen = $last_seen"),
+        # An imported key the source also declares becomes the source's.
+        + cypher.changing("r", "SET r.last_seen = coalesce(r.last_seen, $last_seen)"),
         rows,
         last_seen=last_seen,
     )
+    return [_key(row["source"], row["target"]) for row in rows]
 
 
-def delete_old_fks(last_seen: datetime, database_name: str) -> None:
-    """Remove the foreign keys of *database_name*'s columns that carry a
-    ``last_seen`` other than this one.
+def _key(source: str, target: str) -> str:
+    return f"{source} {target}"
+
+
+def delete_old_fks(
+    kept: list[str], database_name: str, schemas: list[str] | None = None
+) -> None:
+    """Remove the foreign keys of *database_name*'s columns that an ingest
+    recorded and that are not among *kept* (:func:`add_fks`); with
+    *schemas*, only of the columns of those schemas.
 
     A key with no ``last_seen`` is an imported one and stays.
     """
+    scoped = "" if schemas is None else "WHERE s.name IN $schemas\n"
     cypher.write(
-        _COLUMNS_OF_DATABASE + f"MATCH (c)-[r:{graph_schema.FOREIGN_KEY}]->(:Column)\n"
-        "WHERE r.last_seen IS NOT NULL AND r.last_seen <> $last_seen\n"
+        _SCHEMAS_OF_DATABASE
+        + scoped
+        + "MATCH (s)-[:CONTAINS]->(t:Table)\nMATCH (t)-[:CONTAINS]->(c:Column)\n"
+        f"MATCH (c)-[r:{graph_schema.FOREIGN_KEY}]->(b:Column)\n"
+        "WHERE r.last_seen IS NOT NULL AND NOT c.id + ' ' + b.id IN $kept\n"
         "DELETE r",
         database_name=database_name,
-        last_seen=last_seen,
+        kept=kept,
+        schemas=schemas,
     )
 
 
@@ -352,11 +386,15 @@ def add_pks(pks_df: pd.DataFrame | None, database_name: str) -> None:
     _write_pks([{"id": table_id, "pk": pk} for table_id, pk in keys.items()])
 
 
-def _replace_pks(pks_df: pd.DataFrame | None, database_name: str) -> None:
+def _replace_pks(
+    pks_df: pd.DataFrame | None, database_name: str, schemas: list[str] | None = None
+) -> None:
     """What :func:`reset_pks` and then :func:`add_pks` leave, written once per
     table: a table whose key is what it was keeps its provenance, which the
-    two would restamp."""
+    two would restamp. With *schemas*, only the tables of those schemas."""
     ids = _table_ids_by_name(database_name)
+    if schemas is not None:
+        ids = {key: table_id for key, table_id in ids.items() if key[0] in schemas}
     keys = {} if pks_df is None or pks_df.empty else _keys(pks_df, ids)
     _write_pks(
         [{"id": table_id, "pk": keys.get(table_id)} for table_id in ids.values()]
@@ -409,3 +447,157 @@ def _column_ids_by_name(database_name: str) -> dict[tuple[str, str, str], str]:
     return {
         (r["schema_name"], r["table_name"], r["column_name"]): r["id"] for r in rows
     }
+
+
+def feature_group_tables(database_name: str) -> list[dict[str, Any]]:
+    """The tables of *database_name* that are feature groups: ``schema_name``,
+    ``table_name``, ``table_id``, ``feature_group``, ``feature_group_version``
+    and ``feature_group_id``, by schema and table name."""
+    return cypher.read(
+        _TABLES_OF_DATABASE + "WITH s, t WHERE t.feature_group IS NOT NULL\n"
+        "RETURN s.name AS schema_name, t.name AS table_name, t.id AS table_id,\n"
+        "  t.feature_group AS feature_group,\n"
+        "  t.feature_group_version AS feature_group_version,\n"
+        "  t.feature_group_id AS feature_group_id\n"
+        "ORDER BY schema_name, table_name",
+        database_name=database_name,
+    )
+
+
+def schema_sources(database_name: str) -> list[dict[str, Any]]:
+    """``{id, name, source}`` of each schema of *database_name*, by name;
+    ``source`` is the decoded record of the ontology.yaml entry it holds, or
+    ``None`` for one a source database filled."""
+    decode = graph_schema.node(graph_schema.SCHEMA).property("source").decode
+    return [
+        {**row, "source": decode(row["source"])}
+        for row in cypher.read(
+            _SCHEMAS_OF_DATABASE
+            + "RETURN s.id AS id, s.name AS name, s.source AS source\nORDER BY name",
+            database_name=database_name,
+        )
+    ]
+
+
+def set_schema_source(schema_id: str, source: dict[str, Any]) -> None:
+    """Record the ontology.yaml entry schema *schema_id* holds."""
+    encoded = graph_schema.node(graph_schema.SCHEMA).stored({"source": source})
+    cypher.write(
+        "MATCH (s:Schema {id: $id})\n" + cypher.changing("s", "SET s += $values"),
+        id=schema_id,
+        values=encoded,
+    )
+
+
+def _described(label: str) -> str:
+    """Of a Table or Column node ``n``, what tells the app's own text in
+    Hopsworks from a person's (:func:`app_texts`): for a table the Terms it
+    represents, ``[name, description, replaced description]`` each, and for
+    a column the descriptions of its column attributes."""
+    fallbacks = (
+        "[(n)-[:REPRESENTS]->(t:Term) WHERE t.source = $semantic |\n"
+        "    [t.name, t.description, t.replaced_description]] AS terms"
+        if label == graph_schema.TABLE
+        else "[(n)-[:HAS_ATTRIBUTE]->(a:ColumnAttribute) | a.description]\n"
+        "    + [(n)-[:SEMANTIC_FK]->(a:ColumnAttribute) | a.description]"
+        " AS attributes"
+    )
+    return (
+        "n.description AS description, n.description_origin AS description_origin,\n"
+        "  n.replaced_description AS replaced_description,\n"
+        f"  n.written_description AS written_description,\n  {fallbacks}"
+    )
+
+
+def app_texts(node: dict[str, Any]) -> set[str]:
+    """The texts, cut as Hopsworks keeps a description, that the app may
+    have written to the feature group or feature of *node*, a row of
+    :func:`_described` (HWORKS-3942 plan D5): the last one compile wrote
+    there (``written_description``), the node's description when compile
+    generated it or a document gave it, the generated one a document's
+    replaced, and what compile writes when a node has no description of
+    its own: a table's Terms' descriptions and a column's attributes'. Any
+    other text in Hopsworks is a person's."""
+    texts = [node.get("written_description")]
+    if node.get("description_origin") in ("generated", "document"):
+        texts += [node.get("description"), node.get("replaced_description")]
+    for _, description, replaced in node.get("terms") or ():
+        texts += [description, replaced]
+    texts += node.get("attributes") or []
+    return {found for found in map(cut, texts) if found}
+
+
+def hopsworks_descriptions(
+    table_id: str,
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    """The table *table_id* and its columns by name, each a row of
+    :func:`_described` with its ``id`` (a column also its ``name``): what
+    tells compile's own text in its feature group and features from a
+    person's. ``(None, {})`` for an unknown table."""
+    tables = cypher.read(
+        "MATCH (n:Table {id: $id})\n"
+        f"RETURN n.id AS id, {_described(graph_schema.TABLE)}",
+        id=table_id,
+        semantic=graph_schema.SEMANTIC_SOURCE,
+    )
+    columns = cypher.read(
+        "MATCH (x:Table {id: $id})\nMATCH (x)-[:CONTAINS]->(n:Column)\n"
+        f"RETURN n.id AS id, n.name AS name, {_described(graph_schema.COLUMN)}",
+        id=table_id,
+    )
+    return (tables[0] if tables else None), {row["name"]: row for row in columns}
+
+
+def record_written(label: str, texts: dict[str, str]) -> None:
+    """Record *texts*, by node id of *label* (``Table`` or ``Column``), as
+    the descriptions compile wrote to Hopsworks for them."""
+    cypher.write_rows(
+        "UNWIND $rows AS row\n"
+        f"MATCH (n:{label} {{id: row.id}})\n"
+        + cypher.changing("n", "SET n.written_description = row.text"),
+        [{"id": node_id, "text": text} for node_id, text in texts.items()],
+    )
+
+
+def replace_descriptions(label: str, descriptions: dict[str, str | None]) -> list[str]:
+    """Set the description of each node of *label* (``Table`` or ``Column``)
+    by id to the one given, unless the stored one is certified; returns the
+    ids that changed. A ``None`` leaves the node as it is. A description
+    changed here is Hopsworks', which a document's does not replace
+    (HWORKS-3942). A description compile generated or a document gave is
+    kept when Hopsworks holds a text the app wrote there itself
+    (:func:`app_texts`), which compile replaces next."""
+    encode = graph_schema.node(label).property("description").encode
+    rows = [
+        {"id": node_id, "description": encode(text)}
+        for node_id, text in descriptions.items()
+        if text is not None
+    ]
+    if not rows:
+        return []
+    changed = cypher.read_rows(
+        "UNWIND $rows AS row\n"
+        f"MATCH (n:{label} {{id: row.id}})\n"
+        "WHERE coalesce(n.description_certified, false) = false\n"
+        "  AND coalesce(n.description, '') <> row.description\n"
+        f"RETURN n.id AS id, row.description AS given, {_described(label)}",
+        rows,
+        semantic=graph_schema.SEMANTIC_SOURCE,
+    )
+    ids = {
+        row["id"]
+        for row in changed
+        if row["description_origin"] not in ("generated", "document")
+        or cut(row["given"]) not in app_texts(row)
+    }
+    cypher.write_rows(
+        "UNWIND $rows AS row\n"
+        f"MATCH (n:{label} {{id: row.id}})\n"
+        + cypher.changing(
+            "n",
+            "SET n.description = row.description\n"
+            "REMOVE n.description_origin, n.replaced_description",
+        ),
+        [row for row in rows if row["id"] in ids],
+    )
+    return sorted(ids)

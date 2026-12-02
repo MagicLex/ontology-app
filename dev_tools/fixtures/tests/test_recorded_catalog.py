@@ -5,18 +5,13 @@
 """The recording the golden fixture's catalog is built from.
 
 Needs no store and no source database. The recording is the fixture's only
-input once the connectors are gone, so what is pinned here is that it holds
-every frame the builder reads, that the loader gives back the frames it was
-given and defaults nothing, and that reading it loads no connector.
+input, so what is pinned here is that it holds every frame the builder reads,
+and that the loader gives back the frames it was given and defaults nothing.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -24,8 +19,6 @@ import pytest
 
 from dev_tools.fixtures import recorded_catalog
 from dev_tools.fixtures.recorded_catalog import RecordingError
-
-ROOT = Path(__file__).resolve().parents[3]
 
 
 def same_frame(actual: pd.DataFrame, expected: pd.DataFrame) -> None:
@@ -53,7 +46,7 @@ def _recording(frames: dict[str, pd.DataFrame]) -> dict[str, Any]:
 
 
 def _frames() -> dict[str, pd.DataFrame]:
-    """The six frames with what the connectors' frames hold: text with nulls,
+    """The five frames with what the connectors' frames held: text with nulls,
     booleans, integers, text that needs escaping, and frames without rows."""
     return {
         "tables": pd.DataFrame(
@@ -79,7 +72,6 @@ def _frames() -> dict[str, pd.DataFrame]:
             [("public", "naïve", " SELECT 1,\n    2;")],
             columns=["table_schema", "table_name", "view_definition"],
         ),
-        "queries": pd.DataFrame(columns=["end_time", "query_text"]),
         "pks": pd.DataFrame(
             [("public", "order", "id", 1)],
             columns=["table_schema", "table_name", "column_name", "ordinal_position"],
@@ -158,7 +150,6 @@ def test_the_recording_holds_what_the_builder_reads(database: str) -> None:
         assert set(needed) <= set(catalog.frames[name].columns), name
     for name in ("tables", "columns", "pks", "fks"):
         assert not catalog.frames[name].empty, f"{database} has no {name}"
-    assert catalog.frames[recorded_catalog.QUERY_HISTORY].empty
 
 
 @pytest.mark.parametrize("database", recorded_catalog.DATABASES)
@@ -229,37 +220,3 @@ def test_a_cell_that_is_not_of_its_column_s_type_is_refused() -> None:
 def test_a_database_with_no_recording_is_refused() -> None:
     with pytest.raises(RecordingError, match="is missing"):
         recorded_catalog.load("northwind")
-
-
-def test_the_recording_is_read_without_a_connector() -> None:
-    """In an interpreter of its own, with no source named: the fixture's
-    catalogs go through ingest's extraction, and nothing of
-    ``auto_ontology.connectors`` is loaded."""
-    code = (
-        "import sys\n"
-        "from auto_ontology.catalog.extract import extract_tabular_db_data\n"
-        "from dev_tools.fixtures import seed_graph_fixture\n"
-        "names = []\n"
-        "for catalog in seed_graph_fixture.catalogs('recording'):\n"
-        "    data = extract_tabular_db_data(catalog)\n"
-        "    assert not data['tables'].empty and not data['columns'].empty\n"
-        "    names.append(data['database_name'])\n"
-        "loaded = sorted(m for m in sys.modules"
-        " if m.startswith('auto_ontology.connectors'))\n"
-        "print(names, loaded)\n"
-    )
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if name != "CONNECTION_STRINGS" and not name.startswith("POSTGRES_")
-    }
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "['pagila', 'chinook'] []"

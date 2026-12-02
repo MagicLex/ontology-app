@@ -4,8 +4,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { datasources } from '@/api/datasources';
+import { documentsApi } from '@/api/documents';
 import { explorationApi } from '@/api/exploration';
 import { termsApi } from '@/api/terms';
 import { catalogNodeInfo } from '@/components/dataPage/catalog-node-utils';
@@ -21,15 +23,24 @@ import {
 	ColumnAttributesModal,
 	DataDetailsModal,
 	RelationshipsModal,
-	SqlAttributesModal,
 	type DataDetailsType,
 } from '@/common/modal';
 import { TableType } from '@/enums/datasources';
+import { Permission } from '@/enums/auth';
 import { ExplorationLayer } from '@/enums/exploration';
+import { useMe } from '@/hooks/useMe';
+import { itemTitle } from '@/lib/documents';
+import type {
+	DocumentGraph,
+	DocumentGraphNode,
+	DocumentItem,
+	DocumentProcesses,
+} from '@/types/documents';
 import type {
 	ExpansionEntity,
 	ExplorationDataNode,
 	ExplorationGraph,
+	ExplorationLink,
 	ExplorationLinkPathHopDto,
 	ExplorationTermNode,
 } from '@/types/exploration';
@@ -37,22 +48,31 @@ import type {
 	ExpansionEdgeInput,
 	ExpansionNodeInput,
 	GraphController,
+	GraphVisibility,
 	HighlightedPath,
 	HoveredNode,
 } from './graph/GraphCanvas';
-import { NODE_TYPE_ACCENT_COLOR } from './graph/nodeTypeColors';
+import { NODE_TYPE_ACCENT_COLOR, nodeTint } from './graph/nodeTypeColors';
 import type { NodeType } from './graph/nodeTypeColors';
 import { ViewToggle } from './graph/ViewToggle';
 import { GraphCanvas } from './graph/GraphCanvas';
 import { ZoomControls } from './graph/ZoomControls';
 import { DatabaseFilter } from './DatabaseFilter';
+import { DocumentLegend } from './DocumentLegend';
 import { ActiveExpansionCard } from './ActiveExpansionCard';
 import { HoverNodeCard } from './HoverNodeCard';
 import { ActiveDataCard, buildDataGraph } from './ExplorationData';
 import { ExplorationLoader } from './ExplorationLoader';
-import { ActiveTermCard, buildSemanticGraph } from './ExplorationSemantic';
+import { ActiveTermCard, buildSemanticGraph, mergeDocumentGraph } from './ExplorationSemantic';
+import { ProcessesView } from './ProcessesView';
+import { StatementCard, StatementList } from './StatementCard';
+import { STATED_KIND_INFO } from './statedKinds';
+import { documentViews, hiddenNodeIds, TermSource } from './documentViews';
+import { TaxonomyView } from './TaxonomyView';
+import { ViewTabs } from './graph/ViewTabs';
 
 const EMPTY_GRAPH: ExplorationGraph = { nodes: [], links: [] };
+const NO_PROCESSES: DocumentProcesses = { processes: [], rules: [] };
 
 // Prefix for the "origin" id under which a clicked semantic edge's
 // transient Table/Column/ColumnAttribute hop nodes are grafted onto the
@@ -95,13 +115,6 @@ const pathNodeGraphId = (node: { id: string; type: string }): string => {
 // ("View columns"/"Terms" links open `DataDetailsModal`).
 const COLUMN_EXPAND_LIMIT = 40;
 const TERM_EXPAND_LIMIT = 20;
-// Caps how many Sql query nodes a Table's own expansion grafts on — the
-// same real `Sql-[SQL]->Table` edge `expandSqlNode` reads from the other
-// end, capped for the same flood-avoidance reason as the two caps above: a
-// heavily-queried table can have far more stored queries than are useful
-// to draw on the canvas at once. The full list stays one click away via
-// the table's own "View SQL queries" side panel link (`DataDetailsModal`).
-const TABLE_SQL_EXPAND_LIMIT = 20;
 // Same rationale as the two caps above, applied to a Term's own expansion —
 // the Tables it links to (see `expandTermNode`).
 const TERM_TABLE_EXPAND_LIMIT = 20;
@@ -113,9 +126,6 @@ const TERM_RELATED_TERMS_EXPAND_LIMIT = 20;
 // neighbours — see `expandTermNode`) get grafted on alongside its Tables
 // and related Terms, same rationale as the caps above.
 const TERM_COLUMN_ATTRIBUTE_EXPAND_LIMIT = 40;
-// Same as `TERM_COLUMN_ATTRIBUTE_EXPAND_LIMIT` above, for a Term's SqlAttribute
-// nodes (also `PROPERTY_OF` it, just computed rather than Column-backed).
-const TERM_SQL_ATTRIBUTE_EXPAND_LIMIT = 40;
 // Caps how many of a Schema's own Tables (see `expandSchemaNode`) get
 // grafted on — `datasources.getTablesForSchema` has no pagination of its
 // own (unlike the caps above, which trim an already-paged request), so this
@@ -143,8 +153,8 @@ const COLUMN_REFERENCING_EXPAND_LIMIT = 20;
  * `GraphCanvas.tsx` draws that kind's node border/icon with, so the legend
  * never drifts out of sync with what's actually on the canvas), plus its
  * label and, for the handful of kinds counted from the base graph payload
- * (`term`/`table`), a live count. The Semantic layer's own `columnAttribute`/
- * `sqlAttribute` and the Data layer's own `column`/`sql` are expansion-only
+ * (`term`/`table`), a live count. The Semantic layer's own `columnAttribute`
+ * and the Data layer's own `column` are expansion-only
  * kinds (`GraphController.addExpansion`) with no fixed total to show, so
  * they're rendered as a plain color key instead (`count` left `undefined`).
  * Colors are inline `style`, not Tailwind's `text-[...]`/`bg-[...]`
@@ -164,10 +174,10 @@ const LegendItem = ({
 }) => {
 	const color = NODE_TYPE_ACCENT_COLOR[kind];
 	return (
-		<span className="flex items-center gap-1.5 text-xs font-medium text-body dark:text-zinc-200">
+		<span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
 			<span
 				className="h-3 w-3 rounded-full border"
-				style={{ borderColor: color, backgroundColor: `${color}33` }}
+				style={{ borderColor: color, backgroundColor: nodeTint(color) }}
 			/>
 			<Icon name={icon} className="h-4 w-4" style={{ color }} />
 			{label}
@@ -181,10 +191,34 @@ export const ExplorationView = () => {
 	const [searchParams] = useSearchParams();
 	const semanticId = searchParams.get('semanticId');
 	const dataId = searchParams.get('dataId');
-	const layer: ExplorationLayer =
-		dataId != null || searchParams.get('view') === 'data'
-			? ExplorationLayer.Data
-			: ExplorationLayer.Semantic;
+	const queryClient = useQueryClient();
+	const { can } = useMe();
+	const canDecide = can(Permission.CatalogEdit);
+	// What documents state; null (and the page as it was before documents)
+	// when there is none or it cannot be read.
+	const { data: documentGraph = null } = useQuery({
+		queryKey: ['document-graph'],
+		queryFn: async (): Promise<DocumentGraph | null> => {
+			const res = await documentsApi.graph();
+			return res.error || res.data == null || res.data.nodes.length === 0 ? null : res.data;
+		},
+	});
+	const { data: processes = NO_PROCESSES } = useQuery({
+		queryKey: ['document-processes'],
+		queryFn: async (): Promise<DocumentProcesses> => {
+			const res = await documentsApi.processes();
+			return res.error ? NO_PROCESSES : { processes: res.data ?? [], rules: res.rules ?? [] };
+		},
+	});
+	const offeredViews = useMemo(
+		() => documentViews(documentGraph, processes.processes),
+		[documentGraph, processes],
+	);
+	const viewParam = searchParams.get('view');
+	let layer: ExplorationLayer = ExplorationLayer.Semantic;
+	if (dataId != null || viewParam === 'data') layer = ExplorationLayer.Data;
+	else if (offeredViews.includes(viewParam as ExplorationLayer))
+		layer = viewParam as ExplorationLayer;
 	const activeNodeIdFromUrl = layer === ExplorationLayer.Semantic ? semanticId : dataId;
 	const [semanticGraph, setSemanticGraph] = useState<ExplorationGraph>(EMPTY_GRAPH);
 	const [dataGraph, setDataGraph] = useState<ExplorationGraph>(EMPTY_GRAPH);
@@ -233,7 +267,6 @@ export const ExplorationView = () => {
 	const [relationshipsNodeId, setRelationshipsNodeId] = useState<string | null>(null);
 	const [dataDetailsType, setDataDetailsType] = useState<DataDetailsType | null>(null);
 	const [columnAttributesNodeId, setColumnAttributesNodeId] = useState<string | null>(null);
-	const [sqlAttributesNodeId, setSqlAttributesNodeId] = useState<string | null>(null);
 	const [controller, setController] = useState<GraphController | null>(null);
 	// Mirrors `controller` (and, below, the expanded-table guard) in a ref
 	// rather than reading the state value from `expandTableNode`'s closure.
@@ -264,15 +297,7 @@ export const ExplorationView = () => {
 	// on by a table's or a ColumnAttribute's own expansion — see
 	// `expandColumnNode`/`collapseColumnNode`.
 	const expandedColumnIdsRef = useRef<Set<string>>(new Set());
-	// Mirrors `expandedColumnAttributeIdsRef` above, for Sql nodes grafted on
-	// by a SqlAttribute's own expansion — see
-	// `expandSqlAttributeNode`/`collapseSqlAttributeNode`.
-	const expandedSqlAttributeIdsRef = useRef<Set<string>>(new Set());
-	// Mirrors `expandedSqlAttributeIdsRef` above, for CustomAnalysis nodes
-	// grafted on by a Sql node's own expansion — see
-	// `expandSqlNode`/`collapseSqlNode`.
-	const expandedSqlIdsRef = useRef<Set<string>>(new Set());
-	// Mirrors `expandedSqlIdsRef` above, for semantic edges (Term↔Term
+	// Mirrors `expandedColumnIdsRef` above, for semantic edges (Term↔Term
 	// "connections") whose real hop chain is currently grafted onto the
 	// graph — see `expandSemanticConnection`/`collapseSemanticConnection`.
 	const expandedConnectionIdsRef = useRef<Set<string>>(new Set());
@@ -315,6 +340,37 @@ export const ExplorationView = () => {
 	useEffect(() => {
 		semanticGraphRef.current = semanticGraph;
 	}, [semanticGraph]);
+
+	const semanticWithDocuments = useMemo(
+		() => mergeDocumentGraph(semanticGraph, documentGraph),
+		[semanticGraph, documentGraph],
+	);
+	const [selectedStatementLink, setSelectedStatementLink] = useState<ExplorationLink | null>(
+		null,
+	);
+	const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<NodeType>>(new Set());
+	const [hiddenSources, setHiddenSources] = useState<ReadonlySet<TermSource>>(new Set());
+	const [showCites, setShowCites] = useState(false);
+	// A decision on a statement, shown at once without reloading the graph,
+	// whose reload would lay the canvas out anew.
+	const [decided, setDecided] = useState<ReadonlyMap<string, DocumentItem>>(new Map());
+	const current = useCallback(
+		(item: DocumentItem) => decided.get(`${item.kind}:${item.id}`) ?? item,
+		[decided],
+	);
+	const ownState = (statement: DocumentGraphNode) => {
+		const own = statement.items.find((item) => item.id === statement.id);
+		return own != null ? current(own).state : statement.state;
+	};
+	const handleDecided = useCallback(
+		(item: DocumentItem) => {
+			setDecided((previous) => new Map(previous).set(`${item.kind}:${item.id}`, item));
+			['document-graph', 'document-processes', 'document-items', 'documents'].forEach((key) =>
+				queryClient.invalidateQueries({ queryKey: [key], refetchType: 'none' }),
+			);
+		},
+		[queryClient],
+	);
 
 	const loadedSemanticDatabaseIdRef = useRef<string | null | undefined>(undefined);
 
@@ -419,8 +475,6 @@ export const ExplorationView = () => {
 		expandedSchemaIdsRef,
 		expandedColumnAttributeIdsRef,
 		expandedColumnIdsRef,
-		expandedSqlAttributeIdsRef,
-		expandedSqlIdsRef,
 		expandedConnectionIdsRef,
 	]);
 
@@ -484,17 +538,15 @@ export const ExplorationView = () => {
 		[],
 	);
 
-	// Grafts a double-clicked table's Schema, Columns, linked Terms, and
-	// referencing Sql queries onto the live graph — see
-	// `GraphController.addExpansion` in `GraphCanvas.tsx`. Schema metadata
-	// is already on the table node (no request needed); columns and
-	// terms/queries come from two requests run in parallel. The Sql half is
-	// the reverse of the same `Sql-[SQL]->Table` edge `expandSqlNode` draws
-	// from the other end. Takes just the catalog fields it actually needs
-	// (rather than a full `ExplorationDataNode`) so it also works for a
-	// `table` entity grafted by a Term's own expansion (see
-	// `expandTermNode`) — a Data-layer base graph node satisfies this shape
-	// too, since it carries every field here plus more.
+	// Grafts a double-clicked table's Schema, Columns and linked Terms onto
+	// the live graph (see `GraphController.addExpansion` in
+	// `GraphCanvas.tsx`). Schema metadata is already on the table node (no
+	// request needed); columns and terms come from two requests run in
+	// parallel. Takes just the catalog fields it actually needs (rather than
+	// a full `ExplorationDataNode`) so it also works for a `table` entity
+	// grafted by a Term's own expansion (see `expandTermNode`); a Data-layer
+	// base graph node satisfies this shape too, since it carries every field
+	// here plus more.
 	const expandTableNode = useCallback(
 		async (tableNode: {
 			id: string;
@@ -587,28 +639,6 @@ export const ExplorationView = () => {
 						viewHref: `/terms?focus=${encodeURIComponent(term.id)}`,
 					});
 				});
-
-				// The reverse of `expandSqlNode`'s own `Sql-[SQL]->Table` graft —
-				// every Sql query that referenced this table directly — the same
-				// edge, walked from the table's end.
-				// Reuses the `sql:${id}` node id `expandColumnNode`/
-				// `expandSqlAttributeNode` give a Sql node, so one already on
-				// the graph is shared instead of duplicated.
-				detailsResponse.data.queries.slice(0, TABLE_SQL_EXPAND_LIMIT).forEach((query) => {
-					const sqlNodeId = `sql:${query.id}`;
-					expansionNodes.push({ id: sqlNodeId, kind: 'sql', label: 'SQL Query' });
-					expansionEdges.push({ source: tableNode.id, target: sqlNodeId });
-					newEntities.set(sqlNodeId, {
-						id: sqlNodeId,
-						kind: 'sql',
-						name: 'SQL Query',
-						description: null,
-						viewHref: catalogPathFromFocusId(
-							`${tableNode.databaseId}|${tableNode.schemaId}|${tableNode.id}`,
-						),
-						sqlText: query.sql,
-					});
-				});
 			}
 
 			if (isExpansionStale(tableNode.id, activeController)) return;
@@ -631,13 +661,13 @@ export const ExplorationView = () => {
 	);
 
 	// Grafts a double-clicked Term's linked Tables, related Terms, and own
-	// Column/SQL Attributes onto the live graph — the mirror image of
+	// Column Attributes onto the live graph: the mirror image of
 	// `expandTableNode` above. Used both for a Term node that a prior table
 	// expansion grafted on (Data layer) and for a Term node double-clicked
-	// directly on its own base graph (Semantic layer) — either way, only
-	// `id` is needed to fetch and graft the rest. Related Terms are the
-	// exact same neighbours that Term would show as graph edges over on the
-	// Semantic layer (two Terms sharing at least one Table — see
+	// directly on its own base graph (Semantic layer); either way, only `id`
+	// is needed to fetch and graft the rest. Related Terms are the exact same
+	// neighbours that Term would show as graph edges over on the Semantic
+	// layer (two Terms sharing at least one Table, see
 	// `fetch_semantic_exploration_graph`), read from the already-loaded
 	// `semanticGraphRef` rather than a separate request. Some of the Tables
 	// may already be permanent nodes on the base graph (any table drawn
@@ -650,21 +680,16 @@ export const ExplorationView = () => {
 			if (activeController == null || expandedTermIdsRef.current.has(termEntity.id)) return;
 			expandedTermIdsRef.current.add(termEntity.id);
 
-			const [detailsResponse, columnAttributesResponse, sqlAttributesResponse] =
-				await Promise.all([
-					explorationApi.getTermExplorationDetails(termEntity.id, {
-						skip: 0,
-						limit: TERM_TABLE_EXPAND_LIMIT,
-					}),
-					termsApi.getColumnAttributes(termEntity.id, {
-						skip: 0,
-						limit: TERM_COLUMN_ATTRIBUTE_EXPAND_LIMIT,
-					}),
-					termsApi.getSqlAttributes(termEntity.id, {
-						skip: 0,
-						limit: TERM_SQL_ATTRIBUTE_EXPAND_LIMIT,
-					}),
-				]);
+			const [detailsResponse, columnAttributesResponse] = await Promise.all([
+				explorationApi.getTermExplorationDetails(termEntity.id, {
+					skip: 0,
+					limit: TERM_TABLE_EXPAND_LIMIT,
+				}),
+				termsApi.getColumnAttributes(termEntity.id, {
+					skip: 0,
+					limit: TERM_COLUMN_ATTRIBUTE_EXPAND_LIMIT,
+				}),
+			]);
 
 			const expansionNodes: ExpansionNodeInput[] = [];
 			const expansionEdges: ExpansionEdgeInput[] = [];
@@ -766,30 +791,6 @@ export const ExplorationView = () => {
 						tableName: attribute.primary_column?.table_name,
 						columnId: attribute.primary_column?.id,
 						columnName: attribute.primary_column?.column_name,
-					});
-				});
-			}
-
-			if (!sqlAttributesResponse.error && sqlAttributesResponse.data) {
-				sqlAttributesResponse.data.forEach((attribute) => {
-					// Prefixed like the ColumnAttribute nodes above — no catalog
-					// column backs a SqlAttribute, so there's no id collision risk,
-					// but the prefix keeps every expansion node kind consistent.
-					const attributeNodeId = `attribute:${attribute.id}`;
-					expansionNodes.push({
-						id: attributeNodeId,
-						kind: 'sqlAttribute',
-						label: attribute.name,
-					});
-					expansionEdges.push({ source: termEntity.id, target: attributeNodeId });
-					newEntities.set(attributeNodeId, {
-						id: attributeNodeId,
-						kind: 'sqlAttribute',
-						name: attribute.name,
-						description: attribute.description,
-						// No catalog Column backs a SqlAttribute (it's computed, not
-						// stored) — the only place to view it further is the Term.
-						viewHref: `/terms?focus=${encodeURIComponent(termEntity.id)}`,
 					});
 				});
 			}
@@ -987,10 +988,10 @@ export const ExplorationView = () => {
 	);
 
 	// Grafts a double-clicked Column's own owning Table, its own
-	// ColumnAttribute (if it has one), its own outgoing *and* incoming
-	// FOREIGN_KEY Columns, and any Sql query that references it directly,
-	// onto the live graph. The Table half mirrors `expandColumnAttributeNode`
-	// above, one `CONTAINS` hop further out, and needs no request:
+	// ColumnAttribute (if it has one), and its own outgoing *and* incoming
+	// FOREIGN_KEY Columns onto the live graph. The Table half mirrors
+	// `expandColumnAttributeNode` above, one `CONTAINS` hop further out, and
+	// needs no request:
 	// `columnEntity.tableId`/etc. were already carried on it by whichever
 	// expansion (Table's or ColumnAttribute's) grafted this Column on in
 	// the first place. Reuses the Table's real id (like a Term/Schema
@@ -1008,13 +1009,11 @@ export const ExplorationView = () => {
 	// end, the outgoing FOREIGN_KEY half is the *physical* FK constraint
 	// (see `fetch_data_exploration_edges`'s identical traversal), the
 	// incoming FOREIGN_KEY half is that same edge's reverse (every Column
-	// whose own FK points at this one — typically the other side of a
-	// primary/foreign key pair), and the Sql half is the reverse of the
-	// same `Sql-[SQL]->Column` edge `expandSqlNode` draws from the other
-	// end — unlike the Table half, all four of these *do* need a request: a
-	// Column doesn't already know whether some ColumnAttribute owns it,
-	// which Column its own FK (if any) points at, which Columns point at
-	// it in turn, or which Sql queries (if any) reference it.
+	// whose own FK points at this one, typically the other side of a
+	// primary/foreign key pair). Unlike the Table half, all three of these
+	// *do* need a request: a Column doesn't already know whether some
+	// ColumnAttribute owns it, which Column its own FK (if any) points at,
+	// or which Columns point at it in turn.
 	const expandColumnNode = useCallback(
 		async (columnEntity: ExpansionEntity) => {
 			const activeController = controllerRef.current;
@@ -1096,26 +1095,6 @@ export const ExplorationView = () => {
 					relationshipType: attribute.relationship_type ?? undefined,
 				});
 			}
-
-			const sqlQueries = detailsResponse.error
-				? []
-				: (detailsResponse.data?.sql_queries ?? []);
-			sqlQueries.forEach((sql) => {
-				// Reuses the `sql:${id}` node id a SqlAttribute's own expansion
-				// would use for this Sql node (see `expandSqlAttributeNode`), so
-				// the two share one node instead of duplicating it.
-				const sqlNodeId = `sql:${sql.id}`;
-				expansionNodes.push({ id: sqlNodeId, kind: 'sql', label: 'SQL Query' });
-				expansionEdges.push({ source: columnEntity.id, target: sqlNodeId });
-				newEntities.set(sqlNodeId, {
-					id: sqlNodeId,
-					kind: 'sql',
-					name: 'SQL Query',
-					description: null,
-					viewHref: columnEntity.viewHref,
-					sqlText: sql.sql,
-				});
-			});
 
 			const foreignKeyColumn = detailsResponse.error
 				? null
@@ -1219,259 +1198,6 @@ export const ExplorationView = () => {
 		[collapseExpansion],
 	);
 
-	// Grafts a double-clicked SqlAttribute's own owning Term and its own Sql
-	// query node onto the live graph — the SqlAttribute counterpart to
-	// `expandColumnAttributeNode` above, one more hop out on both ends: the
-	// Term (`PROPERTY_OF`, reconnecting it in case it isn't already on the
-	// graph — almost always is, since it's the very Term whose own
-	// expansion grafted this SqlAttribute on) and the Sql query itself
-	// (`HAS_SQL`), the raw text `ActiveExpansionCard` renders via
-	// `SqlBlock`. Unlike `expandColumnAttributeNode`, neither is already
-	// known on `attributeEntity` (see `expandTermNode`, which only carries
-	// the SqlAttribute's own name/description) — one request fetches both.
-	const expandSqlAttributeNode = useCallback(
-		async (attributeEntity: ExpansionEntity) => {
-			const activeController = controllerRef.current;
-			if (
-				activeController == null ||
-				expandedSqlAttributeIdsRef.current.has(attributeEntity.id)
-			) {
-				return;
-			}
-			expandedSqlAttributeIdsRef.current.add(attributeEntity.id);
-
-			// Strips the `attribute:` prefix `expandTermNode` gives this node's
-			// id back down to the raw SqlAttribute id the details endpoint expects.
-			const rawAttrId = attributeEntity.id.replace(/^attribute:/, '');
-			const detailsResponse =
-				await explorationApi.getSqlAttributeExplorationDetails(rawAttrId);
-			const details = detailsResponse.error ? null : detailsResponse.data;
-
-			const expansionNodes: ExpansionNodeInput[] = [];
-			const expansionEdges: ExpansionEdgeInput[] = [];
-			const newEntities = new Map<string, ExpansionEntity>();
-
-			if (details?.term != null) {
-				const { term } = details;
-				// Reuses the real term id as the node id, like every other Term
-				// node an expansion grafts on — shared with the one already on
-				// the graph instead of duplicated.
-				expansionNodes.push({ id: term.id, kind: 'term', label: term.name ?? '' });
-				expansionEdges.push({ source: attributeEntity.id, target: term.id });
-				newEntities.set(term.id, {
-					id: term.id,
-					kind: 'term',
-					name: term.name ?? '',
-					description: term.description,
-					viewHref: `/terms?focus=${encodeURIComponent(term.id)}`,
-				});
-			}
-
-			if (details?.sql != null) {
-				const { sql } = details;
-				// Prefixed like `column`/`attribute` above — a Sql node's own id
-				// could otherwise collide with some other kind's.
-				const sqlNodeId = `sql:${sql.id}`;
-				expansionNodes.push({ id: sqlNodeId, kind: 'sql', label: 'SQL Query' });
-				expansionEdges.push({ source: attributeEntity.id, target: sqlNodeId });
-				newEntities.set(sqlNodeId, {
-					id: sqlNodeId,
-					kind: 'sql',
-					name: 'SQL Query',
-					description: null,
-					viewHref: attributeEntity.viewHref,
-					sqlText: sql.sql ?? '',
-				});
-			}
-
-			if (isExpansionStale(attributeEntity.id, activeController)) return;
-
-			activeController.addExpansion(attributeEntity.id, expansionNodes, expansionEdges);
-			mergeExpandedNodes(newEntities);
-		},
-		[isExpansionStale, mergeExpandedNodes],
-	);
-
-	// Reverses `expandSqlAttributeNode` — see `collapseExpansion`'s shared
-	// shape.
-	const collapseSqlAttributeNode = useCallback(
-		(attributeId: string) => collapseExpansion(expandedSqlAttributeIdsRef, attributeId),
-		[collapseExpansion],
-	);
-
-	// Grafts a double-clicked Sql node's own CustomAnalysis neighbours,
-	// referenced Columns and Tables, and backing SqlAttributes onto the live
-	// graph. The CustomAnalysis half is the (uncommon) other end of the
-	// sharing `expandSqlAttributeNode`'s own doc comment describes: a
-	// CustomAnalysis saved with the exact same SQL text as this
-	// SqlAttribute's query shares this very Sql node rather than getting
-	// its own — most Sql nodes have none. The Column half is the same real
-	// `Sql-[SQL]->Column` edge the ingestion pipeline draws for every
-	// column a parsed query references, and the Table half is the
-	// identical `Sql-[SQL]->Table` edge `fetch_data_exploration_edges`
-	// already reads elsewhere — unlike the
-	// CustomAnalysis half, most Sql nodes *do* have at least one of these,
-	// so this is what actually makes a Sql node's expansion show something
-	// in the common case. The SqlAttribute half is the reverse of the same
-	// `HAS_SQL` edge `expandSqlAttributeNode` draws from the other end —
-	// reconnecting the very SqlAttribute whose own expansion grafted this
-	// Sql node on in the first place (already on the graph, so a no-op for
-	// that one specifically — see `GraphController.addExpansion`'s own
-	// de-dup) plus, unlike that single already-known one, every *other*
-	// SqlAttribute that happens to share this exact SQL text too. Needs one
-	// request, since none of the four is known ahead of time. Reuses the
-	// `column:${id}`/`attribute:${id}`/real table id node ids a Table's/
-	// ColumnAttribute's/Term's own expansion would use for the same
-	// Column/SqlAttribute/Table, so any is shared instead of duplicated.
-	const expandSqlNode = useCallback(
-		async (sqlEntity: ExpansionEntity) => {
-			const activeController = controllerRef.current;
-			if (activeController == null || expandedSqlIdsRef.current.has(sqlEntity.id)) {
-				return;
-			}
-			expandedSqlIdsRef.current.add(sqlEntity.id);
-
-			// Strips the `sql:` prefix `expandSqlAttributeNode` gives this
-			// node's id back down to the raw Sql id the details endpoint expects.
-			const rawSqlId = sqlEntity.id.replace(/^sql:/, '');
-			const detailsResponse = await explorationApi.getSqlExplorationDetails(rawSqlId);
-
-			const expansionNodes: ExpansionNodeInput[] = [];
-			const expansionEdges: ExpansionEdgeInput[] = [];
-			const newEntities = new Map<string, ExpansionEntity>();
-
-			if (!detailsResponse.error && detailsResponse.data) {
-				detailsResponse.data.custom_analyses.forEach((analysis) => {
-					// Prefixed like `attribute`/`column` above — a CustomAnalysis's
-					// own id could otherwise collide with some other kind's.
-					const analysisNodeId = `customAnalysis:${analysis.id}`;
-					expansionNodes.push({
-						id: analysisNodeId,
-						kind: 'customAnalysis',
-						label: analysis.name ?? '',
-					});
-					expansionEdges.push({ source: sqlEntity.id, target: analysisNodeId });
-					newEntities.set(analysisNodeId, {
-						id: analysisNodeId,
-						kind: 'customAnalysis',
-						name: analysis.name ?? '',
-						description: analysis.description,
-						// No per-analysis focus deep link exists (unlike
-						// `/data`/`/terms`) — the list page is the closest
-						// thing to a "view" for a CustomAnalysis.
-						viewHref: '/analysis',
-					});
-				});
-
-				detailsResponse.data.columns.forEach((column) => {
-					const columnNodeId = `column:${column.id}`;
-					expansionNodes.push({
-						id: columnNodeId,
-						kind: 'column',
-						label: column.name ?? '',
-					});
-					expansionEdges.push({ source: sqlEntity.id, target: columnNodeId });
-					newEntities.set(columnNodeId, {
-						id: columnNodeId,
-						kind: 'column',
-						name: column.name ?? '',
-						description: column.description,
-						viewHref:
-							column.database_id != null &&
-							column.schema_id != null &&
-							column.table_id != null
-								? catalogPathFromFocusId(
-										`${column.database_id}|${column.schema_id}|${column.table_id}|${column.id}`,
-									)
-								: '/data',
-						// Carried through (same rationale as `expandTableNode`'s own
-						// column entities) so double-clicking this column in turn
-						// can graft its own owning Table back on via
-						// `expandColumnNode`.
-						databaseId: column.database_id ?? undefined,
-						databaseName: column.database_name ?? undefined,
-						schemaId: column.schema_id ?? undefined,
-						schemaName: column.schema_name ?? undefined,
-						tableId: column.table_id ?? undefined,
-						tableName: column.table_name ?? undefined,
-						dataType: column.data_type ?? undefined,
-					});
-				});
-
-				detailsResponse.data.tables.forEach((table) => {
-					// Reuses the real table id as the node id — like a Term's own
-					// Table neighbours in `expandTermNode` — so a table already on
-					// the base graph (almost always the case) is shared instead of
-					// duplicated, mirroring the real `Sql-[SQL]->Table` edge.
-					expansionNodes.push({ id: table.id, kind: 'table', label: table.name ?? '' });
-					expansionEdges.push({ source: sqlEntity.id, target: table.id });
-					newEntities.set(table.id, {
-						id: table.id,
-						kind: 'table',
-						name: table.name ?? '',
-						description: null,
-						viewHref:
-							table.database_id != null && table.schema_id != null
-								? catalogPathFromFocusId(
-										`${table.database_id}|${table.schema_id}|${table.id}`,
-									)
-								: '/data',
-						// Carried through so double-clicking this table in turn can
-						// expand it via `expandTableNode`, same as a Term's/Schema's
-						// own Table neighbours elsewhere in this file.
-						databaseId: table.database_id ?? undefined,
-						databaseName: table.database_name ?? undefined,
-						schemaId: table.schema_id ?? undefined,
-						schemaName: table.schema_name ?? undefined,
-					});
-				});
-
-				detailsResponse.data.sql_attributes.forEach((attribute) => {
-					// Reuses the same `attribute:${id}` node id a Term's own
-					// expansion would use for this SqlAttribute (see
-					// `expandTermNode`), so the two share one node instead of
-					// duplicating it.
-					const attributeNodeId = `attribute:${attribute.id}`;
-					expansionNodes.push({
-						id: attributeNodeId,
-						kind: 'sqlAttribute',
-						label: attribute.name ?? '',
-					});
-					// The real direction is `(SqlAttribute)-[:HAS_SQL]->(Sql)` — drawn
-					// from the Sql node regardless, same as every other structural
-					// edge `addExpansion` grafts on.
-					expansionEdges.push({ source: sqlEntity.id, target: attributeNodeId });
-					newEntities.set(attributeNodeId, {
-						id: attributeNodeId,
-						kind: 'sqlAttribute',
-						name: attribute.name ?? '',
-						description: attribute.description,
-						// Falls back to this Sql node's own `viewHref` when the
-						// attribute somehow has no owning Term to link to instead —
-						// same fallback rationale as `expandSqlAttributeNode`'s own
-						// `sql` entity reusing its parent attribute's `viewHref`.
-						viewHref:
-							attribute.term_id != null
-								? `/terms?focus=${encodeURIComponent(attribute.term_id)}`
-								: sqlEntity.viewHref,
-					});
-				});
-			}
-
-			if (isExpansionStale(sqlEntity.id, activeController)) return;
-
-			activeController.addExpansion(sqlEntity.id, expansionNodes, expansionEdges);
-			mergeExpandedNodes(newEntities);
-		},
-		[isExpansionStale, mergeExpandedNodes],
-	);
-
-	// Reverses `expandSqlNode` — see `collapseExpansion`'s shared shape.
-	const collapseSqlNode = useCallback(
-		(sqlId: string) => collapseExpansion(expandedSqlIdsRef, sqlId),
-		[collapseExpansion],
-	);
-
 	const handleSelectNode = useCallback(
 		(nodeId: string | null) => {
 			setHoveredNodePosition(null);
@@ -1486,11 +1212,11 @@ export const ExplorationView = () => {
 			// `handleSelectEdge`) — never as a side effect of clicking
 			// something else.
 			setSelectedSemanticEdgeId(null);
+			setSelectedStatementLink(null);
 			setHighlightedPath(null);
 			setRelationshipsNodeId(null);
 			setDataDetailsType(null);
 			setColumnAttributesNodeId(null);
-			setSqlAttributesNodeId(null);
 			setActiveNodeId(nodeId);
 			let nextUrl = '/exploration';
 			if (layer === ExplorationLayer.Data) {
@@ -1532,33 +1258,26 @@ export const ExplorationView = () => {
 	// hop further out each time (collapsing back down the next
 	// double-click) — never reaching past a node's own direct neighbours
 	// into their neighbours' own neighbours in a single double-click:
-	// a Data-layer Table expands to its Schema/Columns/Terms/referencing Sql
-	// queries; a Semantic-layer Term expands to its Tables/related
-	// Terms/Column+SQL Attributes; a Schema (from a Table's expansion)
-	// expands to every other Table in it; a ColumnAttribute (from a Term's
-	// or a Column's expansion) expands to its owning Column and Term; a
-	// Column (from a Table's or a ColumnAttribute's expansion) expands to
-	// its owning Table, its own ColumnAttribute (if it has one), and any
-	// Column on either end of a FOREIGN_KEY it's part of; a SqlAttribute
-	// (from a Term's expansion) expands to its own owning Term and Sql
-	// query node; and a
-	// Sql node (from a SqlAttribute's expansion) expands to the Columns and
-	// Tables its query references plus any CustomAnalysis nodes sharing
-	// that same query — the same chain the graph itself models
-	// (Table-CONTAINS->Column-HAS_ATTRIBUTE->ColumnAttribute-PROPERTY_OF->Term,
-	// SqlAttribute-PROPERTY_OF->Term, SqlAttribute-HAS_SQL->Sql,
-	// CustomAnalysis-HAS_SQL->Sql, Sql-SQL->Table). A Column's own ColumnAttribute (a
-	// second hop from the *Table* that owns the Column) is deliberately
-	// left out of a Table's own expansion for this reason — double-click
-	// the specific Column instead. Only a `customAnalysis` node (nothing
-	// backs it but the Sql node itself, already on the graph, one hop
-	// further out) is never expandable this way.
+	// a Data-layer Table expands to its Schema/Columns/Terms; a
+	// Semantic-layer Term expands to its Tables/related Terms/Column
+	// Attributes; a Schema (from a Table's expansion) expands to every other
+	// Table in it; a ColumnAttribute (from a Term's or a Column's expansion)
+	// expands to its owning Column and Term; a Column (from a Table's or a
+	// ColumnAttribute's expansion) expands to its owning Table, its own
+	// ColumnAttribute (if it has one), and any Column on either end of a
+	// FOREIGN_KEY it's part of. That is the same chain the graph itself
+	// models (Table-CONTAINS->Column-HAS_ATTRIBUTE->ColumnAttribute-PROPERTY_OF->Term).
+	// A Column's own ColumnAttribute (a second hop from the *Table* that
+	// owns the Column) is deliberately left out of a Table's own expansion
+	// for this reason: double-click the specific Column instead.
 	const handleDoubleClickNode = useCallback(
 		(nodeId: string) => {
 			if (layer === ExplorationLayer.Semantic) {
 				const termNode = semanticGraph.nodes.find(
 					(node): node is ExplorationTermNode =>
-						node.id === nodeId && node.layer === ExplorationLayer.Semantic,
+						node.id === nodeId &&
+						node.layer === ExplorationLayer.Semantic &&
+						node.nodeType === 'term',
 				);
 				if (termNode != null) {
 					if (expandedTermIdsRef.current.has(termNode.id)) {
@@ -1583,10 +1302,10 @@ export const ExplorationView = () => {
 				}
 			}
 			// Falls through here for any node not on the current layer's own
-			// base graph — a Schema/Column/Term/Table/ColumnAttribute/
-			// SqlAttribute/Sql/CustomAnalysis previously grafted on by some
-			// node's own expansion, on either layer (e.g. a Term's Table
-			// neighbours grafted on the Semantic layer — see `expandTermNode`).
+			// base graph: a Schema/Column/Term/Table/ColumnAttribute previously
+			// grafted on by some node's own expansion, on either layer (e.g. a
+			// Term's Table neighbours grafted on the Semantic layer, see
+			// `expandTermNode`).
 			const expansionEntity = expandedNodesByIdRef.current.get(nodeId);
 			if (expansionEntity == null) return;
 			switch (expansionEntity.kind) {
@@ -1652,20 +1371,6 @@ export const ExplorationView = () => {
 						void expandColumnNode(expansionEntity);
 					}
 					return;
-				case 'sqlAttribute':
-					if (expandedSqlAttributeIdsRef.current.has(expansionEntity.id)) {
-						collapseSqlAttributeNode(expansionEntity.id);
-					} else {
-						void expandSqlAttributeNode(expansionEntity);
-					}
-					return;
-				case 'sql':
-					if (expandedSqlIdsRef.current.has(expansionEntity.id)) {
-						collapseSqlNode(expansionEntity.id);
-					} else {
-						void expandSqlNode(expansionEntity);
-					}
-					return;
 				default:
 					return;
 			}
@@ -1684,10 +1389,6 @@ export const ExplorationView = () => {
 			expandColumnAttributeNode,
 			collapseColumnNode,
 			expandColumnNode,
-			collapseSqlAttributeNode,
-			expandSqlAttributeNode,
-			collapseSqlNode,
-			expandSqlNode,
 		],
 	);
 
@@ -1858,7 +1559,7 @@ export const ExplorationView = () => {
 	// Only ever fires for a Semantic-layer (Term↔Term) edge — a Data-layer
 	// (Table↔Table) one is drawn with the click-inert `structural` kind
 	// instead (see `buildGraphologyGraph` in `GraphCanvas.tsx`), since that
-	// edge's own SQL query/foreign key details are no longer surfaced here.
+	// edge's own foreign key details are no longer surfaced here.
 	// Clicking a connection toggles its own expansion exactly like
 	// double-clicking a node does (see `handleDoubleClickNode`): clicking an
 	// already-expanded connection collapses it back down, and clicking a
@@ -1868,6 +1569,16 @@ export const ExplorationView = () => {
 	const handleSelectEdge = useCallback(
 		(edgeId: string) => {
 			setActiveNodeId(null);
+			const stated = semanticWithDocuments.links.find(
+				(candidate) => `${candidate.source}:${candidate.target}` === edgeId,
+			);
+			if (stated?.statements != null) {
+				setSelectedSemanticEdgeId(null);
+				setHighlightedPath({ nodeIds: [stated.source, stated.target], edgeKeys: [edgeId] });
+				setSelectedStatementLink(stated);
+				return;
+			}
+			setSelectedStatementLink(null);
 			if (expandedConnectionIdsRef.current.has(edgeId)) {
 				collapseSemanticConnection(edgeId);
 				if (selectedSemanticEdgeIdRef.current === edgeId) {
@@ -1892,7 +1603,12 @@ export const ExplorationView = () => {
 			setHighlightedPath({ nodeIds: [link.source, link.target], edgeKeys: [edgeId] });
 			void expandSemanticConnection(link.source, link.target, edgeId);
 		},
-		[semanticGraph.links, expandSemanticConnection, collapseSemanticConnection],
+		[
+			semanticGraph.links,
+			semanticWithDocuments.links,
+			expandSemanticConnection,
+			collapseSemanticConnection,
+		],
 	);
 
 	// `GraphCanvas`'s own effect tears down and rebuilds its `graphology`/
@@ -1913,6 +1629,7 @@ export const ExplorationView = () => {
 	// entry and bail without grafting anything, even though nothing is
 	// actually pending anymore.
 	const clearGraphInteraction = useCallback(() => {
+		setSelectedStatementLink(null);
 		setActiveNodeId(null);
 		setHoveredNodePosition(null);
 		setSelectedSemanticEdgeId(null);
@@ -1920,20 +1637,34 @@ export const ExplorationView = () => {
 		setRelationshipsNodeId(null);
 		setDataDetailsType(null);
 		setColumnAttributesNodeId(null);
-		setSqlAttributesNodeId(null);
 		expandedIdsRefs.current.forEach((expandedIdsRef) => expandedIdsRef.current.clear());
 		pendingCollapseIdsRef.current.clear();
 		setExpandedNodesById(new Map());
 		setConnectionHopsByEdgeId(new Map());
 	}, []);
 
-	const handleToggleLayer = useCallback(() => {
-		setSearch('');
-		clearGraphInteraction();
-		navigate(layer === ExplorationLayer.Semantic ? '/exploration?view=data' : '/exploration', {
-			replace: true,
-		});
-	}, [clearGraphInteraction, layer, navigate]);
+	const handleChangeView = useCallback(
+		(view: ExplorationLayer) => {
+			setSearch('');
+			clearGraphInteraction();
+			navigate(
+				view === ExplorationLayer.Semantic ? '/exploration' : `/exploration?view=${view}`,
+				{
+					replace: true,
+				},
+			);
+		},
+		[clearGraphInteraction, navigate],
+	);
+	const handleToggleLayer = useCallback(
+		() =>
+			handleChangeView(
+				layer === ExplorationLayer.Semantic
+					? ExplorationLayer.Data
+					: ExplorationLayer.Semantic,
+			),
+		[handleChangeView, layer],
+	);
 
 	const handleDatabaseFilterChange = useCallback(
 		(next: string | null) => {
@@ -1954,9 +1685,24 @@ export const ExplorationView = () => {
 		setHoveredNodePosition(hoveredNode);
 	}, []);
 
-	const graph = layer === ExplorationLayer.Semantic ? semanticGraph : dataGraph;
-	const loading = layer === ExplorationLayer.Semantic ? semanticLoading : dataLoading;
-	const error = layer === ExplorationLayer.Semantic ? semanticError : dataError;
+	const graph = layer === ExplorationLayer.Semantic ? semanticWithDocuments : dataGraph;
+	const isCanvas = layer === ExplorationLayer.Semantic || layer === ExplorationLayer.Data;
+	let loading = false;
+	if (layer === ExplorationLayer.Semantic) loading = semanticLoading;
+	else if (layer === ExplorationLayer.Data) loading = dataLoading;
+	let error: string | null = null;
+	if (layer === ExplorationLayer.Semantic) error = semanticError;
+	else if (layer === ExplorationLayer.Data) error = dataError;
+	const visibility: GraphVisibility | null = useMemo(
+		() =>
+			documentGraph == null || layer !== ExplorationLayer.Semantic
+				? null
+				: {
+						hiddenNodeIds: hiddenNodeIds(graph, hiddenKinds, hiddenSources),
+						showCites,
+					},
+		[documentGraph, layer, graph, hiddenKinds, hiddenSources, showCites],
+	);
 
 	const filteredNodes = useMemo(() => {
 		const query = search.trim().toLowerCase();
@@ -1982,7 +1728,7 @@ export const ExplorationView = () => {
 	// bare name/description — `semanticGraph` is loaded unconditionally up
 	// front regardless of `layer` (see the effect above) and already has the
 	// full Term record for every one of them, so the richer `ActiveTermCard`
-	// (Related Terms/Attribute Columns/SQL Attributes) can be shown for it
+	// (Related Terms/Attribute Columns) can be shown for it
 	// exactly like it is on the Semantic layer, instead of the trimmed
 	// `ActiveExpansionCard` other expansion kinds fall back to below.
 	const activeExpansionTermNode = useMemo(
@@ -2012,17 +1758,12 @@ export const ExplorationView = () => {
 		() => new Set([...graph.nodes.map((node) => node.id), ...expandedNodesById.keys()]),
 		[graph.nodes, expandedNodesById],
 	);
-	// Attribute Columns/SQL Attributes only ever belong to a Term, so these
-	// two look themselves up directly in `semanticGraph` — unlike
-	// `relationshipsNode` above, there's no Data-layer counterpart to also
-	// check.
+	// Attribute Columns only ever belong to a Term, so this looks itself up
+	// directly in `semanticGraph`: unlike `relationshipsNode` above, there's
+	// no Data-layer counterpart to also check.
 	const columnAttributesNode = useMemo(
 		() => semanticGraph.nodes.find((node) => node.id === columnAttributesNodeId) ?? null,
 		[columnAttributesNodeId, semanticGraph.nodes],
-	);
-	const sqlAttributesNode = useMemo(
-		() => semanticGraph.nodes.find((node) => node.id === sqlAttributesNodeId) ?? null,
-		[semanticGraph.nodes, sqlAttributesNodeId],
 	);
 	const hoveredNode = useMemo(
 		() => graph.nodes.find((node) => node.id === hoveredNodePosition?.id) ?? null,
@@ -2110,87 +1851,124 @@ export const ExplorationView = () => {
 	}, [graph.nodes, layer]);
 
 	const graphBackground =
-		'bg-[radial-gradient(circle,#e4e4e7_1px,transparent_1px)] bg-[size:8px_8px] dark:bg-[radial-gradient(circle,#3f3f46_1px,transparent_1px)]';
+		'bg-[radial-gradient(circle,var(--input)_1px,transparent_1px)] bg-[size:8px_8px]';
 
 	return (
 		<main
-			className={`relative h-full min-h-0 w-full overflow-hidden bg-zinc-50 dark:bg-zinc-950 ${graphBackground}`}
+			className={`relative h-full min-h-0 w-full overflow-hidden bg-background ${graphBackground}`}
 		>
 			{/* `pointer-events-none` on the row (re-enabled per child below) so the
 			empty space `justify-between` leaves in the middle of this strip lets
 			clicks/drags on the canvas through to Sigma instead of being swallowed
 			by this absolutely-positioned row's own invisible hit box — otherwise
 			any node whose top edge falls under this strip becomes undraggable. */}
-			<div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between gap-4">
-				<div className="pointer-events-auto flex items-start gap-2">
-					<div className="relative w-72">
-						<SearchInput
-							value={search}
-							onChange={setSearch}
-							placeholder={
-								layer === ExplorationLayer.Semantic
-									? 'Search terms…'
-									: 'Search data objects…'
-							}
-							aria-label={
-								layer === ExplorationLayer.Semantic
-									? 'Search terms in exploration'
-									: 'Search data objects in exploration'
-							}
-							className="h-10 bg-white shadow-md dark:bg-zinc-900"
+			<div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex flex-wrap items-start justify-between gap-2">
+				<div className="pointer-events-auto flex min-w-0 flex-wrap items-start gap-2">
+					{isCanvas && (
+						<div className="relative w-64 max-w-full rounded-lg bg-card">
+							<SearchInput
+								value={search}
+								onChange={setSearch}
+								placeholder={
+									layer === ExplorationLayer.Semantic
+										? 'Search terms…'
+										: 'Search data objects…'
+								}
+								aria-label={
+									layer === ExplorationLayer.Semantic
+										? 'Search terms in exploration'
+										: 'Search data objects in exploration'
+								}
+							/>
+							{filteredNodes.length > 0 && (
+								<ul className="absolute top-10 max-h-[calc(100dvh-8.5rem)] w-full overflow-y-auto rounded-lg border border-border bg-popover p-1">
+									{filteredNodes.map((node) => (
+										<li key={node.id}>
+											<SelectButton
+												theme={SelectButtonTheme.ListItem}
+												onClick={() => {
+													setSearch('');
+													handleSelectNode(node.id);
+												}}
+											>
+												<Icon
+													name={
+														node.layer === ExplorationLayer.Semantic
+															? node.nodeType === 'term'
+																? IconName.Terms
+																: STATED_KIND_INFO[node.nodeType]
+																		.icon
+															: catalogNodeInfo[node.nodeType].icon
+													}
+													className={`h-4 w-4 shrink-0 ${
+														node.layer === ExplorationLayer.Semantic
+															? 'text-primary'
+															: 'text-(--node-table)'
+													}`}
+												/>
+												<Text text={node.name} />
+											</SelectButton>
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+					)}
+					{documentGraph == null ? (
+						<ViewToggle layer={layer} onToggle={handleToggleLayer} />
+					) : (
+						<ViewTabs
+							layer={layer}
+							offered={offeredViews}
+							onChange={handleChangeView}
 						/>
-						{filteredNodes.length > 0 && (
-							<ul className="absolute top-12 max-h-[calc(100dvh-8.5rem)] w-full overflow-y-auto rounded-lg border border-zinc-200 bg-white py-1 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-								{filteredNodes.map((node) => (
-									<li key={node.id}>
-										<SelectButton
-											theme={SelectButtonTheme.ListItem}
-											onClick={() => {
-												setSearch('');
-												handleSelectNode(node.id);
-											}}
-										>
-											<Icon
-												name={
-													node.layer === ExplorationLayer.Semantic
-														? IconName.Terms
-														: catalogNodeInfo[node.nodeType].icon
-												}
-												className={`h-4 w-4 shrink-0 ${
-													node.layer === ExplorationLayer.Semantic
-														? 'text-accent'
-														: 'text-[#3b82b6]'
-												}`}
-											/>
-											<Text text={node.name} />
-										</SelectButton>
-									</li>
-								))}
-							</ul>
-						)}
+					)}
+				</div>
+				{isCanvas && (
+					<div className="pointer-events-auto flex items-start gap-2">
+						<div className="rounded-lg bg-card">
+							<DatabaseFilter
+								selected={selectedDatabaseId}
+								onChange={handleDatabaseFilterChange}
+							/>
+						</div>
+						<ZoomControls controller={controller} />
 					</div>
-					<ViewToggle layer={layer} onToggle={handleToggleLayer} />
-				</div>
-				<div className="pointer-events-auto flex items-start gap-2">
-					<DatabaseFilter
-						selected={selectedDatabaseId}
-						onChange={handleDatabaseFilterChange}
-					/>
-					<ZoomControls controller={controller} />
-				</div>
+				)}
 			</div>
+
+			{layer === ExplorationLayer.Taxonomy && documentGraph != null && (
+				<TaxonomyView
+					graph={documentGraph}
+					resolve={current}
+					canDecide={canDecide}
+					onDecided={handleDecided}
+					onOpenTerm={(termId) => navigate(`/terms?focus=${encodeURIComponent(termId)}`)}
+				/>
+			)}
+
+			{layer === ExplorationLayer.Processes && (
+				<ProcessesView
+					processes={processes.processes}
+					rules={processes.rules}
+					graph={documentGraph}
+					resolve={current}
+					canDecide={canDecide}
+					onDecided={handleDecided}
+				/>
+			)}
 
 			{loading && <ExplorationLoader overlay />}
 
 			{!loading && error != null && (
 				<div className="flex h-full items-center justify-center px-6 text-center">
-					<div className="rounded-xl border border-red-200 bg-white px-8 py-6 text-sm text-red-700 shadow-lg dark:border-red-900/50 dark:bg-zinc-900 dark:text-red-300">
+					<div className="rounded-lg border border-destructive/30 bg-card px-8 py-6 text-sm text-destructive-foreground shadow-lg">
 						Couldn&apos;t load exploration: {error}
 					</div>
 				</div>
 			)}
 
-			{!loading && error == null && graph.nodes.length === 0 && (
+			{isCanvas && !loading && error == null && graph.nodes.length === 0 && (
 				<EmptyState
 					variant={EmptyStateVariant.Borderless}
 					icon={IconName.Exploration}
@@ -2206,11 +1984,12 @@ export const ExplorationView = () => {
 				/>
 			)}
 
-			{!loading && error == null && graph.nodes.length > 0 && (
+			{isCanvas && !loading && error == null && graph.nodes.length > 0 && (
 				<GraphCanvas
 					graph={graph}
 					activeNodeId={activeNodeId}
 					highlightedPath={highlightedPath}
+					visibility={visibility}
 					onSelectNode={handleSelectNode}
 					onSelectEdge={handleSelectEdge}
 					onClickNode={handleSelectNode}
@@ -2228,7 +2007,46 @@ export const ExplorationView = () => {
 				/>
 			)}
 
-			{activeNode?.layer === ExplorationLayer.Semantic && (
+			{activeNode?.layer === ExplorationLayer.Semantic && activeNode.nodeType !== 'term' && (
+				<StatementCard
+					key={activeNode.id}
+					kindLabel={STATED_KIND_INFO[activeNode.nodeType].title}
+					icon={STATED_KIND_INFO[activeNode.nodeType].icon}
+					title={activeNode.name}
+					state={ownState(activeNode.statement)}
+					text={activeNode.description}
+					items={activeNode.statement.items.map(current)}
+					ownId={activeNode.id}
+					canDecide={canDecide}
+					onDecided={handleDecided}
+					onClose={() => handleSelectNode(null)}
+				/>
+			)}
+
+			{selectedStatementLink?.statements != null && (
+				<StatementCard
+					key={`${selectedStatementLink.source}:${selectedStatementLink.target}`}
+					kindLabel="Relationship"
+					icon={IconName.Connection}
+					title={
+						selectedStatementLink.statements[0]?.item != null
+							? itemTitle(selectedStatementLink.statements[0].item)
+							: (selectedStatementLink.label ?? '')
+					}
+					ownId={selectedStatementLink.statements[0]?.item?.id}
+					items={selectedStatementLink.statements.flatMap((link) =>
+						link.item ? [current(link.item)] : [],
+					)}
+					canDecide={canDecide}
+					onDecided={handleDecided}
+					onClose={() => {
+						setSelectedStatementLink(null);
+						setHighlightedPath(null);
+					}}
+				/>
+			)}
+
+			{activeNode?.layer === ExplorationLayer.Semantic && activeNode.nodeType === 'term' && (
 				<ActiveTermCard
 					key={activeNode.id}
 					node={activeNode}
@@ -2236,8 +2054,19 @@ export const ExplorationView = () => {
 					onView={() => navigate(`/terms?focus=${encodeURIComponent(activeNode.id)}`)}
 					onShowRelationships={() => setRelationshipsNodeId(activeNode.id)}
 					onShowColumnAttributes={() => setColumnAttributesNodeId(activeNode.id)}
-					onShowSqlAttributes={() => setSqlAttributesNodeId(activeNode.id)}
-				/>
+				>
+					{activeNode.statement != null && activeNode.statement.items.length > 0 && (
+						<div className="space-y-2">
+							<p className="text-xs font-semibold text-foreground">From documents</p>
+							<StatementList
+								items={activeNode.statement.items.map(current)}
+								ownId={activeNode.id}
+								canDecide={canDecide}
+								onDecided={handleDecided}
+							/>
+						</div>
+					)}
+				</ActiveTermCard>
 			)}
 
 			{activeNode?.layer === ExplorationLayer.Data && (
@@ -2254,7 +2083,6 @@ export const ExplorationView = () => {
 					}
 					onShowRelationships={() => setRelationshipsNodeId(activeNode.id)}
 					onShowColumns={() => setDataDetailsType('columns')}
-					onShowQueries={() => setDataDetailsType('queries')}
 					onShowTerms={() => setDataDetailsType('terms')}
 				/>
 			)}
@@ -2271,7 +2099,6 @@ export const ExplorationView = () => {
 					onShowColumnAttributes={() =>
 						setColumnAttributesNodeId(activeExpansionTermNode.id)
 					}
-					onShowSqlAttributes={() => setSqlAttributesNodeId(activeExpansionTermNode.id)}
 				/>
 			)}
 
@@ -2286,101 +2113,94 @@ export const ExplorationView = () => {
 					/>
 				)}
 
-			<div className="absolute bottom-4 right-4 z-20 rounded-lg border border-zinc-200 bg-white px-3 py-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
-				<p className="text-xs text-secondary dark:text-zinc-400">
-					Viewing:{' '}
-					{layer === ExplorationLayer.Semantic ? 'Semantic Objects' : 'Data Objects'}
-				</p>
-				{layer === ExplorationLayer.Semantic ? (
-					<div className="mt-2 flex flex-col gap-1.5">
-						<LegendItem
-							kind="term"
-							icon={IconName.Terms}
-							label="Terms"
-							count={graph.nodes.length}
-						/>
-						<div className="flex items-center gap-3">
+			{isCanvas && (
+				<div
+					// The legend of the documents' kinds is taller than the cards
+					// leave room for on the right, so it sits on the left.
+					className={`absolute bottom-4 z-20 rounded-lg border border-border bg-card px-3 py-2 shadow-lg ${
+						layer === ExplorationLayer.Semantic && documentGraph != null
+							? 'left-4'
+							: 'right-4'
+					}`}
+				>
+					<p className="text-xs text-muted-foreground">
+						Viewing:{' '}
+						{layer === ExplorationLayer.Semantic ? 'Semantic objects' : 'Data objects'}
+					</p>
+					{layer === ExplorationLayer.Semantic && documentGraph != null ? (
+						<div className="mt-2">
+							<DocumentLegend
+								graph={graph}
+								hiddenKinds={hiddenKinds}
+								hiddenSources={hiddenSources}
+								showCites={showCites}
+								onHiddenKindsChange={setHiddenKinds}
+								onHiddenSourcesChange={setHiddenSources}
+								onShowCitesChange={setShowCites}
+							/>
+						</div>
+					) : layer === ExplorationLayer.Semantic ? (
+						<div className="mt-2 flex flex-col gap-1.5">
+							<LegendItem
+								kind="term"
+								icon={IconName.Terms}
+								label="Terms"
+								count={graph.nodes.length}
+							/>
 							<LegendItem
 								kind="columnAttribute"
 								icon={IconName.Key}
 								label="Column Attribute"
 							/>
-							<LegendItem
-								kind="sqlAttribute"
-								icon={IconName.ChartLine}
-								label="SQL Attribute"
-							/>
+							{/* A Term's own expansion (see `expandTermNode`) grafts on Data
+						objects too: its Tables directly, and (via a Table/
+						ColumnAttribute in turn) their Schema/Columns. So this legend
+						covers those same three Data-layer kinds here as well, same as
+						the Data-layer section below. */}
+							<div className="flex items-center gap-3">
+								<LegendItem kind="table" icon={IconName.Table} label="Table" />
+								<LegendItem kind="schema" icon={IconName.Schema} label="Schema" />
+								<LegendItem kind="column" icon={IconName.Column} label="Column" />
+							</div>
 						</div>
-						{/* A Term's own expansion (see `expandTermNode`) grafts on Data
-						objects too — its Tables directly, and (via a Table/
-						ColumnAttribute in turn) their Schema/Columns and any Sql query
-						behind a SqlAttribute (which can, in turn, graft the
-						CustomAnalysis sharing that exact Sql node — see
-						`expandSqlNode`) — so this legend covers those same five
-						Data-layer kinds here as well, same as the Data-layer section
-						below. */}
-						<div className="flex items-center gap-3">
-							<LegendItem kind="table" icon={IconName.Table} label="Table" />
-							<LegendItem kind="schema" icon={IconName.Schema} label="Schema" />
-							<LegendItem kind="column" icon={IconName.Column} label="Column" />
-						</div>
-						<div className="flex items-center gap-3">
-							<LegendItem kind="sql" icon={IconName.CodeBracket} label="SQL" />
-							<LegendItem
-								kind="customAnalysis"
-								icon={IconName.ChartBar}
-								label="Custom Analysis"
-							/>
-						</div>
-					</div>
-				) : (
-					<div className="mt-2 flex flex-col gap-1.5">
-						<div className="flex items-center gap-3">
-							{[
-								{ type: TableType.BASE_TABLE, label: 'Tables' },
-								{ type: TableType.VIEW, label: 'Views' },
-								{ type: TableType.MATERIALIZED_VIEW, label: 'Materialized' },
-							].map((item) => (
+					) : (
+						<div className="mt-2 flex flex-col gap-1.5">
+							<div className="flex items-center gap-3">
+								{[
+									{ type: TableType.BASE_TABLE, label: 'Tables' },
+									{ type: TableType.VIEW, label: 'Views' },
+									{ type: TableType.MATERIALIZED_VIEW, label: 'Materialized' },
+								].map((item) => (
+									<LegendItem
+										key={item.type}
+										kind="table"
+										icon={catalogNodeInfo[item.type].icon}
+										label={item.label}
+										count={dataLayerTableTypeCounts?.[item.type] ?? 0}
+									/>
+								))}
+							</div>
+							<div className="flex items-center gap-3">
+								<LegendItem kind="schema" icon={IconName.Schema} label="Schema" />
+								<LegendItem kind="column" icon={IconName.Column} label="Column" />
+							</div>
+							{/* A Table's own expansion (see `expandTableNode`) grafts on
+						Semantic objects too: its linked Terms directly, and (via a
+						Term in turn) their Column Attributes. So this legend covers
+						those same two Semantic-layer kinds here as well, same as the
+						Semantic-layer section above. */}
+							<div className="flex items-center gap-3">
+								<LegendItem kind="term" icon={IconName.Terms} label="Term" />
 								<LegendItem
-									key={item.type}
-									kind="table"
-									icon={catalogNodeInfo[item.type].icon}
-									label={item.label}
-									count={dataLayerTableTypeCounts?.[item.type] ?? 0}
+									kind="columnAttribute"
+									icon={IconName.Key}
+									label="Column Attribute"
 								/>
-							))}
+							</div>
 						</div>
-						<div className="flex items-center gap-3">
-							<LegendItem kind="schema" icon={IconName.Schema} label="Schema" />
-							<LegendItem kind="column" icon={IconName.Column} label="Column" />
-							<LegendItem kind="sql" icon={IconName.CodeBracket} label="SQL" />
-							<LegendItem
-								kind="customAnalysis"
-								icon={IconName.ChartBar}
-								label="Custom Analysis"
-							/>
-						</div>
-						{/* A Table's own expansion (see `expandTableNode`) grafts on
-						Semantic objects too — its linked Terms directly, and (via a
-						Term in turn) their Column/SQL Attributes — so this legend
-						covers those same three Semantic-layer kinds here as well,
-						same as the Semantic-layer section above. */}
-						<div className="flex items-center gap-3">
-							<LegendItem kind="term" icon={IconName.Terms} label="Term" />
-							<LegendItem
-								kind="columnAttribute"
-								icon={IconName.Key}
-								label="Column Attribute"
-							/>
-							<LegendItem
-								kind="sqlAttribute"
-								icon={IconName.ChartLine}
-								label="SQL Attribute"
-							/>
-						</div>
-					</div>
-				)}
-			</div>
+					)}
+				</div>
+			)}
 
 			{activeSemanticConnectionEntity != null && (
 				<ActiveExpansionCard
@@ -2413,10 +2233,6 @@ export const ExplorationView = () => {
 			<ColumnAttributesModal
 				term={columnAttributesNode}
 				onClose={() => setColumnAttributesNodeId(null)}
-			/>
-			<SqlAttributesModal
-				term={sqlAttributesNode}
-				onClose={() => setSqlAttributesNodeId(null)}
 			/>
 		</main>
 	);

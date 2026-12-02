@@ -109,22 +109,7 @@ def test_deleting_a_conversation_deletes_its_messages(chat_directory: Path) -> N
 SOURCES = {
     "question": "How many orders?",
     "ontology_generation": "checkpoint-20261129T094500Z-ab12",
-    "statements": [
-        {
-            "sql": "SELECT COUNT(*) FROM orders",
-            "role": "answer",
-            "database": "shop",
-            "connection": "shop_pg",
-            "engine": "postgres",
-            "started_at": "2026-11-29T10:00:05Z",
-            "finished_at": "2026-11-29T10:00:06Z",
-            "rows": 1,
-            "error": None,
-            "tables": [],
-        }
-    ],
     "semantic_query": None,
-    "analyses_used": [],
     "models": {"reasoning_llm": "r", "non_reasoning_llm": None, "embedding": None},
     "entity_resolutions": [],
     "started_at": "2026-11-29T10:00:00Z",
@@ -163,6 +148,36 @@ def test_an_answer_is_stored_with_its_sources_and_read_back() -> None:
         ("assistant", SOURCES),
         ("assistant", None),
     ]
+
+
+def test_an_answer_is_known_by_its_message_and_a_conversation_by_its_owner() -> None:
+    """What the dashboard needs of the chat: the id an answer is kept under,
+    and which conversations a member can still open."""
+    from auto_ontology.server.chat import conversation_dal as dal
+
+    conversation_id = uuid.uuid4()
+    first = dal.prepare_conversation(
+        conversation_id=conversation_id,
+        user_id="erin",
+        question="How many orders?",
+        source="app",
+    )
+    message_id = dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id="erin",
+        analytics_id=first.analytics_id,
+        response="12",
+        sql_code="SELECT COUNT(*) FROM orders",
+    )
+    theirs = dal.create_conversation("frank", "Revenue")["id"]
+    gone = str(uuid.uuid4())
+
+    messages = dal.get_conversation(str(conversation_id), "erin")["messages"]
+    assert [m["id"] for m in messages if m["role"] == "assistant"] == [message_id]
+    asked = [str(conversation_id), theirs, gone]
+    assert dal.owned(asked, "erin") == {str(conversation_id)}
+    assert dal.owned(asked, "frank") == {theirs}
+    assert dal.owned([], "erin") == set()
 
 
 def test_a_turn_is_a_file_before_its_conversation_is_touched(

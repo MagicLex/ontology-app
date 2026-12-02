@@ -16,20 +16,14 @@ Local development helpers: environment setup, database seeding, and ingest.
 | `generate_backend_openapi.py` | Dumps the FastAPI OpenAPI specs to `docs/openapi/`. Run by `ci-openapi.yml`. |
 | `release_helm_chart.py` | Packages the chart and publishes it to the NGC Helm registry. Run by `release-helm.yml`. |
 | `_add_spdx_headers.py` | One-off OSRB helper; kept so the header insertion is reproducible. |
+| `constraints/python-app-pipeline.txt` | The python-app-pipeline image's versions. `ci-python.yml` resolves the project against them and runs the suite on them; the header says how to refresh it. |
 | `fixtures/` | The test fixtures. **CI depends on these** — see below. |
 
-Everything under `fixtures/` builds the databases that `auto_ontology/dal/tests/test_golden.py`
-and `auto_ontology/connectors/tests/test_postgres.py` replay against, and is driven by
-`.github/workflows/ci-python.yml`. Changing it changes what CI proves. See
-[`fixtures/sql/README.md`](./fixtures/sql/README.md) for what each fixture
-database covers and why.
-
-```bash
-docker compose up -d postgres
-uv run --no-sync python -m dev_tools.fixtures.seed_fixtures          # pagila + chinook
-uv run --no-sync alembic upgrade head
-uv run --no-sync pytest auto_ontology dev_tools -q
-```
+Everything under `fixtures/` builds the fixture that
+`auto_ontology/dal/tests/test_golden.py` and `test_golden_writes.py` replay
+against, from the recorded catalogs of pagila and chinook
+(`fixtures/recorded/`, `fixtures/recorded_catalog.py`). Changing it changes
+what CI proves.
 
 ## Running locally
 

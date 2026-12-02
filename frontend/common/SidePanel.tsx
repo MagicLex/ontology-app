@@ -52,33 +52,20 @@ const ownerOption = (owner: Owner): ComposerOwnerOption => ({
 
 /**
  * Owner and tags for a detail page, on the left or the right.
- * Pass `activity` for Last Modified. Created By is only for a row a person
- * can insert, such as a SQL attribute.
+ * Pass `activity` for Last Modified.
  */
 export const entitySidePanel = ({
 	owner,
 	tags,
 	activity,
-	showCreatedBy = false,
 }: {
 	owner: ComposerOwnerSection;
 	tags: ComposerEntityTagsSection;
 	activity?: GlossaryActivity;
-	showCreatedBy?: boolean;
 }): { bulks: SidePanelBulk[]; width: string } => ({
 	width: SIDE_PANEL_WIDTH,
 	bulks: [
 		{ kind: 'owner', section: owner },
-		...(showCreatedBy
-			? [
-					{
-						kind: 'activity' as const,
-						title: 'Created By',
-						author: activity?.created_by_user ?? null,
-						date: activity?.created ?? null,
-					},
-				]
-			: []),
 		...(activity != null
 			? [
 					{
@@ -111,12 +98,10 @@ const PanelBlock = ({
 	children: ReactNode;
 }) => (
 	<section className="min-w-0">
-		<h2 className="mb-2 text-sm font-semibold text-heading dark:text-zinc-100">{title}</h2>
+		<h2 className="mb-2 text-sm font-semibold text-foreground">{title}</h2>
 		<div
-			className={`min-w-0 rounded-lg border bg-white p-3.5 dark:bg-zinc-950 ${
-				editing
-					? 'border-accent/60 ring-1 ring-accent/10'
-					: 'border-zinc-200/90 dark:border-zinc-700/90'
+			className={`min-w-0 rounded-lg border bg-background p-3.5 ${
+				editing ? 'border-primary/60 ring-1 ring-primary/10' : 'border-border'
 			}`}
 		>
 			{children}
@@ -131,7 +116,7 @@ const CalendarIcon = () => (
 		stroke="currentColor"
 		strokeWidth="1.5"
 		aria-hidden="true"
-		className="h-4 w-4 shrink-0 text-secondary dark:text-zinc-400"
+		className="h-4 w-4 shrink-0 text-muted-foreground"
 	>
 		<path
 			strokeLinecap="round"
@@ -145,18 +130,18 @@ const ActivityBody = ({ bulk }: { bulk: SidePanelActivity }) => {
 	const name = bulk.author?.name || bulk.author?.email || '';
 	const neverModified = bulk.title === 'Last Modified' && name === '' && bulk.date == null;
 	if (neverModified) {
-		return <p className="text-sm text-secondary dark:text-zinc-400">—</p>;
+		return <p className="text-sm text-muted-foreground">—</p>;
 	}
 	const label = name || AUTO_GENERATED_LABEL;
 	return (
 		<div className="space-y-3">
-			<span className="flex min-w-0 items-center gap-2 text-sm text-body dark:text-zinc-300">
+			<span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
 				<span
 					aria-hidden="true"
 					className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
 						name === ''
-							? 'bg-zinc-200 text-secondary dark:bg-zinc-700 dark:text-zinc-400'
-							: 'bg-accent text-white'
+							? 'bg-accent text-muted-foreground'
+							: 'bg-primary text-primary-foreground'
 					}`}
 				>
 					{label.charAt(0).toUpperCase()}
@@ -164,7 +149,7 @@ const ActivityBody = ({ bulk }: { bulk: SidePanelActivity }) => {
 				<span className="truncate">{label}</span>
 			</span>
 			{bulk.date != null && (
-				<span className="flex items-center gap-2 text-sm text-body dark:text-zinc-300">
+				<span className="flex items-center gap-2 text-sm text-foreground">
 					<CalendarIcon />
 					{formatDate(bulk.date, 'MMM DD, YYYY')}
 				</span>
@@ -247,7 +232,7 @@ const TagEditor = ({
 					}))}
 					header={
 						unassigned.length === 0 ? (
-							<p className="px-3 py-1.5 text-xs text-secondary dark:text-zinc-400">
+							<p className="px-3 py-1.5 text-xs text-muted-foreground">
 								{section.options.length === 0
 									? 'No tags exist yet'
 									: 'Every tag is already applied'}
@@ -260,7 +245,6 @@ const TagEditor = ({
 							size={Size.SMALL}
 							type="button"
 							onClick={toggle}
-							iconPosition="left"
 						>
 							<Icon name={IconName.Plus} className="h-3.5 w-3.5" />
 							Add Tag
@@ -269,7 +253,7 @@ const TagEditor = ({
 				/>
 			</div>
 			{tags.length === 0 ? (
-				<p className="text-sm text-secondary dark:text-zinc-400">No Tags Added</p>
+				<p className="text-sm text-muted-foreground">No Tags Added</p>
 			) : (
 				<ul className="flex w-full min-w-0 flex-wrap gap-1.5">
 					{tags.map((tag) => (
@@ -288,7 +272,7 @@ const TagEditor = ({
 
 const TagList = ({ tags }: { tags: ComposerTagChip[] }) =>
 	tags.length === 0 ? (
-		<p className="text-sm text-secondary dark:text-zinc-400">No Tags Added</p>
+		<p className="text-sm text-muted-foreground">No Tags Added</p>
 	) : (
 		<ul className="flex w-full min-w-0 flex-wrap gap-1.5">
 			{[...tags].sort(byName).map((tag) => (

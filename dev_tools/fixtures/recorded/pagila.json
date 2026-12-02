@@ -196,10 +196,6 @@
     ["public", "staff_list", " SELECT s.staff_id AS id,\n    ((s.first_name || ' '::text) || s.last_name) AS name,\n    a.address,\n    a.postal_code AS \"zip code\",\n    a.phone,\n    city.city,\n    country.country,\n    s.store_id AS sid\n   FROM (((staff s\n     JOIN address a ON ((s.address_id = a.address_id)))\n     JOIN city ON ((a.city_id = city.city_id)))\n     JOIN country ON ((city.country_id = country.country_id)));"]
    ]
   },
-  "queries": {
-   "columns": [["end_time", "object"], ["query_text", "object"]],
-   "rows": []
-  },
   "pks": {
    "columns": [["table_schema", "object"], ["table_name", "object"], ["column_name", "object"], ["ordinal_position", "int64"]],
    "rows": [

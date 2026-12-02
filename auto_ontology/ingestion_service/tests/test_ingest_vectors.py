@@ -13,8 +13,10 @@ document has embedded, and the vectors of what is gone are removed.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
+import pandas as pd
 import pytest
 
 from auto_ontology.store import context
@@ -24,10 +26,6 @@ from auto_ontology.vectors.tests.conftest import graph, local_vectors, shop
 from auto_ontology.vectors.tests.support import SPACE, FakeEmbedder, LocalStore
 
 __all__ = ["graph", "local_vectors", "shop"]
-
-
-class _Connector:
-    database_name = "shop"
 
 
 class _Embedder(FakeEmbedder):
@@ -53,7 +51,9 @@ def ingest(
     graph as the test left it; returns the texts sent to the embedder."""
     import auto_ontology.ingestion_service.ingest as mod
 
-    monkeypatch.setattr(mod, "ingest_catalog", lambda connector: ([], []))
+    monkeypatch.setattr(
+        mod, "ingest_schema", lambda database, outcome: (pd.DataFrame(), pd.DataFrame())
+    )
     monkeypatch.setattr(mod, "is_pii_detection_enabled", lambda: False)
     embed = _Embedder()
     vectors = LocalVectors(VectorsStore.on(local_vectors), embed, SPACE)
@@ -61,7 +61,7 @@ def ingest(
 
     def run() -> list[str]:
         embed.calls.clear()
-        mod.run_ingest(_Connector())
+        mod.run_feature_group_ingest("shop", SimpleNamespace(schema="public"))
         return embed.embedded
 
     run.embed = embed
@@ -75,10 +75,10 @@ def _text(ingest: Any, node_id: str) -> str:
 
 
 def test_an_unchanged_catalog_embeds_nothing(ingest: Any) -> None:
-    # Of the shop's 17 documents, those of the database: not the Term no
-    # table represents, the PqlAnalysis, nor the analysis whose only link to
-    # it is its semantic-layer query.
-    assert len(ingest()) == 14
+    # Of the shop's 15 documents, those of the database: not the Term no
+    # table represents, the Metric, nor the analysis whose only link to it is
+    # its semantic-layer query.
+    assert len(ingest()) == 12
     assert ingest() == []
 
 

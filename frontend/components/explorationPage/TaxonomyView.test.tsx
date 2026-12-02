@@ -1,0 +1,120 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+// SPDX-License-Identifier: Apache-2.0
+
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { link, node } from '@/test/documents';
+import type { DocumentGraph } from '@/types/documents';
+import { taxonomyLayout, TaxonomyView } from './TaxonomyView';
+
+const salesOrder = node('t-order', 'Term', 'Sales order', { source: 'semantic' });
+const orderLine = node('t-line', 'Term', 'Order line');
+const backorder = node('t-back', 'Term', 'Backorder');
+const shipment = node('t-ship', 'Term', 'Shipment');
+const pickList = node('t-pick', 'Term', 'Pick list');
+const product = node('t-product', 'Term', 'Product');
+
+// The wwi shape: Order line is part of Sales order and of Shipment, so it
+// and its narrower Backorder hang under both.
+const graph: DocumentGraph = {
+	nodes: [salesOrder, orderLine, backorder, shipment, pickList, product],
+	links: [
+		link('PART_OF', orderLine, salesOrder),
+		link('IS_A', backorder, orderLine),
+		link('PART_OF', pickList, shipment),
+		link('PART_OF', orderLine, shipment),
+		link('RELATED_TO', product, orderLine, { name: 'appears on', cardinality: 'one to many' }),
+	],
+};
+
+afterEach(cleanup);
+
+describe('the taxonomy layout', () => {
+	it('draws a forest with each Term under each of its broader Terms', () => {
+		const { boxes } = taxonomyLayout(graph);
+		const names = boxes.map((box) => `${'  '.repeat(box.depth)}${box.term.name}`);
+		expect(names).toEqual([
+			'Sales order',
+			'  Order line',
+			'    Backorder',
+			'Shipment',
+			'  Order line',
+			'    Backorder',
+			'  Pick list',
+		]);
+		expect(boxes.some((box) => box.term.name === 'Product')).toBe(false);
+	});
+
+	it('centres a parent on its children and never crosses a connector', () => {
+		const { boxes } = taxonomyLayout(graph);
+		const byKey = new Map(boxes.map((box) => [box.key, box]));
+		boxes
+			.filter((box) => box.parentKey != null)
+			.forEach((box) => {
+				const parent = byKey.get(box.parentKey as string);
+				expect(box.x).toBeGreaterThan(parent?.x ?? Infinity);
+			});
+		const shipment = boxes.find((box) => box.key === 't-ship');
+		const children = boxes.filter((box) => box.parentKey === 't-ship');
+		expect(shipment?.y).toBe((children[0].y + children[children.length - 1].y) / 2);
+		// Leaves take rows in order, so each subtree's rows are contiguous.
+		const leaves = boxes.filter((box) => !boxes.some((other) => other.parentKey === box.key));
+		const ys = leaves.map((box) => box.y);
+		expect([...ys].sort((a, b) => a - b)).toEqual(ys);
+		expect(new Set(ys).size).toBe(ys.length);
+	});
+
+	it('cuts a cycle where it would repeat a Term', () => {
+		const a = node('a', 'Term', 'A');
+		const b = node('b', 'Term', 'B');
+		const { boxes } = taxonomyLayout({
+			nodes: [a, b],
+			links: [link('IS_A', a, b), link('IS_A', b, a)],
+		});
+		expect(boxes.map((box) => box.term.name)).toEqual(['A', 'B']);
+	});
+});
+
+describe('the Taxonomy view', () => {
+	it('shows the selected Term with its broader, narrower and related Terms', () => {
+		render(
+			<TaxonomyView
+				graph={graph}
+				resolve={(item) => item}
+				canDecide={false}
+				onDecided={vi.fn()}
+				onOpenTerm={vi.fn()}
+			/>,
+		);
+		const [first] = screen.getAllByRole('button', { name: /^Order line/ });
+		fireEvent.click(first);
+		const related = screen.getByRole('list', { name: 'Related Terms' });
+		const text = related.textContent ?? '';
+		expect(text).toContain('part of (broader)Sales order');
+		expect(text).toContain('part of (broader)Shipment');
+		expect(text).toContain('is a (narrower)Backorder');
+		expect(text).toContain('appears on 1:nProduct');
+		expect(screen.queryByRole('button', { name: /^Certify/ })).toBeNull();
+
+		fireEvent.click(within(related).getByRole('button', { name: 'Product' }));
+		expect(screen.getByRole('heading', { name: 'Product' })).toBeTruthy();
+	});
+
+	it('gives an owner certify and reject on the Term and its relationships', () => {
+		render(
+			<TaxonomyView
+				graph={graph}
+				resolve={(item) => item}
+				canDecide
+				onDecided={vi.fn()}
+				onOpenTerm={vi.fn()}
+			/>,
+		);
+		fireEvent.click(screen.getAllByRole('button', { name: 'Backorder From documents' })[0]);
+		expect(screen.getByRole('button', { name: 'Certify Backorder' })).toBeTruthy();
+		expect(
+			screen.getByRole('button', { name: 'Reject Backorder is a kind of Order line' }),
+		).toBeTruthy();
+	});
+});

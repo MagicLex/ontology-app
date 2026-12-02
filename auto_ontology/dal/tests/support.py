@@ -12,7 +12,6 @@ whole graph (:class:`ProvenanceGate`), and the plans of what a call runs
 from __future__ import annotations
 
 import contextlib
-import itertools
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -64,7 +63,6 @@ FOREIGN_LOOKUPS = (
     ("Tag", "name_key"),
     ("Term", "id"),
     ("ColumnAttribute", "id"),
-    ("SqlAttribute", "id"),
     ("Zone", "id"),
 )
 
@@ -234,22 +232,6 @@ class RelateOverlay:
             {"use_in_join_paths": True},
         )
 
-    def sql_attribute(
-        self, name: str, source: str, sql_id: str, *, pii_processed: bool = False
-    ) -> str:
-        attribute_id = self._create(
-            "SqlAttribute",
-            # The analyses group's node key and NOT NULL flags.
-            {
-                "name": name,
-                "source": source,
-                "pii_processed": pii_processed,
-                "certified": False,
-            },
-        )
-        self._link(("SqlAttribute", attribute_id), "HAS_SQL", ("Sql", sql_id))
-        return attribute_id
-
     def tag(self, name: str) -> str:
         from auto_ontology.dal.tags import get_tag_by_name
 
@@ -270,16 +252,6 @@ class RelateOverlay:
         label = {"database": "Database", "schema": "Schema", "table": "Table"}[kind]
         self._link(("Zone", zone_id), "ZONE_OF", (label, target_id))
         return zone_id
-
-    def table_join(self, source_id: str, target_id: str, join_columns: Any) -> None:
-        from auto_ontology.store import graph_schema
-
-        self._link(
-            ("Table", source_id),
-            "JOIN",
-            ("Table", target_id),
-            {"join_columns": graph_schema.encode_join_columns(join_columns)},
-        )
 
 
 class ProvenanceGate:
@@ -348,62 +320,6 @@ class ProvenanceGate:
                 )
         self._seen = current
         return found
-
-
-def reid(document: Any, seed: str, database: str) -> Any:
-    """*document* with every id and every semantic name rewritten, as an
-    export from another deployment, into *database*. The new ids follow
-    names, never the old ids, which differ from store to store."""
-    counter = itertools.count(1)
-    mapping: dict[str, str] = {}
-
-    def new(old: str) -> str:
-        return mapping.setdefault(old, f"{seed}-{next(counter)}")
-
-    def renamed(name: str) -> str:
-        return f"f {seed} {name.removeprefix('f ')}"
-
-    for found in sorted(
-        document.data_layer.databases,
-        key=lambda found: found.schemas[0].database_name if found.schemas else "",
-    ):
-        found.id = new(found.id)
-        for schema in found.schemas:
-            schema.id = new(schema.id)
-            schema.database_name = database
-            for table_ in schema.tables:
-                table_.id = new(table_.id)
-                for column_ in table_.columns:
-                    column_.id = new(column_.id)
-    for fk in document.data_layer.foreign_keys:
-        fk.source_column_id = new(fk.source_column_id)
-        fk.target_column_id = new(fk.target_column_id)
-    for join in document.data_layer.joins:
-        join.source_table_id = new(join.source_table_id)
-        join.target_table_id = new(join.target_table_id)
-    layer = document.semantic_layer
-    for term in layer.terms:
-        term.id = new(term.id)
-        term.name = renamed(term.name)
-        term.represents = [new(table_id) for table_id in term.represents]
-        for attribute in sorted(term.columns_attributes, key=lambda a: a.name):
-            attribute.id = new(attribute.id)
-            attribute.column_id = new(attribute.column_id)
-            attribute.name = renamed(attribute.name)
-    for fk in layer.semantic_fks:
-        fk.column_id = new(fk.column_id)
-        fk.column_attribute_id = new(fk.column_attribute_id)
-    for key in ("manual", "table", "sql", "bridge_table"):
-        for attribute in getattr(layer.sql_attributes, key):
-            attribute.id = new(attribute.id)
-            attribute.name = renamed(attribute.name)
-            attribute.term_id = new(attribute.term_id)
-            attribute.sql_column_is = [new(c) for c in attribute.sql_column_is]
-    for analysis in layer.custom_analyses:
-        analysis.id = new(analysis.id)
-        analysis.name = renamed(analysis.name)
-        analysis.sql_column_is = [new(c) for c in analysis.sql_column_is]
-    return document
 
 
 def settle(job: Writer) -> None:

@@ -10,7 +10,7 @@ environment:
     uv run pytest auto_ontology/dal/tests/terms_timing.py -s -p no:cacheprovider
 
 The catalog is :mod:`.catalog_timing`'s: 3 databases of 500 tables of 23
-columns, 17,250 foreign keys, 15,000 column joins, and a Term with an
+columns, 17,250 foreign keys, and a Term with an
 attribute on every fifth table, which a column of the next table references.
 On it this adds a family per schema holding every Term of that schema. Each
 read runs 20 times after one run that is not counted; the table prints the
@@ -47,7 +47,7 @@ def _reads(
     catalog: dict[str, list[dict[str, Any]]],
 ) -> list[tuple[str, Callable[[], Any]]]:
     """``(name, call)`` for the group's reads."""
-    from auto_ontology.dal import attributes, candidates, terms
+    from auto_ontology.dal import attributes, terms
     from auto_ontology.dal import term_families as families
 
     database = catalog["databases"][1]["name"]
@@ -58,7 +58,6 @@ def _reads(
     table = catalog["tables"][position]["id"]
     referencing = catalog["columns"][(position + 1) * COLUMNS + 3]["id"]
     owner = catalog["columns"][position * COLUMNS + 1]["id"]
-    some_columns = [c["id"] for c in catalog["columns"][9000:9023]]
     some_tables = [t["id"] for t in catalog["tables"][700:710]]
     return [
         ("fetch_all_terms (300)", lambda: terms.fetch_all_terms()),
@@ -74,8 +73,6 @@ def _reads(
             lambda: terms.fetch_all_terms_and_attributes(),
         ),
         ("fetch_term_zones_map(1)", lambda: terms.fetch_term_zones_map(None, [term])),
-        ("fetch_table_schema_map(db)", lambda: terms.fetch_table_schema_map(database)),
-        ("fetch_terms_with_sqls", lambda: terms.fetch_terms_with_sqls()),
         (
             "fetch_terms_and_attributes_for_table",
             lambda: terms.fetch_terms_and_attributes_for_table(table),
@@ -87,10 +84,6 @@ def _reads(
         (
             "fetch_column_attributes_by_term_id",
             lambda: terms.fetch_column_attributes_by_term_id(term),
-        ),
-        (
-            "fetch_semantic_coverage(23, 10)",
-            lambda: terms.fetch_semantic_coverage(some_columns, some_tables),
         ),
         ("fetch_term_table_pairs (all)", lambda: terms.fetch_term_table_pairs()),
         (
@@ -152,13 +145,6 @@ def _reads(
         ),
         ("fetch_family_edges(db)", lambda: families.fetch_family_edges(database)),
         ("fetch_table_families(db)", lambda: families.fetch_table_families(database)),
-        (
-            "expand_info(23 columns, 10 tables)",
-            lambda: candidates.expand_info(
-                [{"id": c, "label": "Column"} for c in some_columns]
-                + [{"id": t, "label": "Table"} for t in some_tables]
-            ),
-        ),
     ]
 
 
@@ -209,12 +195,9 @@ THRESHOLDS_MS: dict[str, float] = {
     "get_term_record_for_table": 5.0,
     "fetch_all_terms_and_attributes (300+300)": 285,
     "fetch_term_zones_map(1)": 9.6,
-    "fetch_table_schema_map(db)": 12,
-    "fetch_terms_with_sqls": 17,
     "fetch_terms_and_attributes_for_table": 6.0,
     "fetch_column_attribute_counts (300)": 12,
     "fetch_column_attributes_by_term_id": 6.3,
-    "fetch_semantic_coverage(23, 10)": 5.4,
     "fetch_term_table_pairs (all)": 70,
     "fetch_term_table_pairs(db)": 58,
     "fetch_related_terms": 5.7,
@@ -234,7 +217,6 @@ THRESHOLDS_MS: dict[str, float] = {
     "fetch_family_candidates(db)": 40,
     "fetch_family_edges(db)": 445,
     "fetch_table_families(db)": 11,
-    "expand_info(23 columns, 10 tables)": 15,
 }
 
 

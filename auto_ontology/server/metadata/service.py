@@ -7,8 +7,8 @@
 ``entity_coverage`` runs a fast pipeline that extracts entities, retrieves
 semantic candidates, and returns a deterministic coverage grade.
 
-The pipeline shares retriever/connector state and is not safe to run in parallel
-(the same constraint that makes chat single-slot), so runs are serialized here.
+The pipeline shares retriever state and is not safe to run in parallel (the
+same constraint that makes chat single-slot), so runs are serialized here.
 """
 
 from __future__ import annotations
@@ -24,16 +24,12 @@ from auto_ontology.retrieval.entity_coverage.state import (
     DEFAULT_MAX_DISTANCE,
     EntityCoveragePayload,
 )
-from auto_ontology.server.chat.settings_dal import fetch_acronyms, fetch_custom_prompts
-from auto_ontology.connectors.registry import get_connectors
-from auto_ontology.utils.retriever import (
-    get_data_objects_retriever,
-    get_semantic_objects_retriever,
-)
+from auto_ontology.server.chat.settings_dal import fetch_acronyms
+from auto_ontology.utils.retriever import get_semantic_objects_retriever
 
 logger = logging.getLogger(__name__)
 
-# Retrieval runs share retriever/connector state and a single LLM budget and are
+# Retrieval runs share retriever state and a single LLM budget and are
 # not safe to run in parallel; serialize like the chat pool's single slot.
 _run_lock = threading.Lock()
 
@@ -47,17 +43,10 @@ def _build_coverage_payload(
     max_distance: float = DEFAULT_MAX_DISTANCE,
 ) -> EntityCoveragePayload:
     """Assemble the payload for the entity-coverage pipeline."""
-    connectors = get_connectors()
-    if not connectors:
-        raise PredictionFlowError("No database connection is configured.")
-    custom_prompts = fetch_custom_prompts()
     return {
         "question": question,
-        "data_retriever": get_data_objects_retriever(),
         "semantic_retriever": get_semantic_objects_retriever(),
-        "connectors": connectors,
         "acronyms": fetch_acronyms(),
-        "custom_prompts": custom_prompts,
         "max_distance": max_distance,
     }
 

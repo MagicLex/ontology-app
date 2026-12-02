@@ -2,4 +2,4 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Text-to-SQL retrieval: the agent graph and the data access it searches with."""
+"""Retrieval: entity coverage, the semantic chat and the searches they make."""

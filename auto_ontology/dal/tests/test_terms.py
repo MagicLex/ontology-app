@@ -25,9 +25,8 @@ from __future__ import annotations
 import pytest
 
 from auto_ontology.dal import datasources as d
-from auto_ontology.dal import sql_attributes as sa
 from auto_ontology.dal import terms as t
-from auto_ontology.dal.model_interchange import fetch_export_rows
+from auto_ontology.store import cypher
 from auto_ontology.dal.tests.builders import Ontology
 from auto_ontology.infra.mysql import store_configured
 
@@ -95,24 +94,6 @@ class World:
         )
         if certified:
             self.ontology.certify_attribute(aid, self.terms[term])
-        self.attributes[key] = aid
-        return aid
-
-    def sql_attribute(
-        self,
-        key: str,
-        term: str,
-        *,
-        tables: tuple[str, ...] = (),
-        certified: bool = False,
-    ) -> str:
-        aid = self.ontology.sql_attribute(
-            f"{self.prefix}-{key}",
-            term_id=self.terms[term],
-            tables=[self.tables[table] for table in tables],
-        )
-        if certified:
-            sa.update_sql_attribute(aid, certified=True)
         self.attributes[key] = aid
         return aid
 
@@ -277,18 +258,6 @@ def test_an_uncertified_attribute_drags_the_rollup_to_partial(world) -> None:
     assert t.get_term_certification(term) == "partial"
 
 
-def test_both_attribute_kinds_count(world) -> None:
-    world.table("orders", columns=("id",))
-    term = world.term("Order", represents=("orders",))
-    t.update_term(term, name_certified=True, description_certified=True)
-    world.column_attribute("order-id", "Order", table="orders", certified=True)
-    world.sql_attribute("revenue", "Order", tables=("orders",), certified=False)
-
-    assert t.get_term_certification(term) == "partial"
-    sa.update_sql_attribute(world.attributes["revenue"], certified=True)
-    assert t.get_term_certification(term) == "certified"
-
-
 def test_the_rollup_ignores_attributes_the_viewer_cannot_see(world) -> None:
     """A badge must not be dragged down by something the list does not show."""
     world.table("orders", columns=("id",))
@@ -441,13 +410,13 @@ def test_upsert_table_term_writes_nothing_when_the_table_is_missing() -> None:
 
 
 def _generation(world: World, term_id: str) -> tuple[str, str | None]:
-    """How the Term was made, as a model export of the world reads it."""
-    [row] = [
-        row
-        for row in fetch_export_rows([world.database])["terms"]
-        if row["id"] == term_id
-    ]
-    return row["generation_status"], row["generation_note"]
+    """How the Term was made, as the graph holds it."""
+    [row] = cypher.read(
+        "MATCH (t:Term {id: $id})\n"
+        "RETURN t.generation_status AS status, t.generation_note AS note",
+        id=term_id,
+    )
+    return row["status"], row["note"]
 
 
 def test_a_placeholder_term_is_stored_as_a_fallback_with_its_reason(
@@ -628,24 +597,6 @@ def test_semantic_layer_calculated(world) -> None:
 # --------------------------------------------------------------------------
 # Zone chips
 # --------------------------------------------------------------------------
-
-
-def test_zones_come_from_both_attribute_paths(world) -> None:
-    """A SqlAttribute can reach tables no ColumnAttribute touches.
-
-    Resolving only the column path would drop the chip for a term whose content
-    arrives entirely through a cross-table formula.
-    """
-    world.table("orders", columns=("id",))
-    world.table("payments")
-    world.term("Order", represents=("orders",))
-    world.column_attribute("order-id", "Order", table="orders", column="id")
-    world.sql_attribute("revenue", "Order", tables=("payments",))
-    orders_zone = world.zone("Orders", table="orders")
-    payments_zone = world.zone("Payments", table="payments")
-
-    chips = t.get_full_term_by_id(world.terms["Order"])["zones"]
-    assert {z["id"] for z in chips} == {orders_zone, payments_zone}
 
 
 def test_a_viewer_never_sees_a_disabled_zone_chip(world) -> None:
@@ -843,61 +794,6 @@ def test_terms_by_ids_is_empty_for_an_empty_list() -> None:
 # --------------------------------------------------------------------------
 # Suggester and embedding inputs
 # --------------------------------------------------------------------------
-
-
-def test_table_schema_map_lower_cases_its_keys(world) -> None:
-    world.table("Orders")
-    assert t.fetch_table_schema_map(world.prefix) == {"orders": "public"}
-
-
-def test_terms_with_sqls_excludes_generated_statements(world) -> None:
-    """A suggester that learns from its own output is a feedback loop."""
-    world.table("orders")
-    world.term("Order", represents=("orders",))
-
-    world.ontology.statement(
-        f"SELECT ingested -- {world.prefix}", tables=[world.tables["orders"]]
-    )
-    # An attribute-owned statement over the same table must not come back.
-    world.sql_attribute("revenue", "Order", tables=("orders",))
-
-    rows = [
-        r for r in t.fetch_terms_with_sqls() if r["term_id"] == world.terms["Order"]
-    ]
-    assert len(rows) == 1
-    assert [sql["sql_text"] for sql in rows[0]["sqls"]] == [
-        f"SELECT ingested -- {world.prefix}"
-    ]
-
-
-def test_a_term_with_no_ingestion_sql_is_omitted(world) -> None:
-    world.table("orders")
-    world.term("Order", represents=("orders",))
-    assert [
-        r for r in t.fetch_terms_with_sqls() if r["term_id"] == world.terms["Order"]
-    ] == []
-
-
-def test_terms_with_sqls_lists_a_statement_once_and_scopes_by_database(world) -> None:
-    """A statement over two tables of one term is still one entry."""
-    world.table("orders")
-    world.table("invoices")
-    world.term("Order", represents=("orders", "invoices"))
-    query = world.ontology.statement(
-        f"SELECT joined -- {world.prefix}",
-        tables=[world.tables["orders"], world.tables["invoices"]],
-    )
-
-    def mine(**kwargs) -> list[dict]:
-        return [
-            r
-            for r in t.fetch_terms_with_sqls(**kwargs)
-            if r["term_id"] == world.terms["Order"]
-        ]
-
-    [row] = mine(database_name=world.prefix)
-    assert [sql["sql_id"] for sql in row["sqls"]] == [query]
-    assert mine(database_name=f"{world.prefix}-other") == []
 
 
 def test_terms_and_attributes_for_table(world) -> None:

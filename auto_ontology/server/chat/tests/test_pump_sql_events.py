@@ -130,6 +130,24 @@ def test_answer_sql_wins_over_the_streamed_one(
     assert persisted[0]["sql_code"] == "SELECT final"
 
 
+def test_a_result_kept_in_a_conversation_says_which_message_it_is(
+    monkeypatch: pytest.MonkeyPatch, persisted: list[dict[str, Any]]
+) -> None:
+    """The dashboard saves an answer by its message's id, which a client that
+    watched the answer arrive knows only from this event."""
+    monkeypatch.setattr(
+        router, "persist_assistant_result", lambda **kwargs: "message-1"
+    )
+
+    answered = _run_pump([{"type": "result", "answer": {"response": "14 orders."}}])
+    failed = _run_pump([{"type": "error", "message": "boom"}])
+
+    [result] = [event for event in answered.buffer if event["type"] == "result"]
+    assert result["message_id"] == "message-1"
+    [error] = [event for event in failed.buffer if event["type"] == "error"]
+    assert "message_id" not in error
+
+
 def test_no_sql_event_leaves_the_turn_unchanged(
     persisted: list[dict[str, Any]],
 ) -> None:

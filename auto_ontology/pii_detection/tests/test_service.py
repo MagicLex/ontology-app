@@ -211,13 +211,13 @@ def test_propagation_labels_attributes_of_the_existing_pii_tag(
     monkeypatch.setattr(
         service,
         "tag_attributes_of_tagged_columns",
-        lambda tag_id: seen.append(tag_id) or (2, 3),
+        lambda tag_id: seen.append(tag_id) or 2,
     )
 
     result = service.propagate_pii_to_attributes()
 
     assert seen == ["pii-tag"]
-    assert result == service.PiiPropagationResult(column_attributes=2, sql_attributes=3)
+    assert result == service.PiiPropagationResult(column_attributes=2)
 
 
 def test_propagation_without_a_pii_tag_does_nothing(

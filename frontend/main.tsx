@@ -7,8 +7,11 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 
 import { QueryProvider } from '@/contexts/QueryProvider';
+import { startTheme } from '@/lib/theme';
 import { router } from '@/routes';
 import '@/styles/globals.css';
+
+startTheme();
 
 createRoot(document.getElementById('root')!).render(
 	<StrictMode>

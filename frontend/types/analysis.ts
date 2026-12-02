@@ -2,10 +2,10 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AnalysisOrigin, AnalysisState, SuggestionPublication } from '@/enums/analysis';
+import type { AnalysisState, SuggestionPublication } from '@/enums/analysis';
 import type { AnswerSources } from '@/types/answerSources';
 
-/** The semantic-layer query a suggested analysis holds instead of SQL. */
+/** The semantic-layer query a suggested analysis is answered by. */
 export type StructuredQuery = {
 	/** The catalog database it was asked of. */
 	database: string;
@@ -24,13 +24,11 @@ export type StructuredQuery = {
 	model: string | null;
 };
 
+/** A question the ontology suggested of a database's semantic layer. */
 export type CustomAnalysis = {
 	id: string;
 	name: string;
 	description: string | null;
-	/** Null for a suggestion, which has a `structured_query` instead. */
-	sql: string | null;
-	origin: AnalysisOrigin;
 	state: AnalysisState;
 	structured_query: StructuredQuery | null;
 };
@@ -48,11 +46,4 @@ export type SavedQueryRows = {
 	/** More rows came back than the response carries. */
 	truncated: boolean;
 	sources?: AnswerSources;
-};
-
-export type PqlAnalysis = {
-	id: string;
-	name: string;
-	description: string;
-	pql: string;
 };

@@ -6,6 +6,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { entitiesApi } from '@/api/entities';
 import { Button } from '@/common/Button';
+import { CHECKBOX_CLASS, SELECT_CLASS } from '@/common/fieldClasses';
+import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { EntityColumnState } from '@/enums/entities';
 import type { EntityColumn, EntitySpelling, ResolvedEntity } from '@/types/entities';
@@ -34,11 +36,11 @@ const spellingPath = (spelling: EntitySpelling): string =>
 const entityLabel = (entity: ResolvedEntity): string => entity.name ?? 'Name withheld';
 
 const Heading = ({ children }: { children: ReactNode }) => (
-	<h3 className="mb-2 text-sm font-semibold text-heading dark:text-zinc-100">{children}</h3>
+	<h3 className="mb-2 text-sm font-semibold text-foreground">{children}</h3>
 );
 
 const Empty = ({ children }: { children: ReactNode }) => (
-	<p className="text-sm text-secondary dark:text-zinc-400">{children}</p>
+	<p className="text-sm text-muted-foreground">{children}</p>
 );
 
 type ColumnListProps = {
@@ -52,19 +54,19 @@ const ColumnList = ({ label, columns, empty, actions }: ColumnListProps) =>
 	columns.length === 0 ? (
 		<Empty>{empty}</Empty>
 	) : (
-		<ul aria-label={label} className="divide-y divide-zinc-100 dark:divide-zinc-800">
+		<ul aria-label={label} className="divide-y divide-border">
 			{columns.map((column) => (
 				<li key={column.column_id} className="flex items-start justify-between gap-4 py-2">
 					<div className="min-w-0 text-sm">
-						<p className="font-mono text-heading dark:text-zinc-100">
+						<p className="font-mono text-foreground">
 							{columnPath(column)}
 							{column.pii && (
-								<span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-xs text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+								<span className="ml-2 rounded bg-warning/15 px-1.5 py-0.5 font-sans text-xs text-warning-foreground">
 									personal data
 								</span>
 							)}
 						</p>
-						<p className="text-xs text-secondary dark:text-zinc-400">
+						<p className="text-xs text-muted-foreground">
 							{column.state === EntityColumnState.Proposed
 								? `Proposed by ${column.proposer ?? column.proposed_by}`
 								: `Certified by ${column.decided_by ?? 'unknown'}`}
@@ -92,6 +94,7 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 			{canEdit && (
 				<input
 					type="checkbox"
+					className={CHECKBOX_CLASS}
 					aria-label={`Select ${entityLabel(entity)}`}
 					checked={selected}
 					onChange={(event) => onSelect(entity.id, event.target.checked)}
@@ -99,14 +102,12 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 			)}
 			<span
 				className={
-					entity.name
-						? 'font-medium text-heading dark:text-zinc-100'
-						: 'italic text-secondary dark:text-zinc-400'
+					entity.name ? 'font-medium text-foreground' : 'italic text-muted-foreground'
 				}
 			>
 				{entityLabel(entity)}
 			</span>
-			<span className="text-xs text-secondary dark:text-zinc-400">
+			<span className="text-xs text-muted-foreground">
 				{entity.spelling_count} {entity.spelling_count === 1 ? 'spelling' : 'spellings'}
 				{entity.withheld > 0 ? `, ${entity.withheld} withheld` : ''}
 			</span>
@@ -116,10 +117,10 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 				{entity.spellings.map((spelling) => (
 					<li
 						key={`${spelling.source}|${spelling.source_version}|${spelling.column_name}|${spelling.raw_value}`}
-						className="flex items-center justify-between gap-4 text-xs text-body dark:text-zinc-300"
+						className="flex items-center justify-between gap-4 text-xs text-foreground"
 					>
 						<span className="min-w-0">
-							<span className="font-medium text-heading dark:text-zinc-100">
+							<span className="font-medium text-foreground">
 								{spelling.raw_value}
 							</span>{' '}
 							in <span className="font-mono">{spellingPath(spelling)}</span>, by{' '}
@@ -186,7 +187,10 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 		};
 	}, [termId, skip, reloads]);
 
-	const act = async (call: () => Promise<{ error?: boolean; message?: string }>) => {
+	const act = async (
+		call: () => Promise<{ error?: boolean; message?: string }>,
+		done: string,
+	) => {
 		setBusy(true);
 		const res = await call();
 		setBusy(false);
@@ -195,6 +199,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 			return;
 		}
 		setError(null);
+		notify.success(done);
 		setSelected([]);
 		setInto(null);
 		setReloads((n) => n + 1);
@@ -213,13 +218,11 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 	return (
 		<section
 			aria-label="Entities"
-			className="mx-6 mb-8 space-y-6 rounded-xl border border-zinc-200 p-5 dark:border-zinc-800"
+			className="mx-6 mb-8 space-y-6 rounded-lg border border-border p-5"
 		>
 			<header>
-				<h2 className="text-base font-semibold text-heading dark:text-zinc-100">
-					Entities
-				</h2>
-				<p className="text-sm text-secondary dark:text-zinc-400">
+				<h2 className="text-base font-semibold text-foreground">Entities</h2>
+				<p className="text-sm text-muted-foreground">
 					The columns whose values name this Term&apos;s entities, and the entities
 					resolved from them. Only certified columns are resolved.
 				</p>
@@ -228,7 +231,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 			{error && (
 				<p
 					role="alert"
-					className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+					className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground"
 				>
 					{error}
 				</p>
@@ -251,11 +254,13 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 											disabled={busy}
 											aria-label={`Certify ${columnPath(column)}`}
 											onClick={() =>
-												act(() =>
-													entitiesApi.certifyColumn(
-														termId,
-														column.column_id,
-													),
+												act(
+													() =>
+														entitiesApi.certifyColumn(
+															termId,
+															column.column_id,
+														),
+													'Column certified',
 												)
 											}
 										>
@@ -268,11 +273,13 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 											disabled={busy}
 											aria-label={`Reject ${columnPath(column)}`}
 											onClick={() =>
-												act(() =>
-													entitiesApi.rejectColumn(
-														termId,
-														column.column_id,
-													),
+												act(
+													() =>
+														entitiesApi.rejectColumn(
+															termId,
+															column.column_id,
+														),
+													'Column rejected',
 												)
 											}
 										>
@@ -297,7 +304,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 			<div>
 				<Heading>Entities ({total})</Heading>
 				{canEdit && selected.length >= 2 && keep != null && (
-					<div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-sm dark:bg-zinc-900">
+					<div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
 						<label htmlFor={`merge-into-${termId}`}>
 							Merge {selected.length} entities into
 						</label>
@@ -305,7 +312,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 							id={`merge-into-${termId}`}
 							value={keep}
 							onChange={(event) => setInto(event.target.value)}
-							className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-600 dark:bg-zinc-900"
+							className={SELECT_CLASS}
 						>
 							{selected.map((id) => (
 								<option key={id} value={id}>
@@ -319,12 +326,14 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 							type="button"
 							disabled={busy}
 							onClick={() =>
-								act(() =>
-									entitiesApi.merge(
-										termId,
-										keep,
-										selected.filter((id) => id !== keep),
-									),
+								act(
+									() =>
+										entitiesApi.merge(
+											termId,
+											keep,
+											selected.filter((id) => id !== keep),
+										),
+									'Entities merged',
 								)
 							}
 						>
@@ -335,10 +344,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 				{entities.length === 0 ? (
 					<Empty>No entity has been resolved yet.</Empty>
 				) : (
-					<ul
-						aria-label="Resolved entities"
-						className="divide-y divide-zinc-100 dark:divide-zinc-800"
-					>
+					<ul aria-label="Resolved entities" className="divide-y divide-border">
 						{entities.map((entity) => (
 							<EntityRow
 								key={entity.id}
@@ -348,13 +354,15 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 								busy={busy}
 								onSelect={onSelect}
 								onSplit={(from, spelling) =>
-									act(() =>
-										entitiesApi.split(termId, from.id, {
-											source: spelling.source,
-											source_version: spelling.source_version,
-											column_name: spelling.column_name,
-											raw_value: spelling.raw_value,
-										}),
+									act(
+										() =>
+											entitiesApi.split(termId, from.id, {
+												source: spelling.source,
+												source_version: spelling.source_version,
+												column_name: spelling.column_name,
+												raw_value: spelling.raw_value,
+											}),
+										'Spelling split off into an entity of its own',
 									)
 								}
 							/>
@@ -362,7 +370,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 					</ul>
 				)}
 				{total > ENTITY_PAGE_SIZE && (
-					<div className="mt-3 flex items-center gap-3 text-sm text-secondary dark:text-zinc-400">
+					<div className="mt-3 flex items-center gap-3 text-sm text-muted-foreground">
 						<Button
 							theme={ButtonTheme.Secondary}
 							size={Size.SMALL}

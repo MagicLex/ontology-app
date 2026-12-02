@@ -39,7 +39,6 @@ export enum ComposerSectionKind {
 	 * field happens to hold (synonyms, sample values) and is edited as text.
 	 */
 	ENTITY_TAGS = 'entityTags',
-	SQL_BLOCK = 'sqlBlock',
 	/** One user or one group, or nobody. Edited as a pending select, like tags. */
 	OWNER = 'owner',
 }

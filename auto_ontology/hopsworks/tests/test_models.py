@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from auto_ontology.hopsworks import client as hopsworks_client
-from auto_ontology.hopsworks import models
+from auto_ontology.hopsworks import embedding_cpu, models
 from auto_ontology.hopsworks.config import EmbeddingConfig, ModelConfig, OntologyConfig
 
 OPENAI = "https://api.openai.example/v1"
@@ -505,6 +505,58 @@ def test_another_embedding_mode_names_no_deployment(
     assert models.os.environ["EMBED_TEXT_PREFIX"] == "true"
 
 
+def _in_process() -> OntologyConfig:
+    return OntologyConfig(
+        name="sales-ontology",
+        app="sales-ontology",
+        feature_store=None,
+        embedding=EmbeddingConfig(
+            mode="cpu",
+            model="multilingual_e5_base",
+            model_version=2,
+            dimension=768,
+        ),
+        llm=ModelConfig(mode="external"),
+    )
+
+
+def test_embeddings_from_a_registry_model_in_the_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = "/hopsfs/Models/multilingual_e5_base/2/Files"
+    monkeypatch.setattr(embedding_cpu, "check", lambda config: files)
+
+    chosen = models.configure(_in_process())
+
+    env = models.os.environ
+    assert env["EMBED_CPU"] == "true"
+    assert "EMBED_DEPLOYMENT" not in env
+    # The model and its version name the vectors store's space; the model
+    # writes the prefixes, so the text goes without one.
+    assert env["EMBED_MODEL"] == "multilingual_e5_base/2"
+    assert env["EMBED_TEXT_PREFIX"] == "false"
+    assert env["EMBED_DIMENSIONS"] == "768"
+    assert chosen["embedding"] == {
+        "mode": "cpu",
+        "endpoint": files,
+        "model": "multilingual_e5_base/2",
+    }
+
+    models.configure(_config("external", 1024))
+    assert "EMBED_CPU" not in env
+
+
+def test_a_registry_model_the_process_cannot_load_is_refused_at_configure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing(config: EmbeddingConfig) -> str:
+        raise models.ModelConfigError("version 2 of multilingual_e5_base is not in")
+
+    monkeypatch.setattr(embedding_cpu, "check", missing)
+    with pytest.raises(models.ModelConfigError, match="version 2 of"):
+        models.configure(_in_process())
+
+
 @pytest.mark.parametrize(
     ("deployment", "message"),
     [
@@ -529,3 +581,59 @@ def test_a_deployment_of_the_project_is_served_by_the_gateway(
     models.configure(_config("external", 1024, "gateway", llm_model="nemotronllm"))
 
     assert _role("REASONING") == _on_gateway("nemotronllm")
+
+
+def test_the_vision_model_is_the_strong_roles_unless_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    _serve(monkeypatch)
+    config = _config("external", 1024, "gateway", llm_model="openai/gpt-5.4")
+
+    assert models.configure_vision(config) == "openai/gpt-5.4"
+    assert _role("VISION") == _on_gateway("openai/gpt-5.4")
+
+    named = replace(config, vision_model="openai/gpt-5.4-mini")
+    assert models.configure_vision(named) == "openai/gpt-5.4-mini"
+    assert _role("VISION") == _on_gateway("openai/gpt-5.4-mini")
+
+    with pytest.raises(models.ModelConfigError, match="llm.vision_model model 'x/y'"):
+        models.configure_vision(replace(config, vision_model="x/y"))
+
+
+def test_the_vision_model_on_a_local_or_external_strong_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    local = replace(_config("external", 1024, llm_mode="local"), vision_model="qwenvl")
+    assert models.configure_vision(local) == "qwenvl"
+    assert _role("VISION")[:3] == (
+        "https://serving.example/qwenvl/v1",
+        "token",
+        "qwenvl",
+    )
+
+    external = _config("external", 1024)
+    assert models.configure_vision(external) == "gpt-5.4"
+    assert _role("VISION")[:3] == (OPENAI, "strong-key", "gpt-5.4")
+    del models.os.environ["LLM_URL"]
+    with pytest.raises(models.ModelConfigError, match="LLM_URL is not set"):
+        models.configure_vision(external)
+
+
+def test_a_vision_model_that_is_not_served_refuses_the_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    from auto_ontology.documents.scan import VisionReader, VisionRefused
+
+    _serve(monkeypatch)
+    config = replace(
+        _config("external", 1024, "gateway", llm_model="openai/gpt-5.4"),
+        vision_model="openai/gpt-9",
+    )
+    with pytest.raises(VisionRefused, match="Set llm.vision_model in ontology.yaml"):
+        VisionReader.configured(config)

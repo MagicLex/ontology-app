@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { analyses } from '@/api/analyses';
-import { AnalysisOrigin, AnalysisState } from '@/enums/analysis';
+import { AnalysisState } from '@/enums/analysis';
 import type { CustomAnalysis } from '@/types/analysis';
 import { StartingQuestions } from './StartingQuestions';
 
@@ -14,8 +14,6 @@ const question = (id: string, text: string, state: AnalysisState): CustomAnalysi
 	id,
 	name: text,
 	description: null,
-	sql: null,
-	origin: AnalysisOrigin.Suggested,
 	state,
 	structured_query: {
 		database: 'retail',
@@ -38,7 +36,7 @@ afterEach(() => {
 });
 
 describe('StartingQuestions', () => {
-	it('asks for the database certified and suggested ones, certified first', async () => {
+	it('asks for the certified and suggested ones, certified first', async () => {
 		const suggestions = vi.spyOn(analyses, 'suggestions').mockResolvedValue({
 			data: [
 				question('a', 'Revenue by month', AnalysisState.Suggested),
@@ -47,14 +45,15 @@ describe('StartingQuestions', () => {
 			count: 2,
 		});
 		const onPick = vi.fn();
-		render(<StartingQuestions database="retail" disabled={false} onPick={onPick} />);
+		render(<StartingQuestions disabled={false} onPick={onPick} />);
 
 		const buttons = await screen.findAllByRole('button');
+		// Each says whether it is certified, under the question.
 		expect(buttons.map((button) => button.textContent)).toEqual([
-			'Revenue by country',
-			'Revenue by month',
+			'Revenue by countryCertified',
+			'Revenue by monthSuggested, not yet certified',
 		]);
-		expect(suggestions).toHaveBeenCalledWith('retail', [
+		expect(suggestions).toHaveBeenCalledWith([
 			AnalysisState.Certified,
 			AnalysisState.Suggested,
 		]);
@@ -63,13 +62,11 @@ describe('StartingQuestions', () => {
 		expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
 	});
 
-	it('shows nothing when the database has none or they cannot be read', async () => {
+	it('shows nothing when there are none or they cannot be read', async () => {
 		const suggestions = vi
 			.spyOn(analyses, 'suggestions')
 			.mockResolvedValue({ data: [], count: 0, error: true, message: 'nope' });
-		const { container } = render(
-			<StartingQuestions database="retail" disabled={false} onPick={vi.fn()} />,
-		);
+		const { container } = render(<StartingQuestions disabled={false} onPick={vi.fn()} />);
 
 		await vi.waitFor(() => expect(suggestions).toHaveBeenCalled());
 		expect(container.textContent).toBe('');

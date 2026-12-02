@@ -169,13 +169,12 @@ def run_suggestion(analysis_id: str) -> dict:
     ontology generation, and when it ran. The app runs no SQL of its own and
     asks no model for these rows, so the record lists neither.
 
-    404 when the analysis is not a suggestion or its database has no
-    semantic project, 409 when it was rejected, 502 when the semantic layer
+    404 when the analysis is not a suggestion or the system has no semantic
+    project yet, 409 when it was rejected, 502 when the semantic layer
     refuses or fails the query.
     """
     from auto_ontology.hopsworks.client import login
     from auto_ontology.hopsworks.config import load
-    from auto_ontology.hopsworks.semantic_bridge import project_name
 
     row = get_suggestion(analysis_id)
     if row is None:
@@ -185,7 +184,7 @@ def run_suggestion(analysis_id: str) -> dict:
     if row["state"] == s.ANALYSIS_STATE_REJECTED:
         raise HTTPException(status_code=409, detail="This question was rejected")
     query = row["structured_query"]
-    name = project_name(f"{load().name}_{query['database']}")
+    name = load().semantic_project.name
     started_at = utcnow()
     try:
         project = login().get_semantic_layer_api().get_project(name)

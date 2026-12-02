@@ -7,7 +7,6 @@
 import logging
 import uuid
 from json import JSONEncoder
-from auto_ontology.catalog.constants import Labels
 
 logger = logging.getLogger(__name__)
 
@@ -128,9 +127,4 @@ class CatalogNodeEncoder(JSONEncoder):
         if "id" in props_copy.keys():
             props_copy.pop("id")
 
-        if o.label == Labels.SQL:
-            props_copy.pop("name")
-            dict_for_json = {"label": o.label, "properties": props_copy}
-        else:
-            dict_for_json = {"name": o.name, "label": o.label, "properties": props_copy}
-        return dict_for_json
+        return {"name": o.name, "label": o.label, "properties": props_copy}

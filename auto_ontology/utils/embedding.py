@@ -21,7 +21,9 @@ a vector of another length is refused at once.
 With ``EMBED_DEPLOYMENT`` set (``embedding.mode: deployment``) the texts go to
 that Python predictor deployment of the project instead, through
 :mod:`auto_ontology.hopsworks.embedding_deployment`, with the input type
-beside each text.
+beside each text. With ``EMBED_CPU`` set (``embedding.mode: cpu``) they go to
+the model in this process, or in a chat worker to the app's
+(:mod:`auto_ontology.hopsworks.embedding_cpu`).
 """
 
 from __future__ import annotations
@@ -57,11 +59,6 @@ InputType = Literal["passage", "query"]
 # ``nvidia/nemotron-3.5-embed-1b`` on build.nvidia.com honours ``input_type``.
 _TEXT_PREFIXED_MODELS = ("nemotron-3.5-embed-1b-nvfp4",)
 
-# Each field falls back to DEFAULT_MODELS_<field>.
-_EMBED_ENDPOINT = resolve("EMBED", "ENDPOINT")
-_EMBED_MODEL = resolve("EMBED", "MODEL")
-_EMBED_API_KEY = resolve("EMBED", "API_KEY")
-_EMBED_DEPLOYMENT = resolve("EMBED", "DEPLOYMENT")
 
 # A deployment's requests: 256 texts take e5-base about 50 s on 2 cores (the
 # HWORKS-3940 spike measured 5.2 texts/s), so 4 of them queued on one replica
@@ -84,6 +81,12 @@ _RETRY_ATTEMPTS = 4
 _RETRY_BASE_SECONDS = 15.0
 _RETRY_MAX_SECONDS = 120.0
 
+
+class EmbeddingModelError(RuntimeError):
+    """The model of ``embedding.mode: cpu`` cannot embed: it did not load, is
+    still loading, or the process has none."""
+
+
 # Why a chunk came back unembedded, kept on the frame rather than on every row.
 _ERROR_ATTR = "embed_error"
 # Set when retrying cannot help: the request is wrong (bad key, unknown model,
@@ -105,21 +108,41 @@ class EmbedParams:
     #: A Python predictor deployment of the project that embeds instead of
     #: the endpoint; ``embed_invoke_url`` is then only logged.
     deployment: str = ""
+    #: The model of ``embedding.mode: cpu`` embeds instead of the endpoint;
+    #: ``embed_invoke_url``, where its files are, is then only logged.
+    cpu: bool = False
 
 
 def get_embed_params() -> EmbedParams:
-    if _EMBED_DEPLOYMENT:
+    """The ``EMBED_*`` environment as it is now, each field falling back to
+    ``DEFAULT_MODELS_<field>``."""
+    # Read per call, not at import: models.configure imports this module
+    # (through embedding_cpu) before it sets the EMBED_* variables, and an
+    # import-time read then embeds at the built-in default endpoint.
+    endpoint = resolve("EMBED", "ENDPOINT")
+    model = resolve("EMBED", "MODEL")
+    if resolve("EMBED", "CPU") == "true":
         return EmbedParams(
-            embed_invoke_url=_EMBED_ENDPOINT,
-            model_name=_EMBED_MODEL,
-            deployment=_EMBED_DEPLOYMENT,
+            embed_invoke_url=endpoint,
+            model_name=model,
+            cpu=True,
+            inference_batch_size=_DEPLOYMENT_BATCH,
+            # One model, which runs one pass at a time.
+            nim_http_max_concurrent=1,
+        )
+    deployment = resolve("EMBED", "DEPLOYMENT")
+    if deployment:
+        return EmbedParams(
+            embed_invoke_url=endpoint,
+            model_name=model,
+            deployment=deployment,
             inference_batch_size=_DEPLOYMENT_BATCH,
             nim_http_max_concurrent=_DEPLOYMENT_CONCURRENCY,
         )
     return EmbedParams(
-        embed_invoke_url=_EMBED_ENDPOINT,
-        model_name=_EMBED_MODEL,
-        api_key=_EMBED_API_KEY,
+        embed_invoke_url=endpoint,
+        model_name=model,
+        api_key=resolve("EMBED", "API_KEY"),
     )
 
 
@@ -194,7 +217,8 @@ def embed_texts(
     client's error when a request fails after its retries, a deployment's
     request included -- an
     :class:`openai.APIStatusError` carries the HTTP status in its message --
-    and :class:`~auto_ontology.vectors.store.DimensionError` when a vector is
+    :class:`EmbeddingModelError` when the cpu mode's model cannot embed, and
+    :class:`~auto_ontology.vectors.store.DimensionError` when a vector is
     not of ``EMBED_DIMENSIONS`` values.
     *timeout* (seconds per request) and *retries* (per request) default to the
     ingest-sized ``params.request_timeout_s`` and ``_REQUEST_RETRIES``; a caller
@@ -221,11 +245,24 @@ def embed_texts(
             )
         vectors[index] = list(vector)
 
-    if params.deployment:
-        from auto_ontology.hopsworks import embedding_deployment
-
+    if params.deployment or params.cpu:
         # Requests of similar lengths pad less in the predictor's passes.
         to_send.sort(key=lambda i: len(stripped[i]))
+
+    if params.cpu:
+        from auto_ontology.hopsworks import embedding_cpu
+
+        def _embed_batch(indices: tuple[int, ...]) -> None:
+            found = embedding_cpu.encode(
+                [stripped[i] for i in indices],
+                input_type,
+                timeout=timeout or params.request_timeout_s,
+            )
+            for index, vector in zip(indices, found, strict=True):
+                _keep(index, vector)
+
+    elif params.deployment:
+        from auto_ontology.hopsworks import embedding_deployment
 
         def _embed_batch(indices: tuple[int, ...]) -> None:
             found = embedding_deployment.predict(
@@ -291,8 +328,11 @@ def _is_fatal(exc: Exception) -> bool:
     """Whether *exc* says the request itself is wrong, so waiting cannot help.
 
     Any 4xx except 408 (timeout), 409 and 429 (rate limit): a bad key, an
-    unknown model id, a wrong path. The client has already retried the rest.
+    unknown model id, a wrong path; and a model of the cpu mode that cannot
+    embed. The client has already retried the rest.
     """
+    if isinstance(exc, EmbeddingModelError):
+        return True
     return isinstance(exc, APIStatusError) and (
         400 <= exc.status_code < 500 and exc.status_code not in (408, 409, 429)
     )

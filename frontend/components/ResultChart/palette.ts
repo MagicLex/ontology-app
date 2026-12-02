@@ -3,13 +3,13 @@
 
 import type { ChartColor } from './types';
 
-/** Named series colors. Green is the accent token; the rest are theme-stable hexes. */
+/** Named series colors, the Hopsworks chart and label colours. */
 export const PALETTE: Record<ChartColor, string> = {
 	green: 'var(--color-brand)',
-	blue: '#4f9ff0',
-	amber: '#e8b500',
-	red: '#e5484d',
-	neutral: 'var(--result-chart-neutral, #8c8c95)',
+	blue: 'var(--chart-2)',
+	amber: 'var(--quartz-label-orange)',
+	red: 'var(--quartz-label-red)',
+	neutral: 'var(--result-chart-neutral)',
 };
 
 /** Default color assignment order when a series omits an explicit color. */

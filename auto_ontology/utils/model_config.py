@@ -4,7 +4,7 @@
 
 """Shared resolution of model-endpoint env var triplets.
 
-Every triplet (``REASONING``, ``NON_REASONING``, ``EMBED``, ``RERANK``) exposes
+Every triplet (``REASONING``, ``NON_REASONING``, ``EMBED``) exposes
 three fields — ``ENDPOINT`` (URL), ``API_KEY``, and ``MODEL`` — as
 ``<PREFIX>_<FIELD>`` env vars. Any field left unset falls back to the
 corresponding ``DEFAULT_MODELS_<FIELD>``, so a single ``DEFAULT_MODELS_*`` triplet
@@ -35,8 +35,6 @@ _DEFAULTS_BY_KEY_PREFIX: dict[str, dict[str, str]] = {
         "NON_REASONING_MODEL": "azure/anthropic/claude-sonnet-5-5",
         "EMBED_ENDPOINT": "https://inference-api.nvidia.com/v1",
         "EMBED_MODEL": "nvidia/nvidia/nemotron-3.5-embed-1b-nvfp4",
-        "RERANK_ENDPOINT": "https://inference-api.nvidia.com/v1/rerank",
-        "RERANK_MODEL": "nvidia/nvidia/nemotron-3.5-rerank-8b-bf16",
     },
     # integrate.api.nvidia.com / build.nvidia.com (nvapi-... keys).
     "nvapi-": {
@@ -46,11 +44,6 @@ _DEFAULTS_BY_KEY_PREFIX: dict[str, dict[str, str]] = {
         "NON_REASONING_MODEL": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "EMBED_ENDPOINT": "https://integrate.api.nvidia.com/v1",
         "EMBED_MODEL": "nvidia/nemotron-3.5-embed-1b",
-        "RERANK_ENDPOINT": (
-            "https://ai.api.nvidia.com/v1/retrieval/nvidia/"
-            "nemotron-3.5-rerank-8b/reranking"
-        ),
-        "RERANK_MODEL": "nvidia/nemotron-3.5-rerank-8b",
     },
 }
 

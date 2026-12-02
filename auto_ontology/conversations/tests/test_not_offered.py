@@ -64,13 +64,3 @@ def test_an_entry_point_refuses_before_it_touches_a_store(entry_point: str) -> N
     ):
         ENTRY_POINTS[entry_point]()
     assert str(refused.value) == conversations.NOT_OFFERED
-
-
-def test_the_chat_refuses_the_conversation_source_with_the_same_message() -> None:
-    from auto_ontology.retrieval.text_to_sql import main
-
-    with pytest.raises(ValueError) as refused:
-        main._build_state(
-            {"question": "What did we agree?", "connectors": [], "conversation": True}
-        )
-    assert conversations.NOT_OFFERED in str(refused.value)

@@ -264,9 +264,9 @@ def _target_or_tag_missing(
 def attach_tag(request: Request, tag_id: str, body: TagTarget) -> dict:
     """Label one object with this tag.
 
-    Both write routes live here rather than on ``/terms/{id}/tags`` and its two
-    attribute equivalents, because ``tag_target`` is one polymorphic table and
-    six routes over three routers would spread that polymorphism across the
+    Both write routes live here rather than on ``/terms/{id}/tags`` and its
+    attribute equivalent, because ``tag_target`` is one polymorphic table and
+    four routes over two routers would spread that polymorphism across the
     codebase to say the same thing.
 
     Answers with the **object's** tags, so the page that added a chip redraws
@@ -285,7 +285,7 @@ def attach_tag(request: Request, tag_id: str, body: TagTarget) -> dict:
     take a label away from the rule that applied it -- see ``attach_tag`` in the
     DAL.
 
-    409 for a column or SQL attribute that is not a property of any term: it
+    409 for a column attribute that is not a property of any term: it
     exists, so a 404 would be a lie, but it is unreachable — every list of
     attributes goes through the term that owns them — and a tag on it could
     never be seen or taken off again.
@@ -322,9 +322,8 @@ def detach_tag(
     """Take this tag off one object.
 
     Taking ``PII`` off a column also takes it off that column's
-    ColumnAttributes, and off any SqlAttribute whose SQL no longer reads a
-    tagged column. A SqlAttribute that still reads another PII column keeps
-    the label. The column detach and that cleanup share one transaction.
+    ColumnAttributes. The column detach and that cleanup share one
+    transaction.
 
     404 when the object was not carrying it — including when either side no
     longer exists. The page removed a chip it had just rendered, so all three

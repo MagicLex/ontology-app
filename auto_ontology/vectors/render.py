@@ -17,14 +17,12 @@ a search. Where an object has several links of a kind, the choice is fixed:
   Table, Column    the columns of a table by ordinal position, name, id; a
                    column's description is its own, else that of the
                    lowest-id attribute it has, else of one it references
-  SqlAttribute     its Term: the lowest-id one; its statement: the lowest-id
-                   one; database: the first by name among the databases its
-                   statements read, else the lowest-id database of its Term's
-                   tables
-  CustomAnalysis   its statement: the lowest-id one; database: the first by
-                   name among the databases its statements read, else the
-                   database of its semantic-layer query
-  PqlAnalysis      no database: retrieved for PQL generation, unscoped
+  CustomAnalysis   a certified suggestion; database: that of its
+                   semantic-layer query
+  Metric           database: the first by name among the databases of the
+                   tables it reads; its tables and columns by name
+  Acronym          none: an acronym belongs to no database; one a person
+                   rejected has no document
 
 The text templates are those of the builders the renderers replaced. A change
 of a kind's text or metadata bumps its renderer's version, which changes every
@@ -61,9 +59,9 @@ TERM = graph_schema.TERM
 COLUMN_ATTRIBUTE = graph_schema.COLUMN_ATTRIBUTE
 TABLE = graph_schema.TABLE
 COLUMN = graph_schema.COLUMN
-SQL_ATTRIBUTE = graph_schema.SQL_ATTRIBUTE
 CUSTOM_ANALYSIS = graph_schema.CUSTOM_ANALYSIS
-PQL_ANALYSIS = graph_schema.PQL_ANALYSIS
+METRIC = graph_schema.METRIC
+ACRONYM = graph_schema.ACRONYM
 
 #: Every kind that has vectors, in the order a full pass renders them.
 KINDS = (
@@ -71,9 +69,9 @@ KINDS = (
     COLUMN_ATTRIBUTE,
     TABLE,
     COLUMN,
-    SQL_ATTRIBUTE,
     CUSTOM_ANALYSIS,
-    PQL_ANALYSIS,
+    METRIC,
+    ACRONYM,
 )
 
 #: Opens the sample values in a ColumnAttribute's text.
@@ -87,13 +85,12 @@ MAX_JSON_SAMPLE_LEN = 60
 _decode_query = graph_schema.node(CUSTOM_ANALYSIS).property("structured_query").decode
 
 HAS_ATTRIBUTE = graph_schema.HAS_ATTRIBUTE
-HAS_SQL = graph_schema.HAS_SQL
 MEMBER_OF = graph_schema.MEMBER_OF
 PROPERTY_OF = graph_schema.PROPERTY_OF
 REPRESENTS = graph_schema.REPRESENTS
 SEMANTIC_FK = graph_schema.SEMANTIC_FK
+READS = graph_schema.READS
 #: A statement to a table it reads.
-SQL_READS = "SQL"
 
 #: The database ``d`` and schema ``s`` of a bound table ``x``.
 _PARENTS = "MATCH (s:Schema)-[:CONTAINS]->(x)\nMATCH (d:Database)-[:CONTAINS]->(s)\n"
@@ -152,11 +149,6 @@ def _non_blank(text: str | None) -> str | None:
 def _first_description(pairs: Iterable[Sequence[Any]]) -> str | None:
     described = [pair for pair in pairs if _non_blank(pair[1]) is not None]
     return min(described, key=lambda pair: pair[0])[1] if described else None
-
-
-def _lowest_statement(statements: Iterable[Sequence[Any]]) -> str | None:
-    pairs = list(statements)
-    return min(pairs, key=lambda pair: pair[0])[1] if pairs else None
 
 
 def _row(text: str, path: str, fields: Row) -> Row:
@@ -465,44 +457,8 @@ def _tables(ids: Collection[str] | None) -> list[Row]:
 
 
 # ---------------------------------------------------------------------------
-# Analyses: SqlAttribute, CustomAnalysis, PqlAnalysis
+# Analyses: CustomAnalysis
 # ---------------------------------------------------------------------------
-
-
-def _statements(
-    present: frozenset[str], match: str, variable: str, parameters: Row
-) -> dict[str, list[Row]]:
-    """``[id, text]`` of the statements of each bound ``variable``, by its id."""
-    found: dict[str, list[Row]] = defaultdict(list)
-    for row in _read(
-        present,
-        [HAS_SQL],
-        f"{match}MATCH ({variable})-[:HAS_SQL]->(s:Sql)\n"
-        f"RETURN {variable}.id AS id, s.id AS sql_id, s.sql_full_query AS text",
-        **parameters,
-    ):
-        found[row["id"]].append([row["sql_id"], row["text"]])
-    return found
-
-
-def _databases_read(
-    present: frozenset[str], match: str, variable: str, parameters: Row
-) -> dict[str, str]:
-    """The first database by name among those the statements of each bound
-    ``variable`` read, by its id."""
-    first: dict[str, str] = {}
-    for row in _read(
-        present,
-        [HAS_SQL, SQL_READS],
-        f"{match}MATCH ({variable})-[:HAS_SQL]->(sql:Sql)\n"
-        f"MATCH (sql)-[:SQL]->(x:Table)\n{_PARENTS}"
-        f"RETURN DISTINCT {variable}.id AS id, d.name AS database_name",
-        **parameters,
-    ):
-        held = first.get(row["id"])
-        if held is None or row["database_name"] < held:
-            first[row["id"]] = row["database_name"]
-    return first
 
 
 def _analysis_fields(node_id: str, label: str, name: str, database: str | None) -> Row:
@@ -515,62 +471,8 @@ def _analysis_fields(node_id: str, label: str, name: str, database: str | None) 
     }
 
 
-def _sql_attributes(ids: Collection[str] | None) -> list[Row]:
-    match, parameters = _match("q", SQL_ATTRIBUTE, ids)
-    present = _present()
-    statements = _statements(present, match, "q", parameters)
-    found = _by_id(
-        row
-        for row in _read(
-            present,
-            [PROPERTY_OF],
-            f"{match}MATCH (q)-[:PROPERTY_OF]->(t:Term)\n"
-            "RETURN q.id AS id, q.name AS name, q.description AS description,\n"
-            "  q.source AS source, t.id AS term_id, t.name AS term_name",
-            **parameters,
-        )
-        if row["id"] in statements
-    )
-    read = _databases_read(present, match, "q", parameters)
-    homes = _by_id(
-        _read(
-            present,
-            [PROPERTY_OF, REPRESENTS],
-            f"{match}MATCH (q)-[:PROPERTY_OF]->(t:Term)\n"
-            f"MATCH (x:Table)-[:REPRESENTS]->(t)\n{_PARENTS}"
-            "RETURN q.id AS id, t.id AS term_id, d.id AS database_id,\n"
-            "  d.name AS database_name",
-            **parameters,
-        )
-    )
-    rows: list[Row] = []
-    for node_id in sorted(found):
-        attribute = min(found[node_id], key=lambda row: row["term_id"])
-        database = read.get(node_id)
-        if database is None:
-            places = [
-                place
-                for place in homes.get(node_id, [])
-                if place["term_id"] == attribute["term_id"]
-            ]
-            if places:
-                database = min(places, key=lambda p: p["database_id"])["database_name"]
-        description = attribute["description"]
-        text = f"sql_attribute: {attribute['name']}"
-        if description is not None and str(description).strip():
-            text += f", description: {description}"
-        text += f", term: {attribute['term_name']}"
-        text += f", sql: {_lowest_statement(statements[node_id])}"
-        fields = _analysis_fields(node_id, SQL_ATTRIBUTE, attribute["name"], database)
-        fields["source"] = attribute["source"] or ""
-        rows.append(_row(text, fields["source_path"], fields))
-    return rows
-
-
 def _custom_analyses(ids: Collection[str] | None) -> list[Row]:
     match, parameters = _match("ca", CUSTOM_ANALYSIS, ids)
-    present = _present()
-    statements = _statements(present, match, "ca", parameters)
     analyses = [
         analysis
         for analysis in cypher.read(
@@ -580,26 +482,19 @@ def _custom_analyses(ids: Collection[str] | None) -> list[Row]:
             "ORDER BY id",
             **parameters,
         )
-        if analysis["id"] in statements
-        or (
-            analysis["structured_query"] is not None
-            and analysis["state"] == ANALYSIS_STATE_CERTIFIED
-        )
+        if analysis["structured_query"] is not None
+        and analysis["state"] == ANALYSIS_STATE_CERTIFIED
     ]
-    read = _databases_read(present, match, "ca", parameters)
     rows: list[Row] = []
     for analysis in analyses:
-        sql = _lowest_statement(statements.get(analysis["id"], []))
         query = _decode_query(analysis["structured_query"]) or {}
         description = analysis["description"]
         text = f"custom_analysis: {analysis['name']}"
         if description is not None and str(description).strip():
             text += f", description: {description}"
-        if sql is not None:
-            text += f", sql: {sql}"
-        elif query:
+        if query:
             text += f", semantic_query: {_semantic_query_text(query)}"
-        database = read.get(analysis["id"]) or query.get("database")
+        database = query.get("database")
         fields = _analysis_fields(
             analysis["id"], CUSTOM_ANALYSIS, analysis["name"], database
         )
@@ -607,26 +502,94 @@ def _custom_analyses(ids: Collection[str] | None) -> list[Row]:
     return rows
 
 
-def _pql_analyses(ids: Collection[str] | None) -> list[Row]:
-    match, parameters = _match("p", PQL_ANALYSIS, ids)
-    rows: list[Row] = []
-    for analysis in cypher.read(
-        f"{match}RETURN p.id AS id, p.name AS name, p.description AS description\n"
+# ---------------------------------------------------------------------------
+# Metrics, mirrored from the semantic layer's served build (plan D41)
+# ---------------------------------------------------------------------------
+
+
+def _metrics(ids: Collection[str] | None) -> list[Row]:
+    match, parameters = _match("m", METRIC, ids)
+    metrics = cypher.read(
+        f"{match}RETURN m.id AS id, m.name AS name, m.label AS label,\n"
+        "  m.description AS description\n"
         "ORDER BY id",
         **parameters,
-    ):
-        text = analysis["name"]
-        description = analysis["description"]
-        if description is not None and str(description).strip():
-            text += f": {description}"
-        fields = _analysis_fields(analysis["id"], PQL_ANALYSIS, analysis["name"], None)
-        rows.append(_row(text, fields["source_path"], fields))
+    )
+    present = _present()
+    tables = _by_id(
+        _read(
+            present,
+            [READS],
+            f"{match}MATCH (m)-[:{READS}]->(x:Table)\n{_PARENTS}"
+            "RETURN m.id AS id, x.name AS name, d.name AS database_name",
+            **parameters,
+        )
+    )
+    columns = _by_id(
+        _read(
+            present,
+            [READS],
+            f"{match}MATCH (m)-[:{READS}]->(c:Column)\n"
+            "RETURN m.id AS id, c.name AS name",
+            **parameters,
+        )
+    )
+    rows: list[Row] = []
+    for metric in metrics:
+        name = metric["name"]
+        read = tables.get(metric["id"], [])
+        text = f"Metric: {metric['label'] or name} ({name})."
+        if _non_blank(metric["description"]):
+            text += f" {metric['description'].strip()}"
+        if read:
+            text += f" Reads {', '.join(sorted({t['name'] for t in read}))}"
+            named = sorted({c["name"] for c in columns.get(metric["id"], [])})
+            text += f": {', '.join(named)}." if named else "."
+        path = f"semantic:metric:{name}"
+        fields: Row = {
+            "label": METRIC,
+            "name": name,
+            "database_name": min((t["database_name"] for t in read), default=None),
+            "source_path": path,
+            "id": metric["id"],
+        }
+        rows.append(_row(text, path, fields))
     return rows
 
 
 # ---------------------------------------------------------------------------
 # All kinds
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Acronyms, which chat selects by meaning (HWORKS-3942 plan D9)
+# ---------------------------------------------------------------------------
+
+
+def _acronyms(ids: Collection[str] | None) -> list[Row]:
+    match, parameters = _match(
+        "a", graph_schema.ACRONYM, ids, "coalesce(a.state, '') <> 'rejected'"
+    )
+    rows: list[Row] = []
+    for acronym in cypher.read(
+        f"{match}RETURN a.id AS id, a.name AS name, a.description AS description\n"
+        "ORDER BY id",
+        **parameters,
+    ):
+        if not acronym["name"]:
+            continue
+        path = f"semantic:acronym:{acronym['name']}"
+        fields: Row = {
+            "label": ACRONYM,
+            "name": acronym["name"],
+            "database_name": None,
+            "source_path": path,
+            "id": acronym["id"],
+        }
+        text = f"Acronym: {acronym['name']}. {acronym['description'] or ''}"
+        rows.append(_row(text, path, fields))
+    return rows
 
 
 @dataclass(frozen=True)
@@ -647,9 +610,9 @@ RENDERERS: dict[str, Renderer] = {
         Renderer(COLUMN_ATTRIBUTE, SEMANTIC, 1, _column_attributes),
         Renderer(TABLE, DATA, 1, _tables),
         Renderer(COLUMN, DATA, 1, _columns),
-        Renderer(SQL_ATTRIBUTE, SEMANTIC, 1, _sql_attributes),
         Renderer(CUSTOM_ANALYSIS, SEMANTIC, 1, _custom_analyses),
-        Renderer(PQL_ANALYSIS, SEMANTIC, 1, _pql_analyses),
+        Renderer(METRIC, SEMANTIC, 1, _metrics),
+        Renderer(ACRONYM, SEMANTIC, 1, _acronyms),
     )
 }
 
@@ -672,8 +635,8 @@ def documents(
 ) -> list[Document]:
     """The documents of ``kinds``, from the bound graph: of every object, or
     with ``ids`` of the objects listed per kind. An object that is gone, or
-    that has no document (a SqlAttribute without a statement or a Term, a
-    CustomAnalysis without a statement or a certified query), is left out."""
+    that has no document (a CustomAnalysis that is not a certified
+    suggestion), is left out."""
     found: list[Document] = []
     for kind in kinds:
         wanted = None if ids is None else ids.get(kind)
@@ -698,9 +661,7 @@ def _ids(
 def database_ids(database_name: str) -> dict[str, set[str]]:
     """The objects of each kind whose document belongs to ``database_name``
     in the bound graph: its Tables and Columns, the Terms its tables
-    represent, the ColumnAttributes of its columns, and the SqlAttributes and
-    CustomAnalyses whose statements read its tables or, for a SqlAttribute,
-    whose Term it is. A PqlAnalysis has no database."""
+    represent and the ColumnAttributes of its columns."""
     tables = (
         "MATCH (d:Database) WHERE d.name = $name\n"
         "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
@@ -729,33 +690,13 @@ def database_ids(database_name: str) -> dict[str, set[str]]:
             name=database_name,
         ),
     }
-    reading = f"{tables}MATCH (sql:Sql)-[:{SQL_READS}]->(x)\n"
-    found[SQL_ATTRIBUTE] = _ids(
-        present,
-        [SQL_READS, HAS_SQL],
-        f"{reading}MATCH (q:SqlAttribute)-[:HAS_SQL]->(sql)\nRETURN DISTINCT q.id AS id",
-        name=database_name,
-    ) | _ids(
-        present,
-        [REPRESENTS, PROPERTY_OF],
-        f"{tables}MATCH (x)-[:REPRESENTS]->(t:Term)\n"
-        "MATCH (q:SqlAttribute)-[:PROPERTY_OF]->(t)\nRETURN DISTINCT q.id AS id",
-        name=database_name,
-    )
-    found[CUSTOM_ANALYSIS] = _ids(
-        present,
-        [SQL_READS, HAS_SQL],
-        f"{reading}MATCH (ca:CustomAnalysis)-[:HAS_SQL]->(sql)\n"
-        "RETURN DISTINCT ca.id AS id",
-        name=database_name,
-    )
     return found
 
 
 def dependents(ids: Mapping[str, Collection[str]]) -> dict[str, set[str]]:
     """``ids`` with the objects whose documents read what an edit of them
-    changes, in the bound graph: a Term's ColumnAttributes and SqlAttributes
-    (its name and synonyms), a Column's Table and ColumnAttributes (its
+    changes, in the bound graph: a Term's ColumnAttributes (its name and
+    synonyms), a Column's Table and ColumnAttributes (its
     description and samples), and a ColumnAttribute's Columns and their
     Tables (its description stands in for a column's that has none). One
     step from the objects listed, never two."""
@@ -775,15 +716,6 @@ def dependents(ids: Mapping[str, Collection[str]]) -> dict[str, set[str]]:
                 present,
                 [PROPERTY_OF],
                 f"{owned}MATCH (a:ColumnAttribute)-[:PROPERTY_OF]->(t)\nRETURN a.id AS id",
-                ids=terms,
-            ),
-        )
-        add(
-            SQL_ATTRIBUTE,
-            _ids(
-                present,
-                [PROPERTY_OF],
-                f"{owned}MATCH (q:SqlAttribute)-[:PROPERTY_OF]->(t)\nRETURN q.id AS id",
                 ids=terms,
             ),
         )

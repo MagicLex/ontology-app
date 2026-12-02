@@ -4,9 +4,8 @@
 
 """Dialect-aware quoting of SQL identifiers.
 
-Shared by the connectors (which build fully-qualified references for metadata
-queries) and by the semantic layer's profiling probes, so both quote names the
-same way.
+Shared by the Trino bindings, the semantic layer's profiling probes and the
+entity resolution job, so all quote names the same way.
 """
 
 from __future__ import annotations

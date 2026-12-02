@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { OwnerKind } from '@/types/owners';
+import { SELECT_CLASS } from '@/common/fieldClasses';
 
 export type OwnerOption = {
 	id: string;
@@ -10,9 +11,6 @@ export type OwnerOption = {
 	kind: OwnerKind;
 	color: string | null;
 };
-
-const FIELD_CLASS =
-	'w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-body outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300';
 
 /**
  * One owner, or nobody. Users and groups are separate groups in the list,
@@ -34,7 +32,7 @@ export const OwnersSelect = ({
 	const groups = owners.filter((owner) => owner.kind === 'group');
 	return (
 		<select
-			className={FIELD_CLASS}
+			className={`w-full ${SELECT_CLASS}`}
 			value={value}
 			disabled={disabled}
 			onChange={(event) => onChange(event.target.value)}

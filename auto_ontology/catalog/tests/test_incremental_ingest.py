@@ -11,8 +11,9 @@ longer exist. The end-to-end fixture ingest exercises only the *empty database*
 case, where diffing has nothing to do — and re-ingest is where the bugs were.
 
 Each test owns a throwaway MySQL source database on the store's own server, so
-it can add and drop tables without disturbing anything else. The MySQL
-connector reads one schema, the connection's database, so that is the one
+it can add and drop tables without disturbing anything else. Its catalog is
+read as the source connectors read it, from ``information_schema``
+(:class:`_SourceFrames`), one schema, the database itself, so that is the one
 schema every catalog here has. Skips when the store is not configured.
 """
 
@@ -21,9 +22,11 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 
+import pandas as pd
 import pytest
 from sqlalchemy import create_engine, text
 
+from auto_ontology.catalog.constants import TableTypes
 from auto_ontology.catalog.tests import catalog_inspector as catalog
 from auto_ontology.infra.mysql import mysql_url, store_configured
 
@@ -32,12 +35,6 @@ from auto_ontology.infra.mysql import mysql_url, store_configured
 def require_store() -> None:
     if not store_configured():
         pytest.skip("MYSQL_* not set (needed for the store and the source database)")
-
-
-def _dsn(database: str) -> str:
-    """The MySQL connector's form of the store's server, for *database*."""
-    url = mysql_url(database).set(drivername="mysql", query={})
-    return url.render_as_string(hide_password=False)
 
 
 def _mutate(database_name: str, *statements: str) -> None:
@@ -80,19 +77,70 @@ def source_db() -> Iterator[str]:
     server.dispose()
 
 
-def _ingest(database_name: str, *, deny: str | None = None) -> None:
-    from auto_ontology.catalog import ingest_catalog
-    from auto_ontology.catalog.table_filter import from_connection
-    from auto_ontology.connectors.registry import create_connector
+class _SourceFrames:
+    """The catalog frames of one MySQL database, read from
+    ``information_schema`` (:class:`~auto_ontology.catalog.extract.CatalogFrames`)."""
 
-    connector = create_connector(
-        _dsn(database_name),
-        table_filter=from_connection({"table_deny_regex": deny} if deny else None),
-    )
-    try:
-        ingest_catalog(connector)
-    finally:
-        connector.close()
+    def __init__(self, database_name: str) -> None:
+        self.database_name = database_name
+
+    def _read(self, sql: str) -> pd.DataFrame:
+        engine = create_engine(mysql_url(self.database_name))
+        try:
+            with engine.connect() as connection:
+                return pd.read_sql(
+                    text(sql), connection, params={"db": self.database_name}
+                )
+        finally:
+            engine.dispose()
+
+    def get_tables(self) -> pd.DataFrame:
+        return self._read(
+            "SELECT TABLE_SCHEMA AS table_schema, TABLE_NAME AS table_name,\n"
+            f"  CASE TABLE_TYPE WHEN 'VIEW' THEN '{TableTypes.VIEW}'\n"
+            f"    ELSE '{TableTypes.BASE_TABLE}' END AS table_type\n"
+            "FROM information_schema.tables WHERE TABLE_SCHEMA = :db\n"
+            "ORDER BY table_name"
+        )
+
+    def get_columns(self) -> pd.DataFrame:
+        return self._read(
+            "SELECT TABLE_SCHEMA AS table_schema, TABLE_NAME AS table_name,\n"
+            "  COLUMN_NAME AS column_name, DATA_TYPE AS data_type,\n"
+            "  IS_NULLABLE AS is_nullable, ORDINAL_POSITION AS ordinal_position\n"
+            "FROM information_schema.columns WHERE TABLE_SCHEMA = :db\n"
+            "ORDER BY table_name, ordinal_position"
+        )
+
+    def get_views(self) -> pd.DataFrame:
+        return pd.DataFrame(columns=["table_schema", "table_name", "view_definition"])
+
+    def get_pks(self) -> pd.DataFrame:
+        return self._read(
+            "SELECT TABLE_SCHEMA AS table_schema, TABLE_NAME AS table_name,\n"
+            "  COLUMN_NAME AS column_name, ORDINAL_POSITION AS ordinal_position\n"
+            "FROM information_schema.key_column_usage\n"
+            "WHERE TABLE_SCHEMA = :db AND CONSTRAINT_NAME = 'PRIMARY'\n"
+            "ORDER BY table_name, ordinal_position"
+        )
+
+    def get_fks(self) -> pd.DataFrame:
+        return self._read(
+            "SELECT TABLE_SCHEMA AS table_schema, TABLE_NAME AS table_name,\n"
+            "  COLUMN_NAME AS column_name,\n"
+            "  REFERENCED_TABLE_SCHEMA AS referenced_schema,\n"
+            "  REFERENCED_TABLE_NAME AS referenced_table,\n"
+            "  REFERENCED_COLUMN_NAME AS referenced_column\n"
+            "FROM information_schema.key_column_usage\n"
+            "WHERE TABLE_SCHEMA = :db AND REFERENCED_TABLE_NAME IS NOT NULL\n"
+            "ORDER BY table_name, column_name"
+        )
+
+
+def _ingest(database_name: str) -> None:
+    from auto_ontology.catalog import ingest_catalog
+
+    ingest_catalog(_SourceFrames(database_name))
 
 
 # ---------------------------------------------------------------------------
@@ -143,22 +191,6 @@ def test_dropped_table_is_removed(source_db: str) -> None:
     _ingest(source_db)
 
     assert catalog.tables(source_db) == {"customer"}
-
-
-def test_newly_denied_table_is_removed_from_the_catalog(source_db: str) -> None:
-    """Adding a denylist must evict what it excludes, not just stop adding it.
-
-    The operator's reason for excluding a table is that querying it fails, so
-    leaving the already-ingested copy behind would keep retrieval offering it
-    and change nothing they could observe.
-    """
-    _ingest(source_db)
-    assert catalog.tables(source_db) == {"customer", "orders"}
-
-    _ingest(source_db, deny="^orders$")
-
-    assert catalog.tables(source_db) == {"customer"}
-    assert catalog.columns(source_db, "orders") == set()
 
 
 def test_dropped_table_takes_its_columns_with_it(source_db: str) -> None:
@@ -252,12 +284,10 @@ def test_reordered_columns_are_updated_in_place(source_db: str) -> None:
 def test_unknown_column_position_preserves_stored_position(
     source_db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from auto_ontology.connectors.mysql import MySQLDatabase
-
     _ingest(source_db)
-    get_columns = MySQLDatabase.get_columns
+    get_columns = _SourceFrames.get_columns
     monkeypatch.setattr(
-        MySQLDatabase,
+        _SourceFrames,
         "get_columns",
         lambda self: get_columns(self).drop(columns="ordinal_position"),
     )

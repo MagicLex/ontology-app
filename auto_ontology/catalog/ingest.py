@@ -12,21 +12,19 @@ a library ABC.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from auto_ontology.catalog.extract import extract_tabular_db_data
+from auto_ontology.catalog.extract import CatalogFrames, extract_tabular_db_data
 from auto_ontology.catalog.write import populate_tabular_data
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from auto_ontology.connectors.base import SQLDatabase
 
 logger = logging.getLogger(__name__)
 
 
-def ingest_catalog(connector: "SQLDatabase") -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Extract *connector*'s catalog, write it to the store, return what landed.
+def ingest_catalog(
+    catalog: CatalogFrames | None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Extract *catalog*'s frames, write them to the store, return what landed.
 
     The returned ``(tables_df, columns_df)`` pair is concatenated across every
     ingested :class:`~auto_ontology.catalog.model.schema.Schema` and carries the ids
@@ -38,14 +36,14 @@ def ingest_catalog(connector: "SQLDatabase") -> tuple[pd.DataFrame, pd.DataFrame
     callers can stay straight-line.
     """
     empty = (pd.DataFrame(), pd.DataFrame())
-    if connector is None:
+    if catalog is None:
         return empty
 
-    data = extract_tabular_db_data(connector)
+    data = extract_tabular_db_data(catalog)
     if not data:
         return empty
 
-    schemas = populate_tabular_data(data, num_workers=4, dialect=connector.dialect)
+    schemas = populate_tabular_data(data, num_workers=4)
     if not schemas:
         return empty
 

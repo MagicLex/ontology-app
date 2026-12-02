@@ -8,15 +8,15 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from auto_ontology.retrieval.entity_coverage.agents.base import agent_wrapper
+from auto_ontology.retrieval.entity_coverage.agents.candidates import (
+    CandidateRetrievalAgent,
+)
 from auto_ontology.retrieval.entity_coverage.agents.coverage import CoverageGradeAgent
 from auto_ontology.retrieval.entity_coverage.agents.question_extraction import (
     QuestionExtractionAgent,
 )
-from auto_ontology.retrieval.text_to_sql.agents.candidates_retrieval import (
-    CandidateRetrievalAgent,
-)
-from auto_ontology.retrieval.text_to_sql.base import agent_wrapper
-from auto_ontology.retrieval.text_to_sql.state import AgentState
+from auto_ontology.retrieval.entity_coverage.state import AgentState
 
 Step = Callable[[AgentState], dict[str, Any]]
 

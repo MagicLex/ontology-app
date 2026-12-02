@@ -51,8 +51,7 @@ def _node(label: str, **values: object) -> str:
 def _other(label: str, **props: object) -> str:
     """A node of another group's label, stamped as that group would."""
     node_id = str(uuid.uuid4())
-    # The node keys of the terms group's labels: every part must be set; and
-    # the analyses group's NOT NULL flags.
+    # The node keys of the terms group's labels: every part must be set.
     keys = {
         "Term": {"source": "semantic"},
         "ColumnAttribute": {
@@ -61,7 +60,6 @@ def _other(label: str, **props: object) -> str:
             "term_name": "",
             "table_id": "",
         },
-        "SqlAttribute": {"certified": False, "pii_processed": False},
     }.get(label, {})
     with provenance.source(provenance.Source.MODEL, "access-test"):
         cypher.write(
@@ -532,12 +530,11 @@ def test_the_owner_of_a_database_schema_table_and_term_is_read(
 def test_an_attribute_or_a_column_is_editable_with_no_owner_consulted(
     catalog: dict[str, str],
 ) -> None:
-    """A SQL attribute keeps an owner the check must not read: its owner would
+    """An owner id stored on an attribute is not read: its owner would
     otherwise be admitted to edit it."""
     column = _node("Column", table_id=catalog["db1.sch1.t1"], name="c")
     attribute = _other("ColumnAttribute", name="a", owner_id="mallory")
-    sql_attribute = _other("SqlAttribute", name="s", owner_id="mallory")
-    for node_id in (column, attribute, sql_attribute):
+    for node_id in (column, attribute):
         assert owners.edit_subject(node_id) == owners.EditSubject("catalog:edit", None)
 
 
@@ -556,7 +553,7 @@ def test_every_node_an_edit_route_writes_is_an_edit_subject(
         "Table": catalog["db1.sch1.t1"],
         "Column": _node("Column", table_id=catalog["db1.sch1.t1"], name="c"),
     }
-    for label in ("Term", "ColumnAttribute", "SqlAttribute"):
+    for label in ("Term", "ColumnAttribute"):
         ids[label] = _other(label, name=label.lower())
     for label in {*_NODE_LABELS, *_TARGET_LABELS.values()}:
         assert owners.edit_subject(ids[label]) is not None, label

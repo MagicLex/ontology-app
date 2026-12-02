@@ -25,8 +25,6 @@ export type SinglePageViewProps = {
 	onSave?: (edits: Record<string, ComposerEditValue>) => void;
 	onCancel?: () => void;
 	onDataTableRowClick?: (sectionId: string, rowId: string) => void;
-	onEditSql?: (sectionId: string, sql: string) => void;
-	onSuggestDescription?: (sectionId: string) => Promise<string | null>;
 	onCertificationChange?: (id: string, certified: boolean) => void | Promise<void>;
 	onDataTableCertificationChange?: (
 		sectionId: string,
@@ -49,8 +47,6 @@ export const SinglePageView = ({
 	onSave,
 	onCancel,
 	onDataTableRowClick,
-	onEditSql,
-	onSuggestDescription,
 	onCertificationChange,
 	onDataTableCertificationChange,
 	canCertifyDataTableRow,
@@ -129,8 +125,6 @@ export const SinglePageView = ({
 				onSave={onSave}
 				onCancel={onCancel}
 				onDataTableRowClick={onDataTableRowClick}
-				onEditSql={onEditSql}
-				onSuggestDescription={onSuggestDescription}
 				onCertificationChange={onCertificationChange}
 				onDataTableCertificationChange={onDataTableCertificationChange}
 				canCertifyDataTableRow={canCertifyDataTableRow}

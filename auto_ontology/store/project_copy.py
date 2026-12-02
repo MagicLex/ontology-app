@@ -11,7 +11,8 @@ from an allowlist: the labels, the properties of each and the relationship
 types a reader may see. It is a relate store of its own, written by reading
 only what the allowlist names out of the accepted checkpoint, never by copying
 the checkpoint and deleting from it, so nothing the list does not name can be
-left behind in a file. Relationships carry no properties in it.
+left behind in a file. A relationship carries only the properties the list
+names for its type, none unless it names some.
 
 A copy is ``<root>/checkpoint-<generation, 12 digits>-v<version>-<id>/``,
 ``<version>`` being the allowlist's (:attr:`Allowlist.version`). It is
@@ -67,13 +68,16 @@ Condition = Callable[[str], str]
 @dataclass(frozen=True)
 class Allowlist:
     """What a copy may hold: the properties by label, the rows of a label
-    where a reader sees only some, and the relationship types.
+    where a reader sees only some, and the relationship types, with the
+    properties and the rows of a type where a reader sees only some.
 
     A node is copied when it has a listed label, and every one of its listed
     labels that ``where`` names admits it: the condition ``where`` gives for
     the label holds for it. It is copied with its listed labels and the
     listed properties of those. A relationship is copied when its type is
-    listed and both its ends were.
+    listed, both its ends were, and the condition ``relationship_where``
+    gives for its type, if any, holds for it; it is copied with the
+    properties ``relationship_properties`` lists for its type.
     """
 
     nodes: Mapping[str, frozenset[str]]
@@ -82,10 +86,21 @@ class Allowlist:
     #: changes, so that a copy built before is replaced.
     version: int
     where: Mapping[str, Condition] = field(default_factory=lambda: MappingProxyType({}))
+    relationship_properties: Mapping[str, frozenset[str]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    relationship_where: Mapping[str, Condition] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def __post_init__(self) -> None:
         names = [*self.nodes, *self.relationships]
         names += [name for properties in self.nodes.values() for name in properties]
+        names += [
+            name
+            for properties in self.relationship_properties.values()
+            for name in properties
+        ]
         for name in names:
             # They are written into Cypher text, which takes no parameter for
             # a label, a type or a property name.
@@ -93,6 +108,12 @@ class Allowlist:
                 raise ValueError(f"{name!r} cannot be a name in the project copy")
         if unlisted := sorted(set(self.where) - set(self.nodes)):
             raise ValueError(f"where names labels the copy does not hold: {unlisted}")
+        typed = {*self.relationship_properties, *self.relationship_where}
+        if unlisted := sorted(typed - set(self.relationships)):
+            raise ValueError(
+                f"relationship properties or conditions name types the copy "
+                f"does not hold: {unlisted}"
+            )
 
 
 def _batches(rows: list[dict[str, Any]]) -> Iterator[list[dict[str, Any]]]:
@@ -158,12 +179,24 @@ def _copy_relationships(
 ) -> None:
     for kind in sorted(allowlist.relationships):
         by_labels: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        condition = allowlist.relationship_where.get(kind)
+        where = f" WHERE {condition('r')}" if condition is not None else ""
+        names = sorted(allowlist.relationship_properties.get(kind, ()))
+        projection = ", ".join(f".{name}" for name in names)
         for row in source.execute(
-            f"MATCH (a)-[:{kind}]->(b) RETURN id(a) AS source, id(b) AS target"
+            f"MATCH (a)-[r:{kind}]->(b){where} RETURN id(a) AS source, "
+            f"id(b) AS target, r {{{projection}}} AS properties"
         ):
             if row["source"] in copied and row["target"] in copied:
                 ends = (copied[row["source"]], copied[row["target"]])
-                by_labels.setdefault(ends, []).append(dict(row))
+                properties = {
+                    name: value
+                    for name, value in (row["properties"] or {}).items()
+                    if value is not None
+                }
+                by_labels.setdefault(ends, []).append(
+                    {**dict(row), "properties": properties}
+                )
         # Grouped by the labels of the two ends: a lookup without a label
         # cannot use the index and scans the store for every relationship.
         for (start, end), rows in sorted(by_labels.items()):
@@ -172,7 +205,7 @@ def _copy_relationships(
                     f"UNWIND $rows AS row "
                     f"MATCH (a:{start} {{{_SOURCE_ID}: row.source}}) "
                     f"MATCH (b:{end} {{{_SOURCE_ID}: row.target}}) "
-                    f"CREATE (a)-[:{kind}]->(b)",
+                    f"CREATE (a)-[r:{kind}]->(b) SET r = row.properties",
                     {"rows": batch},
                 )
 

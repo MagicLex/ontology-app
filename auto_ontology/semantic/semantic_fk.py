@@ -45,8 +45,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from sqlglot import exp
 
-from auto_ontology.connectors import get_connectors
-from auto_ontology.connectors.base import SQLDatabase
+from auto_ontology.hopsworks.trino_reader import TrinoReader, reader_for
 from auto_ontology.dal.attributes import (
     fetch_semantic_fk_join_groups,
     fetch_value_key_candidates,
@@ -234,7 +233,7 @@ def _resolve_semantic_fks(database_name: str) -> int:
             "inferred FKs are neither confirmed by values nor validated by a join"
         )
     else:
-        connector = _resolve_connector(database_name)
+        connector = _resolve_reader(database_name)
         if connector is not None:
             keys = _KeyIndex(database_name, connector)
 
@@ -427,14 +426,10 @@ def _deterministic_join_default(group: list[dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_connector(database_name: str) -> SQLDatabase | None:
-    """Return the configured connector matching *database_name*."""
-    target = database_name.casefold()
-    for connector in get_connectors():
-        name = getattr(connector, "database_name", None)
-        if isinstance(name, str) and name.casefold() == target:
-            return connector
-    return None
+def _resolve_reader(database_name: str) -> TrinoReader | None:
+    """The job's Trino reader of the feature groups of *database_name*
+    (:func:`~auto_ontology.hopsworks.trino_reader.reader_for`), or None."""
+    return reader_for(database_name)
 
 
 def _build_retriever(database_name: str) -> Retriever | None:
@@ -476,7 +471,7 @@ class _KeyIndex:
     result stored so the next compile need not ask again.
     """
 
-    def __init__(self, database_name: str, connector: SQLDatabase) -> None:
+    def __init__(self, database_name: str, connector: TrinoReader) -> None:
         self.connector = connector
         self._rows = {
             row["attribute_id"]: row
@@ -789,7 +784,7 @@ def _join_returns_rows(keys: _KeyIndex, col: dict[str, Any], attribute_id: str) 
 
 
 def _join_probe_sql(
-    connector: SQLDatabase,
+    connector: TrinoReader,
     col: dict[str, Any],
     target: dict[str, Any],
     *,

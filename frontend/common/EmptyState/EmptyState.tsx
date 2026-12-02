@@ -38,29 +38,28 @@ type VariantStyle = {
 
 const variantStyles: Record<EmptyStateVariant, VariantStyle> = {
 	[EmptyStateVariant.Dashed]: {
-		container:
-			'min-h-[40dvh] rounded-2xl border border-dashed border-zinc-300/90 bg-white/60 p-12 dark:border-zinc-600 dark:bg-zinc-950/40',
+		container: 'min-h-[40dvh] rounded-lg border border-dashed border-border p-12',
 		icon: 'h-8 w-8',
-		title: 'text-sm font-medium text-body dark:text-zinc-300',
-		description: 'text-xs text-secondary dark:text-zinc-400',
+		title: 'text-sm font-medium text-foreground',
+		description: 'text-xs text-muted-foreground',
 	},
 	[EmptyStateVariant.Borderless]: {
 		container: 'h-full flex-1 p-8',
 		icon: 'h-8 w-8',
-		title: 'text-sm font-medium text-body dark:text-zinc-300',
-		description: 'text-xs text-secondary dark:text-zinc-400',
+		title: 'text-sm font-medium text-foreground',
+		description: 'text-xs text-muted-foreground',
 	},
 	[EmptyStateVariant.Inline]: {
 		container: 'px-6 py-8',
 		icon: 'h-6 w-6',
-		title: 'text-xs font-medium text-secondary dark:text-zinc-400',
-		description: 'text-xs text-secondary dark:text-zinc-400',
+		title: 'text-xs font-medium text-muted-foreground',
+		description: 'text-xs text-muted-foreground',
 	},
 	[EmptyStateVariant.Welcome]: {
 		container: 'h-full flex-1 px-4 py-10',
 		icon: 'h-8 w-8',
-		title: 'text-lg font-semibold text-heading dark:text-zinc-200',
-		description: 'text-sm text-secondary dark:text-zinc-400',
+		title: 'text-lg font-medium text-foreground',
+		description: 'text-sm text-muted-foreground',
 	},
 };
 
@@ -74,7 +73,6 @@ export const EmptyState = ({
 	className = '',
 }: EmptyStateProps) => {
 	const styles = variantStyles[variant];
-	const iconPosition = action?.icon ? 'left' : undefined;
 	const actionContent = action && (
 		<>
 			{action.icon && <Icon name={action.icon} className="h-4 w-4" />}
@@ -94,10 +92,7 @@ export const EmptyState = ({
 		>
 			{illustration ??
 				(icon && (
-					<Icon
-						name={icon}
-						className={`${styles.icon} text-disabled dark:text-zinc-600`}
-					/>
+					<Icon name={icon} className={`${styles.icon} text-muted-foreground/60`} />
 				))}
 			<p className={styles.title}>{title}</p>
 			{description && (
@@ -110,8 +105,6 @@ export const EmptyState = ({
 					type="button"
 					onClick={action.onClick}
 					disabled={action.disabled}
-					iconPosition={iconPosition}
-					shadow
 				>
 					{actionContent}
 				</Button>

@@ -2,24 +2,37 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pull schema entities out of a SQLDatabase connector.
+"""Pull schema entities out of a catalog's frames.
 
-``extract_tabular_db_data`` takes a **connector** directly: it reads nothing
-else, and taking a wrapper object would leave a library dependency in code that
-is otherwise storage- and library-agnostic.
+The frames are those the source connectors returned, which the golden
+fixture's recording of pagila and chinook gives back
+(``dev_tools/fixtures/recorded_catalog.py``).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 import pandas as pd
 
-from auto_ontology.catalog import table_filter
 from auto_ontology.catalog.normalize import normalize_columns, normalize_tables
 
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from auto_ontology.connectors.base import SQLDatabase
+
+class CatalogFrames(Protocol):
+    """A database's catalog as frames: its tables, columns, views, primary
+    keys and foreign keys, each a fresh frame per call."""
+
+    database_name: str
+
+    def get_tables(self) -> pd.DataFrame: ...
+
+    def get_columns(self) -> pd.DataFrame: ...
+
+    def get_views(self) -> pd.DataFrame: ...
+
+    def get_pks(self) -> pd.DataFrame: ...
+
+    def get_fks(self) -> pd.DataFrame: ...
 
 
 class IncompleteCatalogExtractionError(RuntimeError):
@@ -43,22 +56,13 @@ def _relation_keys(frame: "pd.DataFrame | None") -> set[tuple[str, str]]:
 def _validate_relation_column_coverage(
     tables: "pd.DataFrame | None", columns: "pd.DataFrame | None"
 ) -> None:
-    """Fail closed when a connector lists relations it could not describe.
+    """Fail closed when the frames list relations they do not describe.
 
-    The contract every connector owes this function: **never report a relation
-    in ``get_tables()``/``get_views()`` that ``get_columns()`` has no rows for.**
-    A table map with zero columns is what a partial extraction looks like from
-    here, and it is indistinguishable from a complete one — the catalog lands,
-    retrieval offers the table, and every generated query against it fails.
-
-    Meeting the contract is the connector's job, not this function's, because
-    only the connector knows whether one relation failed or the whole scope did.
-    :meth:`auto_ontology.connectors.kyuubi.KyuubiDatabase._introspect` and
-    :meth:`auto_ontology.connectors.databricks.DatabricksDatabase._describe_pass` both drop
-    a relation they cannot describe from *both* frames, and both raise when the
-    failure is scope-wide rather than per-relation. This is the backstop for a
-    connector that gets that wrong: it turns a silently incomplete catalog into
-    a loud failure before anything is written.
+    A relation in ``get_tables()`` that ``get_columns()`` has no rows for is
+    what a partial extraction looks like, and it is indistinguishable from a
+    complete one: the catalog lands, and every query against the table fails.
+    This turns a silently incomplete catalog into a loud failure before
+    anything is written.
     """
     listed = _relation_keys(tables)
     if not listed:
@@ -77,55 +81,42 @@ def _validate_relation_column_coverage(
     )
 
 
-def create_dataframe(connector: "SQLDatabase"):
-    """Extract raw schema DataFrames from any SQLDatabase connector.
-
-    The connector's optional ``table_filter`` (set from the connection's
-    allow/deny regexes, see :mod:`auto_ontology.catalog.table_filter`) is applied
-    here, before column-coverage validation — this is the single point every
-    connector's relations pass through, so the filter behaves identically for
-    all of them.
-    """
-    tables = connector.get_tables()
-    columns = connector.get_columns()
-    views = connector.get_views()
-    queries = connector.get_queries()
-    pks = connector.get_pks()
-    fks = connector.get_fks()
-    tables, columns, views = table_filter.apply(
-        tables,
-        columns,
-        views,
-        getattr(connector, "table_filter", None) or table_filter.TableFilter(),
-    )
+def create_dataframe(
+    catalog: CatalogFrames,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """The raw ``(tables, columns, views, pks, fks)`` frames of *catalog*,
+    checked for column coverage."""
+    tables = catalog.get_tables()
+    columns = catalog.get_columns()
+    views = catalog.get_views()
+    pks = catalog.get_pks()
+    fks = catalog.get_fks()
     _validate_relation_column_coverage(tables, columns)
-    return tables, columns, views, queries, pks, fks
+    return tables, columns, views, pks, fks
 
 
-def data_for_populate_tabular(connector: "SQLDatabase") -> dict[str, Any]:
+def data_for_populate_tabular(catalog: CatalogFrames) -> dict[str, Any]:
     """Build the ``data`` dict ``populate_tabular_data()`` expects."""
-    tables, columns, views, queries, pks, fks = create_dataframe(connector)
+    tables, columns, views, pks, fks = create_dataframe(catalog)
     tables = normalize_tables(tables)
     columns = normalize_columns(columns)
     data = {
-        "database_name": connector.database_name,
+        "database_name": catalog.database_name,
         "tables": tables,
         "columns": columns,
         "views": views,
         "pks": pks,
         "fks": fks,
-        "queries": queries,
     }
     return data
 
 
-def extract_tabular_db_data(connector: "SQLDatabase | None" = None) -> dict[str, Any]:
-    """Step 1 — pull schema entities from the relational DB into a data dict.
+def extract_tabular_db_data(catalog: CatalogFrames | None = None) -> dict[str, Any]:
+    """Step 1: pull schema entities from *catalog* into a data dict.
 
     Returns a data dict with keys ``database_name``, ``tables``, ``columns``,
-    ``views``, ``pks``, ``fks`` and ``queries``, or ``{}`` when *connector* is
-    ``None``.
+    ``views``, ``pks`` and ``fks``, or ``{}`` when *catalog* is ``None``.
     """
-    if connector is None:
+    if catalog is None:
         return {}
-    return data_for_populate_tabular(connector)
+    return data_for_populate_tabular(catalog)

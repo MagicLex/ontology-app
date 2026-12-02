@@ -8,15 +8,14 @@ import { Text } from '@/common/Text';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import type { TableColumn, TableProps } from '@/types/table';
 
-const DEFAULT_CONTAINER =
-	'overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900';
+const DEFAULT_CONTAINER = 'overflow-hidden rounded-md border border-border bg-card';
 
 export const TABLE_THEAD_CLASSNAME =
-	'border-b border-zinc-200 bg-zinc-50 text-left text-xs font-semibold text-body dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-400';
+	'h-9 border-b border-border bg-muted/50 text-left text-xs font-bold text-muted-foreground';
 
-const DEFAULT_TBODY = 'divide-y divide-zinc-100 dark:divide-zinc-800';
+const DEFAULT_TBODY = 'divide-y divide-border';
 
-const DEFAULT_ROW = 'transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40';
+const DEFAULT_ROW = 'transition-colors hover:bg-accent';
 
 const cx = (...classes: (string | false | undefined)[]) => classes.filter(Boolean).join(' ');
 
@@ -44,7 +43,7 @@ export const Table = <T,>({
 	pagination,
 	layout = 'fixed',
 	textClassName = 'text-sm',
-	cellClassName = 'px-4 py-3',
+	cellClassName = 'px-3 py-2',
 	minWidthClass,
 	containerClassName,
 	theadClassName,
@@ -150,10 +149,7 @@ export const Table = <T,>({
 		<div className={cx(containerClassName ?? DEFAULT_CONTAINER, className)}>
 			{scrollClassName ? <div className={scrollClassName}>{tableElement}</div> : tableElement}
 			{pagination && (
-				<Pagination
-					{...pagination}
-					className="border-t border-zinc-200 px-4 py-3 dark:border-zinc-800"
-				/>
+				<Pagination {...pagination} className="border-t border-border px-3 py-2" />
 			)}
 		</div>
 	);

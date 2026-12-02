@@ -85,14 +85,41 @@ def test_oracle_was_recorded_from_this_scenario() -> None:
     assert ORACLE["meta"]["error_cases"] == sum(step.fails for step in scenario.STEPS)
 
 
+#: The steps of what plan revision 6 removed (D47), taken out of the scenario
+#: and the oracle by name (D48).
+RETIRED_STEPS = (
+    "pql.",
+    "import.",
+    "sql_attribute.",
+    "analysis.",
+    "history.",
+    "tag.attach.sql_attribute",
+    "pii.setup.sql_attribute",
+    "pii.sql_attribute_stops_reading_the_column",
+    "source.",
+)
+
+
+def test_the_steps_of_what_plan_revision_6_removed_are_gone() -> None:
+    """A step that followed a removed one and recorded what the removed step
+    had changed is an accepted difference pinned here: the store does the
+    same, and only the scenario before it changed."""
+    assert [s.name for s in scenario.STEPS if s.name.startswith(RETIRED_STEPS)] == []
+    assert not [n for n in GRAPH_ACCEPTED if n.startswith(RETIRED_STEPS)]
+
+
 def test_every_step_matches_the_oracle(replayed: runner.Replay) -> None:
     assert replayed.first_difference is None, replayed.first_difference
 
 
 def test_every_step_and_error_case_ran(replayed: runner.Replay) -> None:
-    """The counts are the oracle's, so a replay cut short cannot pass: 194
-    steps, of which 35 deliberate failures."""
-    assert (ORACLE["meta"]["steps"], ORACLE["meta"]["error_cases"]) == (194, 35)
+    """The counts are the oracle's, so a replay cut short cannot pass: 141
+    steps, of which 20 deliberate failures. Recorded with 194 and 35; the
+    steps of what plan revision 6 removed went by name (D48): the seven of
+    PQL analyses, the four of the model import, the 34 of SQL attributes,
+    the analyses a person wrote in SQL and the query history, and the eight
+    of the sources a connector read."""
+    assert (ORACLE["meta"]["steps"], ORACLE["meta"]["error_cases"]) == (141, 20)
     assert (replayed.steps_run, replayed.errors_run) == (
         ORACLE["meta"]["steps"],
         ORACLE["meta"]["error_cases"],
@@ -127,59 +154,3 @@ def test_an_accepted_difference_is_a_pinned_change_of_a_step(step: str) -> None:
     assert not unchanged, f"{step} accepts the oracle's own {unchanged}"
     path, _, case = entry["pinned_by"].partition("::")
     assert _defines(_ROOT / path, case), f"{entry['pinned_by']} does not exist"
-
-
-def test_the_observer_shows_the_suggestion_the_app_serves_from_the_cache() -> None:
-    """On relate the suggestion cache is RonDB's ``sql_attribute_suggestion``,
-    and the observer merges into the attribute what the app would serve from
-    it, so the oracle's ``description_suggestion`` keeps its meaning."""
-    from types import SimpleNamespace
-    from unittest import mock
-
-    from auto_ontology.catalog.model import CatalogNode
-    from auto_ontology.catalog.store import queries
-    from auto_ontology.dal import sql_attributes
-    from auto_ontology.server.sql_attributes import description_suggester
-    from auto_ontology.store import cypher, graph_schema
-    from dev_tools.fixtures.write_golden.observer import read_graph
-
-    term_id = cypher.merge_node(
-        graph_schema.node("Term"), {"name": "Revenue", "source": "semantic"}
-    )
-    text = "SELECT sum(amount) FROM orders"
-    owner = CatalogNode(
-        name="total",
-        label="SqlAttribute",
-        props={"name": "total", "expression": text, "source": "manual"},
-        match_props={"name": "total"},
-    )
-    statement = CatalogNode(
-        name="sql",
-        label="Sql",
-        props={"sql_full_query": text},
-        match_props={"sql_full_query": text},
-    )
-    queries.add_query([(owner, statement, {"analysis_id": owner.get_id()})])
-    attribute_id = owner.get_id()
-    sql_attributes.link_to_term(attribute_id, term_id)
-
-    def shown() -> str | None:
-        attributes = read_graph().nodes["SqlAttribute"]
-        return attributes[attribute_id]["description_suggestion"]
-
-    assert shown() is None
-    with (
-        mock.patch.object(description_suggester, "get_llm_client"),
-        mock.patch.object(
-            description_suggester,
-            "invoke_with_structured_output",
-            return_value=SimpleNamespace(description="What the orders brought in."),
-        ),
-    ):
-        description_suggester.suggest_sql_attribute_description(attribute_id)
-    assert shown() == "What the orders brought in."
-    # A suggestion for an earlier name is never served, as RonDB cleared it.
-    sql_attributes.update_sql_attribute(attribute_id, name="total revenue")
-    assert shown() is None
-    sql_attributes.set_sql_attribute_description_suggestion(attribute_id, "Own.")
-    assert shown() == "Own."

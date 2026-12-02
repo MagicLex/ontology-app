@@ -10,8 +10,8 @@ scratch directory and a dimension,
     uv run python -m auto_ontology.vectors.tests.vectors_timing <dir> 1024
 
 It builds a graph of 3 databases of 500 tables of 20 columns, a Term per
-table, 2,500 ColumnAttributes, 300 SqlAttributes, 150 CustomAnalyses and 50
-PqlAnalyses, and prints what reconciling it into an empty vectors store
+table, 2,500 ColumnAttributes and 500 certified suggested CustomAnalyses, and
+prints what reconciling it into an empty vectors store
 takes with an embedder that answers at once, what the store costs on disk, to
 open and in memory in a fresh process, a search's latency per filter shape
 with the check against the graph, with four searches at once and through a
@@ -48,7 +48,7 @@ from auto_ontology.vectors.store import VectorsStore
 from auto_ontology.vectors.tests.support import LocalStore
 
 DATABASES, TABLES, COLUMNS = 3, 500, 20
-ATTRIBUTES, SQL_ATTRIBUTES, ANALYSES, PQL = 2500, 300, 150, 50
+ATTRIBUTES, ANALYSES = 2500, 500
 SEARCHES = 60
 
 
@@ -171,81 +171,20 @@ def build_graph(path: Path) -> None:
         "UNWIND $rows AS r MATCH (a:ColumnAttribute) WHERE a.id = r.source MATCH (b:Term) WHERE b.id = r.target CREATE (a)-[:PROPERTY_OF]->(b)",
         of,
     )
-    sqls, analyses, links = [], [], []
-    for n in range(SQL_ATTRIBUTES + ANALYSES):
-        table = tables[n * 7 % len(tables)]
-        text = f"SELECT count(*) FROM {table['name']} WHERE n = {n}"
-        sqls.append(
-            {
-                "id": f"sql{n}",
-                "sql_full_query": text,
-                "sql_hash": graph_schema.md5_hex(text),
-            }
-        )
-        links.append(
-            {
-                "owner": f"q{n}",
-                "sql": f"sql{n}",
-                "table": table["id"],
-                "term": represents[n * 7 % len(tables)]["target"],
-            }
-        )
-    _write(db, "UNWIND $rows AS r CREATE (n:Sql) SET n = r", sqls)
-    sql_attributes = [
-        {
-            "id": f"q{n}",
-            "name": f"measure {n}",
-            "description": f"Measure {n}.",
-            "source": "sql",
-            "certified": False,
-            "pii_processed": False,
-        }
-        for n in range(SQL_ATTRIBUTES)
-    ]
     analyses = [
         {
             "id": f"q{n}",
             "name": f"analysis {n}",
             "description": f"Analysis {n}.",
-            "origin": "person",
+            "origin": "suggested",
             "state": "certified",
+            "structured_query": json.dumps(
+                {"database": f"db{n % DATABASES}", "metrics": [f"measure_{n}"]}
+            ),
         }
-        for n in range(SQL_ATTRIBUTES, SQL_ATTRIBUTES + ANALYSES)
+        for n in range(ANALYSES)
     ]
-    _write(db, "UNWIND $rows AS r CREATE (n:SqlAttribute) SET n = r", sql_attributes)
     _write(db, "UNWIND $rows AS r CREATE (n:CustomAnalysis) SET n = r", analyses)
-    for label, owned in (
-        ("SqlAttribute", links[:SQL_ATTRIBUTES]),
-        ("CustomAnalysis", links[SQL_ATTRIBUTES:]),
-    ):
-        _write(
-            db,
-            f"UNWIND $rows AS r MATCH (a:{label}) WHERE a.id = r.owner MATCH (s:Sql) WHERE s.id = r.sql CREATE (a)-[:HAS_SQL]->(s)",
-            owned,
-        )
-    _write(
-        db,
-        "UNWIND $rows AS r MATCH (s:Sql) WHERE s.id = r.sql MATCH (t:Table) WHERE t.id = r.table CREATE (s)-[:SQL]->(t)",
-        links,
-    )
-    _write(
-        db,
-        "UNWIND $rows AS r MATCH (a:SqlAttribute) WHERE a.id = r.owner MATCH (t:Term) WHERE t.id = r.term CREATE (a)-[:PROPERTY_OF]->(t)",
-        links[:SQL_ATTRIBUTES],
-    )
-    _write(
-        db,
-        "UNWIND $rows AS r CREATE (n:PqlAnalysis) SET n = r",
-        [
-            {
-                "id": f"p{n}",
-                "name": f"Question {n}?",
-                "description": f"Answer {n}.",
-                "pql": "PREDICT",
-            }
-            for n in range(PQL)
-        ],
-    )
     db.close()
 
 

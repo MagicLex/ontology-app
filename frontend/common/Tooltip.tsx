@@ -10,17 +10,28 @@ const OPEN_DELAY_MS = 400;
 const CLOSE_DELAY_MS = 100;
 const GAP_PX = 4;
 
-type Placement = { left: number; top?: number; bottom?: number };
+type Placement = { left: number; top?: number; bottom?: number; transform?: string };
 
 const placeBelowOrAbove = (rect: DOMRect): Placement =>
 	rect.bottom > window.innerHeight * 0.6
 		? { left: rect.left, bottom: window.innerHeight - rect.top + GAP_PX }
 		: { left: rect.left, top: rect.bottom + GAP_PX };
 
+const placeRight = (rect: DOMRect): Placement => ({
+	left: rect.right + GAP_PX * 2,
+	top: rect.top + rect.height / 2,
+	transform: 'translateY(-50%)',
+});
+
+// The Hopsworks tooltip: small inverted text on a rounded panel.
+const PANEL_CLASS = 'z-[1000] rounded-md bg-foreground px-3 py-1.5 text-xs text-background';
+
 type TooltipProps = {
 	content: ReactNode;
-	/** Classes for the floating panel. */
+	/** Classes added to the floating panel; a width cap here replaces the default one. */
 	className?: string;
+	/** `right` beside the element, for a rail of icons; below it (or above) by default. */
+	side?: 'bottom' | 'right';
 	children: ReactNode;
 };
 
@@ -28,7 +39,7 @@ type TooltipProps = {
  * Shows `content` under the wrapped element on hover or keyboard focus,
  * aligned to its start edge, or above it near the bottom of the viewport.
  */
-export const Tooltip = ({ content, className, children }: TooltipProps) => {
+export const Tooltip = ({ content, className, side = 'bottom', children }: TooltipProps) => {
 	const id = useId();
 	const triggerRef = useRef<HTMLSpanElement | null>(null);
 	const timer = useRef<number | undefined>(undefined);
@@ -42,9 +53,11 @@ export const Tooltip = ({ content, className, children }: TooltipProps) => {
 	const open = useCallback(() => {
 		schedule(() => {
 			const target = triggerRef.current?.firstElementChild;
-			if (target != null) setPlacement(placeBelowOrAbove(target.getBoundingClientRect()));
+			if (target == null) return;
+			const rect = target.getBoundingClientRect();
+			setPlacement(side === 'right' ? placeRight(rect) : placeBelowOrAbove(rect));
 		}, OPEN_DELAY_MS);
-	}, [schedule]);
+	}, [schedule, side]);
 
 	const close = useCallback(() => schedule(() => setPlacement(null), CLOSE_DELAY_MS), [schedule]);
 	const keepOpen = useCallback(() => window.clearTimeout(timer.current), []);
@@ -85,7 +98,7 @@ export const Tooltip = ({ content, className, children }: TooltipProps) => {
 						role="tooltip"
 						onPointerEnter={keepOpen}
 						onPointerLeave={close}
-						className={`fixed ${className ?? ''}`}
+						className={`fixed ${PANEL_CLASS} ${className ?? 'max-w-xs'}`}
 						style={placement}
 					>
 						{content}

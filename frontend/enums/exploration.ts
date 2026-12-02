@@ -2,8 +2,14 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-/** The two graph layers rendered by the Exploration page. */
+/**
+ * The views of the Exploration page: the two graph layers, and the Taxonomy
+ * and Processes views of what documents state, offered only when there is
+ * something to show in them.
+ */
 export enum ExplorationLayer {
 	Semantic = 'semantic',
 	Data = 'data',
+	Taxonomy = 'taxonomy',
+	Processes = 'processes',
 }

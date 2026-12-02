@@ -20,20 +20,20 @@ const SECTION_LABELS: Record<string, string> = {
 	'/terms': 'Terms',
 	'/analysis': 'Analysis',
 	'/exploration': 'Exploration',
-	'/data': 'All Data',
+	'/data': 'Data',
 	'/analytics': 'Analytics',
 	'/settings': 'Settings',
 };
 
 const SETTINGS_SECTION_LABELS: Record<string, string> = {
 	sources: 'Sources',
+	documents: 'Documents',
 	tags: 'Tags',
 	rules: 'Rules',
-	'semantic-input': 'Semantic Input',
-	'semantic-compilation': 'Semantic Compilation',
-	pii: 'PII Settings',
-	'agent-settings': 'Agent Settings',
-	'import-export': 'Import / Export',
+	'semantic-input': 'Semantic input',
+	'semantic-compilation': 'Semantic compilation',
+	pii: 'PII',
+	'agent-settings': 'Agent',
 };
 
 const EMPTY_TRAIL: BreadcrumbItem[] = [];

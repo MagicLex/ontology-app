@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 from auto_ontology.version import get_app_version  # noqa: E402
 from auto_ontology.dal import close_store  # noqa: E402
 from auto_ontology.dal.schema_version import require_current_schema  # noqa: E402
-from auto_ontology.hopsworks import ontology_store  # noqa: E402
-from auto_ontology.infra import chat_files  # noqa: E402
+from auto_ontology.hopsworks import embedding_cpu, ontology_store  # noqa: E402
+from auto_ontology.infra import chat_files, dashboard_files  # noqa: E402
 from auto_ontology.server.chat.router import router as chat_router  # noqa: E402
 from auto_ontology.server.chat.worker import (  # noqa: E402
     shutdown_pool,
@@ -42,24 +42,23 @@ from auto_ontology.server.conversations.router import router as conversations_ro
 from auto_ontology.server.custom_analyses.router import (  # noqa: E402
     router as suggestions_router,
 )
+from auto_ontology.server.dashboard.router import router as dashboard_router  # noqa: E402
 from auto_ontology.server.settings.router import router as settings_router  # noqa: E402
 from auto_ontology.server.datasources.router import router as datasources_router  # noqa: E402
 from auto_ontology.server.exploration.router import router as exploration_router  # noqa: E402
 from auto_ontology.server.graph.router import router as graph_router  # noqa: E402
 from auto_ontology.server.health.router import router as health_router  # noqa: E402
 from auto_ontology.server.metadata.router import router as metadata_router  # noqa: E402
+from auto_ontology.server.metric_drafts.router import router as metric_drafts_router  # noqa: E402
 from auto_ontology.server.rules.router import router as rules_router  # noqa: E402
 from auto_ontology.server.semantic_compilation.router import (  # noqa: E402
     router as semantic_compilation_router,
 )
-from auto_ontology.server.sql_attributes.router import router as sql_attributes_router  # noqa: E402
 from auto_ontology.server.users.router import router as users_router  # noqa: E402
 from auto_ontology.server.tags.router import router as tags_router  # noqa: E402
 from auto_ontology.server.terms.router import router as terms_router  # noqa: E402
+from auto_ontology.server.documents.router import router as documents_router  # noqa: E402
 from auto_ontology.server.entities.router import router as entities_router  # noqa: E402
-from auto_ontology.server.model_interchange.router import (  # noqa: E402
-    router as model_interchange_router,
-)
 from auto_ontology.server.search.router import router as search_router  # noqa: E402
 from auto_ontology.server.sources.router import router as sources_router  # noqa: E402
 
@@ -97,17 +96,25 @@ async def lifespan(_app: FastAPI):
     _prepare_store_on_hopsworks()
     # Before anything is served: a system whose directory may not hold chat
     # transcripts does not start.
-    chat_files.install(ontology_store.chat_files())
+    chats = ontology_store.chat_files()
+    chat_files.install(chats)
+    # The dashboard's results hold data as the transcripts do, and are kept
+    # beside them.
+    dashboard_files.install(dashboard_files.DashboardFiles(chats.root))
     graph_lifecycle.start(_app)
     # The workers read the generations this service serves, and search the
     # app's vectors; the pool is shut down before the service stops.
     start_pool(_app.state.graph, _app.state.vectors_server.address)
     try:
+        # The model of embedding.mode cpu loads beside the start since the
+        # launcher began it; the app is served only once it has.
+        embedding_cpu.wait_until_loaded()
         yield
     finally:
         # Tear down warm subprocesses before exiting so we don't leak them.
         shutdown_pool()
         graph_lifecycle.stop(_app)
+        dashboard_files.install(None)
         chat_files.install(None)
         close_store()
 
@@ -135,16 +142,15 @@ def create_app() -> FastAPI:
     def readiness() -> dict[str, str]:
         return {"status": "ok"}
 
-    app.include_router(
-        datasources_router, prefix="/api", tags=["datasources", "connectors"]
-    )
+    app.include_router(datasources_router, prefix="/api", tags=["datasources"])
     app.include_router(suggestions_router, prefix="/api", tags=["custom-analyses"])
     app.include_router(exploration_router, prefix="/api", tags=["exploration"])
     app.include_router(chat_router, prefix="/api", tags=["chat"])
+    app.include_router(metric_drafts_router, prefix="/api", tags=["metric-drafts"])
     app.include_router(conversations_router, prefix="/api", tags=["conversations"])
+    app.include_router(dashboard_router, prefix="/api", tags=["dashboard"])
     app.include_router(metadata_router, prefix="/api", tags=["metadata"])
     app.include_router(health_router, prefix="/api", tags=["health"])
-    app.include_router(sql_attributes_router, prefix="/api", tags=["sql-attributes"])
     app.include_router(
         semantic_compilation_router, prefix="/api", tags=["semantic-compilation"]
     )
@@ -154,9 +160,7 @@ def create_app() -> FastAPI:
     app.include_router(rules_router, prefix="/api", tags=["rules"])
     app.include_router(terms_router, prefix="/api", tags=["terms"])
     app.include_router(entities_router, prefix="/api", tags=["entities"])
-    app.include_router(
-        model_interchange_router, prefix="/api", tags=["model-interchange"]
-    )
+    app.include_router(documents_router, prefix="/api", tags=["documents"])
     app.include_router(search_router, prefix="/api", tags=["search"])
     app.include_router(sources_router, prefix="/api", tags=["sources"])
     app.include_router(graph_router, prefix="/api", tags=["graph"])

@@ -19,8 +19,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Sequence
 
 import pandas as pd
 
-from auto_ontology.connectors import get_connectors
-from auto_ontology.connectors.db_errors import is_infrastructure_error
+from auto_ontology.hopsworks.trino_reader import cancelled, reader_for
 from auto_ontology.dal.attributes import merge_column_attribute
 from auto_ontology.dal.datasources import (
     clear_column_values,
@@ -32,7 +31,6 @@ from auto_ontology.dal.datasources import (
     store_column_uniqueness,
 )
 from auto_ontology.dal.pii import pii_tagged_column_ids
-from auto_ontology.semantic.constants import SQL_ATTR_SOURCE_TABLE
 from auto_ontology.semantic.date_format import infer_date_format, is_date_type
 from auto_ontology.dal.terms import (
     fetch_terms_and_attributes_for_table,
@@ -49,15 +47,9 @@ from auto_ontology.semantic.fk_suggester import (
     suggest_potential_foreign_keys,
 )
 from auto_ontology.semantic.models import ColumnAttributeSpec, ProcessTableResult
-from auto_ontology.semantic.sql_attribute_extractor import extract_sql_attributes
 from auto_ontology.semantic.term_extractor import (
     apply_display_names_to_specs,
     extract_term,
-)
-from auto_ontology.server.sql_attributes.service import (
-    SqlAttributeExpressionConflict,
-    SqlAttributeNameConflict,
-    create_sql_attribute,
 )
 from auto_ontology.utils.sql_identifiers import quoted_identifier
 from auto_ontology.vectors import bound as bound_vectors
@@ -65,16 +57,16 @@ from auto_ontology.vectors import render
 from auto_ontology.vectors.render import MAX_JSON_SAMPLE_LEN
 
 if TYPE_CHECKING:
-    from auto_ontology.connectors.base import SQLDatabase
+    from auto_ontology.hopsworks.trino_reader import TrinoReader
 
 logger = logging.getLogger(__name__)
 
 # Row cap for the per-column profiling sample.
 _PROFILING_SAMPLE_LIMIT = 1000
-# How long a profiling query may run before it is cancelled, on connectors that
-# support a cap. A bounded sample off a healthy warehouse is seconds; anything
-# past this is an engine that cannot get resources, and waiting out the driver's
-# own timeout (900s on Kyuubi) buys nothing.
+# How long a profiling query may run before it is cancelled, on a reader that
+# supports a cap. A bounded sample off a healthy warehouse is seconds; anything
+# past this is an engine that cannot get resources, and waiting out the
+# driver's own timeout buys nothing.
 _PROFILING_QUERY_TIMEOUT_SECONDS = 120
 # Consecutive sample failures after which sampling is abandoned for the run.
 _MAX_CONSECUTIVE_SAMPLE_FAILURES = 3
@@ -165,28 +157,45 @@ def terms_with_assignments(
     return persisted
 
 
-def _resolve_connector(database_name: str | None) -> "SQLDatabase | None":
-    """Return the loaded connector whose ``database_name`` matches, or None."""
+def _resolve_reader(database_name: str | None) -> "TrinoReader | None":
+    """The job's Trino reader of the feature groups of ``database_name``
+    (:func:`~auto_ontology.hopsworks.trino_reader.reader_for`), or None."""
     if not database_name:
         return None
-    key = database_name.casefold()
-    for connector in get_connectors():
-        db = getattr(connector, "database_name", None)
-        if db is not None and db.casefold() == key:
-            return connector
-    return None
+    return reader_for(database_name)
 
 
-def execute_capped(connector: "SQLDatabase", sql: str) -> pd.DataFrame:
-    """Run a profiling query, capped on connectors that advertise a free cap.
+def execute_capped(connector: "TrinoReader", sql: str) -> pd.DataFrame:
+    """Run a profiling query, capped on a reader that advertises a free cap.
 
     ``is True`` rather than a plain truthiness check: a test double answers
     every attribute with something truthy, and silently passing ``timeout_s``
-    to a connector that does not take it would be a TypeError in production.
+    to a reader that does not take it would be a TypeError in production.
     """
     if getattr(connector, "supports_statement_timeout", False) is True:
         return connector.execute(sql, timeout_s=_PROFILING_QUERY_TIMEOUT_SECONDS)
     return connector.execute(sql)
+
+
+#: What an error says when the warehouse could not be reached, as opposed to
+#: a statement it refused.
+_UNREACHABLE_MARKERS = (
+    "connection refused",
+    "connection reset",
+    "connection aborted",
+    "connection timed out",
+    "broken pipe",
+    "could not connect",
+    "failed to connect",
+    "name or service not known",
+    "temporary failure in name resolution",
+)
+
+
+def _unreachable(error: BaseException) -> bool:
+    """Whether *error* is about reaching the warehouse, not about the SQL."""
+    text = " ".join(str(error).lower().split())
+    return any(marker in text for marker in _UNREACHABLE_MARKERS)
 
 
 class _SamplingCircuitBreaker:
@@ -209,25 +218,29 @@ class _SamplingCircuitBreaker:
         self._tripped: set[str] = set()
 
     @staticmethod
-    def _key(connector: "SQLDatabase") -> str:
-        # Casefolded to match _resolve_connector: a connector loaded from
-        # CONNECTION_STRINGS can spell its database differently from the
+    def _key(connector: "TrinoReader") -> str:
+        # Casefolded: a reader can spell its database differently from the
         # catalog name a run is compiled under, and a key that disagrees with
         # the reset would leave the breaker open for every later run.
         name = getattr(connector, "database_name", None)
         return str(name).casefold() if name else str(id(connector))
 
-    def is_open(self, connector: "SQLDatabase") -> bool:
+    def is_open(self, connector: "TrinoReader") -> bool:
         with self._lock:
             return self._key(connector) in self._tripped
 
-    def record_success(self, connector: "SQLDatabase") -> None:
+    def record_success(self, connector: "TrinoReader") -> None:
         with self._lock:
             self._failures.pop(self._key(connector), None)
 
-    def record_failure(self, connector: "SQLDatabase", error: BaseException) -> bool:
+    def record_failure(self, connector: "TrinoReader", error: BaseException) -> bool:
         """Count *error* against the warehouse. Returns whether it counted."""
-        if not isinstance(error, TimeoutError) and not is_infrastructure_error(error):
+        if not (
+            isinstance(error, TimeoutError)
+            or _unreachable(error)
+            or cancelled(error)
+            or getattr(error, "error_name", None) == "EXCEEDED_TIME_LIMIT"
+        ):
             return False
         key = self._key(connector)
         with self._lock:
@@ -386,7 +399,7 @@ def _keep_persisted_sample(value: Any) -> bool:
 
 
 def _distinct_values_if_low_cardinality(
-    connector: "SQLDatabase",
+    connector: "TrinoReader",
     qualified: str,
     col_name: str,
     cap: int,
@@ -430,7 +443,7 @@ def _distinct_values_if_low_cardinality(
 
 
 def probe_ascending_distinct_values(
-    connector: "SQLDatabase",
+    connector: "TrinoReader",
     schema_name: str | None,
     table_name: str,
     column_name: str,
@@ -484,7 +497,7 @@ def pii_column_names(columns: Sequence[dict[str, Any]]) -> set[str]:
 
 def _store_key_distinct_values(
     table: dict[str, Any],
-    connector: "SQLDatabase",
+    connector: "TrinoReader",
     column_names: set[str],
 ) -> None:
     """Probe and persist the ascending distinct values of suspected key columns."""
@@ -503,7 +516,7 @@ def _store_key_distinct_values(
 def calculate_columns_profiling(
     table: dict[str, Any],
     columns: list[dict[str, Any]],
-    connector: "SQLDatabase",
+    connector: "TrinoReader",
     *,
     probe_distinct_values: bool = True,
     pii_columns: set[str] | None = None,
@@ -565,22 +578,21 @@ def calculate_columns_profiling(
 
     if pii_columns is None:
         pii_columns = pii_column_names(columns)
-    if pii_columns:
-        dialect = getattr(connector, "dialect", None)
-        selected = [
-            quoted_identifier(name, dialect)
-            for col in columns
-            if (name := col.get("name")) and name not in pii_columns
-        ]
-        if not selected:
-            logger.info(
-                "[%s] every column is tagged PII — skipping value sampling",
-                table_name,
-            )
-            return {}
-        select_list = ", ".join(selected)
-    else:
-        select_list = "*"
+    # Named columns, never ``*``: the reader's relation reads the feature
+    # group by its features' names (plan D37).
+    dialect = getattr(connector, "dialect", None)
+    selected = [
+        quoted_identifier(name, dialect)
+        for col in columns
+        if (name := col.get("name")) and name not in pii_columns
+    ]
+    if not selected:
+        logger.info(
+            "[%s] every column is tagged PII — skipping value sampling",
+            table_name,
+        )
+        return {}
+    select_list = ", ".join(selected)
 
     try:
         df = execute_capped(
@@ -719,6 +731,12 @@ def calculate_columns_profiling(
             # values; showing the actual values here closes that gap.
             top_level_examples: dict[str, list[str]] = {}
             for raw_val in df[column].dropna():
+                # Trino answers a ``json`` column as its text.
+                if isinstance(raw_val, str):
+                    try:
+                        raw_val = json.loads(raw_val)
+                    except ValueError:
+                        continue
                 if not isinstance(raw_val, dict):
                     continue
                 for k, v in raw_val.items():
@@ -887,7 +905,6 @@ def process_table(
     database_name: str | None = None,
     probe_distinct_values: bool = True,
     probe_key_values: bool = True,
-    extract_table_sql_attributes: bool = False,
     commit_slot: AbstractContextManager[None] | None = None,
 ) -> ProcessTableResult:
     """Build taxonomy nodes for one table: Term and ColumnAttributes.
@@ -901,10 +918,6 @@ def process_table(
     whether the suspected FK and PK columns get their ascending distinct values
     probed for semantic FK resolution.
 
-    ``extract_table_sql_attributes`` mirrors ``ENABLE_TABLE_SQL_ATTRIBUTES``:
-    whether each Term with at least two mapped columns gets LLM-proposed
-    derived-metric SqlAttributes (``source="table"``). Off by default.
-
     ``commit_slot`` lets the parallel pipeline impose canonical table ordering
     only on persistence. Direct callers fall back to the process-local lock.
     """
@@ -916,7 +929,7 @@ def process_table(
     # the setting gates the unbounded DISTINCT probes inside. It persists
     # sample_values, is_unique, and format onto Column nodes, and maps those
     # values for FK detection below.
-    connector = _resolve_connector(database_name)
+    connector = _resolve_reader(database_name)
     columns_profiling_samples: dict[str, dict[str, Any]] = {}
     # PII columns are never sampled and their catalog values never reach a
     # prompt. When the tags cannot be read, nothing is sampled and every
@@ -1112,41 +1125,8 @@ def process_table(
             except Exception:
                 logger.warning("[%s] inline embed failed", table_name, exc_info=True)
 
-    # The Term writes it serializes are complete, and
-    # this is one LLM call per Term.
-    result_sql_attr_names: list[str] = []
-    sql_attr_failed_terms: list[str] = []
-    if extract_table_sql_attributes and database_name is not None and terms:
-        if pii_columns is None:
-            logger.warning(
-                "[%s] Skipping SQL attribute extraction — could not read PII tags",
-                table_name,
-            )
-        else:
-            try:
-                with _step(table_name, "Extracting SQL attributes"):
-                    result_sql_attr_names, sql_attr_failed_terms = (
-                        _extract_sql_attrs_for_terms(
-                            table,
-                            ctx,
-                            terms,
-                            attrs_by_term,
-                            database_name,
-                            pii_columns=pii_columns,
-                            profiling=columns_profiling_samples,
-                        )
-                    )
-            except Exception:
-                logger.error(
-                    "[%s] SqlAttribute extraction failed", table_name, exc_info=True
-                )
-                sql_attr_failed_terms = [t.get("name") for t in terms]
-
     return ProcessTableResult(
-        term_names=result_term_names,
-        attr_names=result_attr_names,
-        sql_attr_names=result_sql_attr_names,
-        sql_attr_failed_terms=sql_attr_failed_terms,
+        term_names=result_term_names, attr_names=result_attr_names
     )
 
 
@@ -1193,104 +1173,3 @@ def commit_terms(
                 datatype=spec.datatype,
             )
             result_attr_names.append(spec.display_name)
-
-
-def _extract_sql_attributes_for_table(
-    table: dict[str, Any],
-    columns: list[dict[str, Any]],
-    schema_name: str | None,
-    term: dict[str, Any],
-    database_name: str,
-) -> list[str]:
-    """Run LLM extraction + persistence for one persisted Term's columns.
-
-    Returns the names of the SqlAttributes created.
-    """
-    term_id = term.get("id")
-    proposals = extract_sql_attributes(
-        table,
-        columns,
-        schema_name,
-        {"name": term.get("name"), "description": term.get("description") or ""},
-    )
-    created_names: list[str] = []
-
-    for proposal in proposals:
-        try:
-            row = create_sql_attribute(
-                name=proposal.name,
-                description=proposal.description,
-                expression=proposal.expression,
-                term_id=term_id,
-                connector=database_name,
-                source=SQL_ATTR_SOURCE_TABLE,
-            )
-        except (SqlAttributeNameConflict, SqlAttributeExpressionConflict):
-            logger.debug("SqlAttribute %r already exists — skipping", proposal.name)
-            continue
-        except Exception:
-            logger.warning(
-                "  Failed to persist SqlAttribute %r", proposal.name, exc_info=True
-            )
-            continue
-        created_names.append(row["name"])
-        logger.info("  Created SqlAttribute %r", proposal.name)
-
-    return created_names
-
-
-def _extract_sql_attrs_for_terms(
-    table: dict[str, Any],
-    ctx: dict[str, Any],
-    terms: list,
-    attrs_by_term: dict[str, list[dict]],
-    database_name: str,
-    *,
-    pii_columns: set[str],
-    profiling: dict[str, dict[str, Any]],
-) -> tuple[list[str], list[str]]:
-    """Propose SqlAttributes for each Term with at least two mapped columns.
-
-    PII-tagged columns are left out entirely: their names and values would
-    otherwise reach the prompt. ``ctx`` was read before this run's profiling,
-    so freshly sampled values from *profiling* take precedence.
-
-    Returns the created SqlAttribute names and the names of the Terms whose
-    extraction failed. One Term failing does not stop the others.
-    """
-    col_by_name: dict[str, dict[str, Any]] = {}
-    for col in ctx.get("columns", []):
-        name = col.get("name")
-        if not name or name in pii_columns:
-            continue
-        sampled = profiling.get(name, {}).get("sample_values")
-        col_by_name[name] = {**col, "sample_values": sampled} if sampled else col
-
-    schema_name = table.get("schema_name")
-    names: list[str] = []
-    failed_terms: list[str] = []
-
-    for term in terms:
-        term_name = term.get("name")
-        filtered_cols = [
-            col_by_name[a["source_column"]]
-            for a in attrs_by_term.get(term_name, [])
-            if a.get("source_column") in col_by_name
-        ]
-        if len(filtered_cols) < 2:
-            continue
-        try:
-            names.extend(
-                _extract_sql_attributes_for_table(
-                    table, filtered_cols, schema_name, term, database_name
-                )
-            )
-        except Exception:
-            logger.error(
-                "[%s] SqlAttribute extraction failed for Term %r",
-                table.get("name"),
-                term_name,
-                exc_info=True,
-            )
-            failed_terms.append(term_name)
-    return names, failed_terms

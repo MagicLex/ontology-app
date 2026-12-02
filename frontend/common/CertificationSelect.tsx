@@ -50,14 +50,14 @@ export const CertificationSelect = ({
 	const items = [
 		{
 			label: 'Pending Approval',
-			icon: <Icon name={IconName.Certification} className="h-4 w-4 text-secondary" />,
+			icon: <Icon name={IconName.Certification} className="h-4 w-4 text-muted-foreground" />,
 			onClick: () => {
 				void select(false);
 			},
 		},
 		{
 			label: 'Certified',
-			icon: <Icon name={IconName.Certification} className="h-4 w-4 text-accent" />,
+			icon: <Icon name={IconName.Certification} className="h-4 w-4 text-primary" />,
 			onClick: () => {
 				void select(true);
 			},
@@ -80,7 +80,7 @@ export const CertificationSelect = ({
 							? 'Saving Certification…'
 							: `Set Certification (${CERTIFICATION_LABEL[status]})`
 					}
-					className={`inline-flex items-center gap-1 ${saving ? 'cursor-default opacity-70' : 'cursor-pointer'}`}
+					className={`inline-flex items-center gap-1 rounded-4xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${saving ? 'cursor-default opacity-70' : 'cursor-pointer'}`}
 				>
 					<CertificationBadge status={status} iconOnly={!showLabel} decorative />
 					{saving ? (
@@ -88,7 +88,7 @@ export const CertificationSelect = ({
 					) : (
 						<Icon
 							name={IconName.ChevronRight}
-							className="h-3 w-3 rotate-90 text-secondary"
+							className="h-3 w-3 rotate-90 text-muted-foreground"
 						/>
 					)}
 				</button>

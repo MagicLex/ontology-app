@@ -79,7 +79,8 @@ def _added_name(constraint: Constraint) -> str:
 #: vectors moved to a relate store of their own (plan D17); and
 #: ``alter:messages:sources`` with ``messages``, which went with
 #: ``conversation_analytics`` when the chat transcripts became files (plan
-#: D50).
+#: D50). The create step ``create:sql_attribute_suggestion`` went with the SQL
+#: attributes (plan revision 6).
 #: The system was unreleased (plan D11), and a database that recorded them
 #: is still current, since :func:`~auto_ontology.dal.schema_version.schema_state`
 #: counts only the steps that are missing; their tables stay there, unused,

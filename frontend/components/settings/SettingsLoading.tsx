@@ -7,11 +7,11 @@ import { SkeletonRows } from '@/common/Skeleton';
 /** Placeholder for a settings form whose stored values have not arrived. */
 export const SettingsLoading = ({ error }: { error: Error | null }) => (
 	<div className="h-full overflow-auto p-6">
-		<div className="mx-auto max-w-xl">
+		<div className="w-full max-w-5xl">
 			{error == null ? (
 				<SkeletonRows rows={3} />
 			) : (
-				<p className="text-sm text-red-600 dark:text-red-300">
+				<p className="text-sm text-destructive-foreground">
 					Failed to load settings: {error.message}
 				</p>
 			)}

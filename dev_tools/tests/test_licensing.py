@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import subprocess
-from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
@@ -45,6 +44,8 @@ EXEMPT_SUFFIXES = {
     ".ttf",
     ".whl",
     ".pdf",
+    ".docx",
+    ".xlsx",
     ".license",
 }
 EXEMPT_NAMES = {
@@ -54,10 +55,7 @@ EXEMPT_NAMES = {
     ".python-version",
     "next-env.d.ts",
 }
-EXEMPT_PREFIXES = ("vendor/", "auto_ontology/server/static/")
-# Written and signed by NVSkills CI (`/nvskills-ci`), which regenerates them
-# without a header. A header added here would break skill.oms.sig.
-EXEMPT_GLOBS = ("skills/*/BENCHMARK.md", "skills/*/skill-card.md")
+EXEMPT_PREFIXES = ("auto_ontology/server/static/",)
 
 
 def _tracked_files() -> list[str]:
@@ -73,7 +71,6 @@ def _needs_header(path: str) -> bool:
         p.suffix.lower() in EXEMPT_SUFFIXES
         or p.name in EXEMPT_NAMES
         or path.startswith(EXEMPT_PREFIXES)
-        or any(fnmatch(path, pattern) for pattern in EXEMPT_GLOBS)
         or (ROOT / f"{path}.license").exists()
     )
 

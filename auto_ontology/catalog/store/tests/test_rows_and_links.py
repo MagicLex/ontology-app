@@ -20,9 +20,7 @@ import uuid
 
 import pytest
 
-from auto_ontology.catalog.constants import Edges, Labels, Props
-from auto_ontology.catalog.model.node import CatalogNode
-from auto_ontology.catalog.store import queries as pg_queries
+from auto_ontology.catalog.constants import Edges, Labels
 from auto_ontology.catalog.store import registry
 from auto_ontology.catalog.store.rows import resolve_id, upsert_row
 from auto_ontology.catalog.store.schemas import (
@@ -43,22 +41,10 @@ def _db_name(ontology: Ontology) -> str:
     return f"t-{uuid.uuid4().hex[:10]}"
 
 
-def _node(label, props, match):
-    return CatalogNode(
-        name=props.get("name", ""), label=label, props=props, match_props=match
-    )
-
-
 def _databases_named(name: str) -> list[dict]:
     """The databases called *name* that hold a schema, the ones
     ``fetch_databases`` lists."""
     return [row for row in fetch_databases() if row["name"] == name]
-
-
-def _statement_links(table_id: str) -> int:
-    """How many statement-to-table links reach *table_id*."""
-    frame = pg_queries.load_sqls_to_tables()
-    return sum(list(tables).count(table_id) for tables in frame["tbls"])
 
 
 # --------------------------------------------------------------------------
@@ -104,25 +90,6 @@ def test_stored_id_survives_a_match_with_a_different_incoming_id(
     assert rows[0]["id"] == original
 
 
-def test_referencing_rows_survive_a_reingest(ontology: Ontology) -> None:
-    """The reason the id is not overwritten, stated as a test."""
-    name = _db_name(ontology)
-    table_id, _ = _column(name, "customer", "customer_id")
-    statement = "SELECT customer_id FROM customer"
-
-    def write_sql_edge():
-        sql_node = _node(
-            Labels.SQL, {"sql_full_query": statement}, {"sql_full_query": statement}
-        )
-        table = _node(Labels.TABLE, {"id": table_id}, {"id": table_id})
-        pg_queries.add_query([(sql_node, table, {Props.SQL_ID: "sql-1"})])
-
-    write_sql_edge()
-    write_sql_edge()
-
-    assert _statement_links(table_id) == 1
-
-
 def test_unknown_properties_are_dropped_not_rejected(ontology: Ontology) -> None:
     """Unknown keys are dropped; refusing them would fail live ingests."""
     name = _db_name(ontology)
@@ -148,9 +115,9 @@ def test_resolve_id_returns_none_for_absent_node(ontology: Ontology) -> None:
 # CONTAINS is a parent column, not a row
 #
 # Exercised through upsert_row's parent_id, which is the primitive the
-# hierarchy writers use. The parent link never reaches add_query:
-# add_schemas_edge_batch and merge_schema_edges write it directly, because it
-# is the one relationship carried by a column rather than a row.
+# hierarchy writers use: add_schemas_edge_batch and merge_schema_edges write
+# it directly, because it is the one relationship carried by a column rather
+# than a row.
 # --------------------------------------------------------------------------
 
 
@@ -237,39 +204,8 @@ def test_full_hierarchy_hangs_together(ontology: Ontology) -> None:
 
 
 # --------------------------------------------------------------------------
-# Real links, in the shape add_query actually receives
+# Links
 # --------------------------------------------------------------------------
-
-
-def test_sql_edge_becomes_a_row(ontology: Ontology) -> None:
-    """``Sql`` → ``Table``: the shape ``sql_parse`` hands to ``add_query``."""
-    name = _db_name(ontology)
-    table_id, _ = _column(name, "customer", "customer_id")
-
-    statement = "SELECT customer_id FROM customer"
-    sql_node = _node(
-        Labels.SQL, {"sql_full_query": statement}, {"sql_full_query": statement}
-    )
-    table = _node(Labels.TABLE, {"id": table_id}, {"id": table_id})
-
-    pg_queries.add_query([(sql_node, table, {Props.SQL_ID: "sql-1"})])
-
-    assert _statement_links(table_id) == 1
-
-
-def test_repeated_sql_link_does_not_duplicate(ontology: Ontology) -> None:
-    name = _db_name(ontology)
-    table_id, _ = _column(name, "customer", "customer_id")
-    statement = "SELECT customer_id FROM customer"
-    sql_node = _node(
-        Labels.SQL, {"sql_full_query": statement}, {"sql_full_query": statement}
-    )
-    table = _node(Labels.TABLE, {"id": table_id}, {"id": table_id})
-    link = (sql_node, table, {Props.SQL_ID: "sql-1"})
-
-    pg_queries.add_query([link, link])
-
-    assert _statement_links(table_id) == 1
 
 
 def test_unknown_link_shape_raises() -> None:

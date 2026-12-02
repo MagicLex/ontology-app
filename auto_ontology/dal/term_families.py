@@ -78,32 +78,13 @@ def fetch_family_candidates(database_name: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _owned_statements(sql_ids: Iterable[str]) -> set[str]:
-    """The statements among *sql_ids* a SqlAttribute or a CustomAnalysis has."""
-    return {
-        row["id"]
-        for row in cypher.read_rows(
-            "UNWIND $rows AS sql_id\n"
-            "MATCH (q:Sql {id: sql_id})\n"
-            "WHERE EXISTS { MATCH (o)-[:HAS_SQL]->(q)"
-            " WHERE o:SqlAttribute OR o:CustomAnalysis }\n"
-            "RETURN q.id AS id",
-            sorted(set(sql_ids)),
-        )
-    }
-
-
 def fetch_family_edges(database_name: str) -> list[dict[str, Any]]:
-    """Data edges between the tables of *database_name*, column to column.
-
-    Declared foreign keys (``origin="fk"``), and joins observed in ingested
-    SQL (``origin="sql"``): a join counts when at least one statement it was
-    seen in is not one a SqlAttribute or a CustomAnalysis has, so SQL this app
-    generated never vouches for a join.
+    """The declared foreign keys between the tables of *database_name*,
+    column to column (``origin="fk"``).
 
     Rows carry ``source_table_id``, ``source_column``, ``target_table_id``,
-    ``target_column`` and ``origin``, each once, foreign keys first. Both ends
-    are in *database_name*.
+    ``target_column`` and ``origin``, each once. Both ends are in
+    *database_name*.
     """
     tables = {
         row["id"]
@@ -127,21 +108,6 @@ def fetch_family_edges(database_name: str) -> list[dict[str, Any]]:
         )
         if row["target_table_id"] in tables
     ]
-    joins = [
-        row
-        for row in cypher.read(
-            f"{_DATABASE_TABLES}"
-            "MATCH (x)-[:CONTAINS]->(c:Column)\n"
-            "MATCH (c)-[j:JOIN]->(o:Column)\n"
-            f"{ends}, j.refs AS refs",
-            database_name=database_name,
-        )
-        if row["target_table_id"] in tables
-    ]
-    owned = _owned_statements(
-        ref.split("|", 1)[0] for row in joins for ref in row["refs"] or []
-    )
-
     found: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def keep(row: Mapping[str, Any], origin: str) -> None:
@@ -164,9 +130,6 @@ def fetch_family_edges(database_name: str) -> list[dict[str, Any]]:
 
     for row in sorted(keys, key=by_ends):
         keep(row, "fk")
-    for row in sorted(joins, key=by_ends):
-        if any(ref.split("|", 1)[0] not in owned for ref in row["refs"] or []):
-            keep(row, "sql")
     return list(found.values())
 
 
@@ -197,14 +160,18 @@ def replace_term_families(
     the number of Terms linked.
 
     Each family is ``(schema_id, prefix, {term_id: base_name})``; one without
-    members is skipped. The delete and the writes are one transaction, so a
-    reader sees the old families or the new ones. Raises
+    members is skipped. Families that are the stored ones are left as they
+    are, ids and provenance included. The delete and the writes are one
+    transaction, so a reader sees the old families or the new ones. Raises
     ``relate.IntegrityError``, writing nothing, when a schema or a Term does
     not exist, two families share a schema and a prefix, or a Term would be in
     two families, as the SQL keys did.
     """
+    wanted = [(s, p, dict(m)) for s, p, m in families if m]
     linked = 0
     with graph_transaction():
+        if _stored_families(database_name) == _comparable(wanted):
+            return sum(len(members) for _, _, members in wanted)
         stale = cypher.read(
             "MATCH (d:Database {name: $database_name})\n"
             "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
@@ -213,9 +180,7 @@ def replace_term_families(
             database_name=database_name,
         )
         cypher.delete_nodes(graph_schema.TERM_FAMILY, [row["id"] for row in stale])
-        for schema_id, prefix, members in families:
-            if not members:
-                continue
+        for schema_id, prefix, members in wanted:
             created = cypher.write(
                 "MATCH (s:Schema {id: $schema_id})\n"
                 f"CREATE (f:{graph_schema.TERM_FAMILY}) SET f = $props SET f += $prov\n"
@@ -251,3 +216,30 @@ def replace_term_families(
                 )
             linked += len(members_rows)
     return linked
+
+
+Comparable = list[tuple[str, str, list[tuple[str, str]]]]
+
+
+def _comparable(families: Iterable[tuple[str, str, Mapping[str, str]]]) -> Comparable:
+    return sorted(
+        (schema_id, prefix, sorted(members.items()))
+        for schema_id, prefix, members in families
+    )
+
+
+def _stored_families(database_name: str) -> Comparable:
+    found: dict[str, tuple[str, str, dict[str, str]]] = {}
+    for row in cypher.read(
+        "MATCH (d:Database {name: $database_name})\n"
+        "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
+        "MATCH (s)-[:CONTAINS]->(f:TermFamily)\n"
+        "OPTIONAL MATCH (t:Term)-[m:MEMBER_OF]->(f)\n"
+        "RETURN f.id AS id, s.id AS schema_id, f.prefix AS prefix,\n"
+        "  t.id AS term_id, m.base_name AS base_name",
+        database_name=database_name,
+    ):
+        family = found.setdefault(row["id"], (row["schema_id"], row["prefix"], {}))
+        if row["term_id"] is not None:
+            family[2][row["term_id"]] = row["base_name"]
+    return _comparable(found.values())

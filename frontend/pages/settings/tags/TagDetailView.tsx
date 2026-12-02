@@ -28,7 +28,6 @@ const TYPE_LABELS: Record<TagItemType, string> = {
 	[TagItemType.Table]: 'Table',
 	[TagItemType.Column]: 'Column',
 	[TagItemType.ColumnAttribute]: 'Column Attribute',
-	[TagItemType.SqlAttribute]: 'SQL Attribute',
 };
 
 // The same icon each kind is drawn with in global search — see
@@ -39,7 +38,6 @@ const TYPE_ICONS: Record<TagItemType, IconName> = {
 	[TagItemType.Table]: IconName.Table,
 	[TagItemType.Column]: IconName.Column,
 	[TagItemType.ColumnAttribute]: IconName.Key,
-	[TagItemType.SqlAttribute]: IconName.CodeBracket,
 };
 
 /**
@@ -64,13 +62,8 @@ const TaggedByCell = ({ item }: { item: TagItem }) => {
 	if (item.rule != null) {
 		return (
 			<span className="flex min-w-0 items-center gap-1.5" title={item.rule.name}>
-				<Icon
-					name={IconName.Lightning}
-					className="h-3.5 w-3.5 shrink-0 text-body dark:text-zinc-300"
-				/>
-				<span className="min-w-0 truncate text-body dark:text-zinc-300">
-					{item.rule.name}
-				</span>
+				<Icon name={IconName.Lightning} className="h-3.5 w-3.5 shrink-0 text-foreground" />
+				<span className="min-w-0 truncate text-foreground">{item.rule.name}</span>
 			</span>
 		);
 	}
@@ -83,11 +76,11 @@ const TaggedByCell = ({ item }: { item: TagItem }) => {
 		<span className="flex min-w-0 items-center gap-2" title={label}>
 			<span
 				aria-hidden="true"
-				className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${known ? 'bg-accent text-white' : 'bg-zinc-200 text-secondary dark:bg-zinc-700 dark:text-zinc-400'}`}
+				className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${known ? 'bg-primary text-primary-foreground' : 'bg-accent text-muted-foreground'}`}
 			>
 				{label.charAt(0).toUpperCase()}
 			</span>
-			<span className="min-w-0 truncate text-body dark:text-zinc-300">{label}</span>
+			<span className="min-w-0 truncate text-foreground">{label}</span>
 		</span>
 	);
 };
@@ -102,11 +95,9 @@ const COLUMNS: TableColumn<TagItem>[] = [
 			<span className="flex min-w-0 items-center gap-2">
 				<Icon
 					name={TYPE_ICONS[item.type]}
-					className="h-4 w-4 shrink-0 text-secondary dark:text-zinc-500"
+					className="h-4 w-4 shrink-0 text-muted-foreground"
 				/>
-				<span className="min-w-0 truncate text-heading dark:text-zinc-200">
-					{item.name}
-				</span>
+				<span className="min-w-0 truncate text-foreground">{item.name}</span>
 			</span>
 		),
 	},
@@ -115,7 +106,7 @@ const COLUMNS: TableColumn<TagItem>[] = [
 		header: 'Type',
 		width: 'w-44',
 		nowrap: true,
-		className: 'text-body dark:text-zinc-400',
+		className: 'text-foreground',
 		cell: (item) => TYPE_LABELS[item.type],
 	},
 	{
@@ -123,7 +114,7 @@ const COLUMNS: TableColumn<TagItem>[] = [
 		header: 'Location',
 		truncate: true,
 		title: (item) => item.path ?? '',
-		className: 'text-body dark:text-zinc-400',
+		className: 'text-foreground',
 		// Only a term has no location: it is a glossary entry, not a catalog object.
 		cell: (item) => item.path ?? '—',
 	},
@@ -139,7 +130,7 @@ const COLUMNS: TableColumn<TagItem>[] = [
 		header: 'Tagged',
 		width: 'w-32',
 		nowrap: true,
-		className: 'text-secondary dark:text-zinc-400',
+		className: 'text-muted-foreground',
 		cell: (item) => formatDate(item.tagged),
 	},
 ];
@@ -252,26 +243,23 @@ export const TagDetailView = ({ tagId }: TagDetailViewProps) => {
 			// keeps the rows already loaded and gets its own retry control.
 			error={items.length > 0 ? itemsError : null}
 		>
-			<div className="w-full space-y-5">
+			<div className="w-full max-w-5xl space-y-5">
 				<div className="flex items-center gap-2">
-					<Icon
-						name={IconName.Tag}
-						className="h-5 w-5 shrink-0 text-body dark:text-zinc-300"
-					/>
+					<Icon name={IconName.Tag} className="h-5 w-5 shrink-0 text-foreground" />
 					{tag == null ? (
 						<SkeletonBlock className="h-5 w-48" />
 					) : (
 						<>
-							<h1 className="min-w-0 truncate text-base font-semibold text-heading dark:text-zinc-100">
+							<h2 className="min-w-0 truncate text-base font-semibold text-foreground">
 								{tag.name}
-							</h1>
+							</h2>
 							{/* How many objects carry the tag, which a scrolled list
 							    cannot say by its length: what is on screen is as far
 							    as the reader has got, not how far there is to go.
 							    Withheld until a page has landed, since a list that
 							    failed to load has no count rather than a count of
 							    none. */}
-							<span className="ml-auto shrink-0 text-xs text-secondary dark:text-zinc-400">
+							<span className="ml-auto shrink-0 text-xs text-muted-foreground">
 								{itemsLoading || itemsError != null ? null : `${total} tagged · `}
 								Created {formatDate(tag.created)}
 							</span>
@@ -280,7 +268,7 @@ export const TagDetailView = ({ tagId }: TagDetailViewProps) => {
 				</div>
 
 				{!itemsLoading && itemsError != null && items.length === 0 ? (
-					<div className="rounded-lg border border-red-200/90 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+					<div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive-foreground">
 						{itemsError}
 					</div>
 				) : null}
@@ -297,7 +285,7 @@ export const TagDetailView = ({ tagId }: TagDetailViewProps) => {
 						rows={items}
 						rowKey={(item) => `${item.type}:${item.id}`}
 						onRowClick={handleRowClick}
-						containerClassName="rounded-lg border border-zinc-200/90 bg-white/90 shadow-sm ring-1 ring-zinc-950/[0.04] dark:border-zinc-700/90 dark:bg-zinc-950/50 dark:ring-white/[0.06]"
+						containerClassName="rounded-lg border border-border bg-card"
 					/>
 				) : null}
 
@@ -306,8 +294,8 @@ export const TagDetailView = ({ tagId }: TagDetailViewProps) => {
 						variant={EmptyStateVariant.Inline}
 						icon={IconName.Tag}
 						title="Nothing is tagged with this tag"
-						description="Terms, tables, columns, column attributes and SQL attributes carrying this tag will be listed here."
-						className="rounded-lg border border-dashed border-zinc-300/90 bg-white/70 dark:border-zinc-600 dark:bg-zinc-900/30"
+						description="Terms, tables, columns and column attributes carrying this tag will be listed here."
+						className="rounded-lg border border-dashed border-input bg-card/70"
 					/>
 				) : null}
 			</div>

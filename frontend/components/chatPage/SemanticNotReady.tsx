@@ -11,12 +11,8 @@ import { EmptyStateVariant } from '@/enums/emptyState';
 export const SemanticNotReady = () => (
 	<EmptyState
 		variant={EmptyStateVariant.Welcome}
-		illustration={
-			<div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15">
-				<Icon name={IconName.Logo} className="h-6 w-6 text-accent" />
-			</div>
-		}
-		title="Semantic Layer Not Ready"
-		description="The semantic layer hasn't been created yet, so I can't answer questions."
+		illustration={<Icon name={IconName.Logo} className="size-8 text-primary" aria-hidden />}
+		title="The semantic layer is not ready"
+		description="It has not been created yet, so the chat cannot answer questions. A Data owner compiles it under Settings, Semantic compilation."
 	/>
 );

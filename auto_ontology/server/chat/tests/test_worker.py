@@ -6,7 +6,7 @@
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,9 +54,21 @@ class _Phase:
         return self.outcome
 
 
+class _Chat:
+    """The semantic chat: records the question it is handed and answers with
+    ``events``, which may raise."""
+
+    def __init__(self, events: Callable[[], Iterator[dict[str, Any]]]) -> None:
+        self.asked: list[Any] = []
+        self._events = events
+
+    def stream(self, question: Any) -> Iterator[dict[str, Any]]:
+        self.asked.append(question)
+        return self._events()
+
+
 def _run_loop(
     monkeypatch: MonkeyPatch,
-    connector_batches: list[list[str]],
     *,
     evidence: str | None = None,
     phase: _Phase | None = None,
@@ -64,20 +76,18 @@ def _run_loop(
     out_q: "_FakeQueue | None" = None,
     pinned: "worker_module.Pinned | None" = None,
     acronyms: Callable[[], list[dict[str, str]]] | None = lambda: [],
-    connectors: Callable[[], list[Any]] | None = None,
-) -> dict:
-    """Drive one ASK through ``_worker_loop`` and return the agent payload it built.
+    configured: Callable[[], Any] | None = None,
+    events: Callable[[], Iterator[dict[str, Any]]] = lambda: iter(()),
+    custom_prompts: str = "",
+) -> Any:
+    """Drive one ASK through ``_worker_loop`` and return the question the
+    chat was handed, ``None`` when it was not asked.
 
-    ``connector_batches`` is what successive ``get_connectors()`` calls return, so a
-    worker that booted before the store was reachable can be simulated with ``[[], [...]]``.
-    ``connectors`` replaces ``get_connectors`` instead. ``acronyms`` replaces
-    ``fetch_acronyms``; ``None`` keeps it.
+    ``configured`` replaces the chat's factory; ``acronyms`` replaces
+    ``fetch_acronyms``, and ``None`` keeps it.
     """
-    # Importing the agent module builds LLM clients at import time and lets an
-    # EnvironmentError escape when no key is configured. Stub the factories before that
-    # import is triggered below; the clients are never used, since stream_agent_response
-    # is replaced too. (Patching the env instead is not enough — model config resolution
-    # is cached, so an earlier import in the same session wins.)
+    # The worker builds LLM clients at its init and lets an EnvironmentError
+    # escape when no key is configured. Stub the factories first.
     monkeypatch.setattr(
         "auto_ontology.utils.llm_invoke.get_llm_client", lambda *a, **k: None
     )
@@ -85,23 +95,9 @@ def _run_loop(
         "auto_ontology.utils.llm_invoke.get_non_reasoning_llm_client",
         lambda *a, **k: None,
     )
-
-    remaining = list(connector_batches)
-
-    def fake_get_connectors() -> list[str]:
-        return remaining.pop(0) if remaining else []
-
-    captured: dict = {}
-
-    def fake_stream(payload: dict) -> Any:
-        captured.update(payload)
-        return iter(())
-
+    chat = _Chat(events)
     monkeypatch.setattr(
-        "auto_ontology.connectors.get_connectors", connectors or fake_get_connectors
-    )
-    monkeypatch.setattr(
-        "auto_ontology.utils.get_data_objects_retriever", lambda: "data"
+        "auto_ontology.retrieval.semantic_chat.configured", configured or (lambda: chat)
     )
     monkeypatch.setattr(
         "auto_ontology.utils.get_semantic_objects_retriever", lambda: "semantic"
@@ -111,64 +107,54 @@ def _run_loop(
             "auto_ontology.server.chat.settings_dal.fetch_acronyms", acronyms
         )
     monkeypatch.setattr(
-        "auto_ontology.server.chat.settings_dal.fetch_custom_prompts", lambda: ""
+        "auto_ontology.server.chat.settings_dal.fetch_custom_prompts",
+        lambda: custom_prompts,
     )
     monkeypatch.setattr(
-        "auto_ontology.retrieval.text_to_sql.main.stream_agent_response", fake_stream
+        "auto_ontology.dal.metrics.semantic_mirror_state",
+        lambda: {"digest": None, "build_id": None},
     )
-
     monkeypatch.setattr(
         "auto_ontology.server.chat.entity_phase.configured",
         lambda: phase or _Phase(Outcome()),
     )
 
     in_q = _FakeQueue(
-        [(worker_module._MSG_ASK, ("q", None, None, [], evidence, read_personal))]
+        [
+            (
+                worker_module._MSG_ASK,
+                ("q", [], evidence, read_personal, "meb10000", "c0nversation"),
+            )
+        ]
     )
     worker_module._worker_loop(in_q, out_q or _FakeQueue(), pinned)
-    return captured
+    return chat.asked[0] if chat.asked else None
 
 
-def test_worker_reresolves_connectors_before_building_the_payload(
+def test_the_worker_hands_the_chat_the_question_and_who_asked_where(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    """A worker that booted with no connections must heal on the next question.
+    asked = _run_loop(monkeypatch)
 
-    Regression: the payload was built from a reference captured *before* the lazy
-    re-resolve, so rebinding the local did not reach it and every question kept
-    failing with "missing required 'connectors'" until the pod restarted.
-    """
-    payload = _run_loop(monkeypatch, connector_batches=[[], ["healed-connector"]])
-
-    assert payload["connectors"] == ["healed-connector"]
-
-
-def test_worker_reuses_the_boot_connectors_when_they_are_present(
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """The healthy path must not re-resolve — that would query the store per question."""
-    payload = _run_loop(monkeypatch, connector_batches=[["boot-connector"]])
-
-    assert payload["connectors"] == ["boot-connector"]
-    assert payload["question"] == "q"
-    assert payload["evidence"] == ""
+    assert (asked.question, asked.processing_question, asked.evidence) == (
+        "q",
+        "q",
+        "",
+    )
+    assert (asked.asker, asked.conversation_id) == ("meb10000", "c0nversation")
 
 
 def test_worker_forwards_evidence_without_changing_question(
     monkeypatch: MonkeyPatch,
 ) -> None:
-    payload = _run_loop(
-        monkeypatch,
-        connector_batches=[["boot-connector"]],
-        evidence="status means accounts.status",
-    )
+    asked = _run_loop(monkeypatch, evidence="status means accounts.status")
 
-    assert payload["question"] == "q"
-    assert payload["processing_question"] == "q"
-    assert payload["evidence"] == "status means accounts.status"
+    assert asked.question == "q"
+    assert asked.processing_question == "q"
+    assert asked.evidence == "status means accounts.status"
 
 
-def test_the_entities_the_question_names_reach_the_agent_and_the_record(
+def test_the_entities_the_question_names_reach_the_chat_and_the_record(
     monkeypatch: MonkeyPatch,
 ) -> None:
     anchor = {
@@ -183,34 +169,51 @@ def test_the_entities_the_question_names_reach_the_agent_and_the_record(
         Outcome(anchors=[anchor], resolutions=[{"mention": "IBM"}], skipped=None)
     )
     out_q = _FakeQueue()
-    connector = type("Connector", (), {"database_name": "crm"})()
 
-    payload = _run_loop(
-        monkeypatch,
-        connector_batches=[[connector]],
-        phase=phase,
-        read_personal=True,
-        out_q=out_q,
-    )
+    asked = _run_loop(monkeypatch, phase=phase, read_personal=True, out_q=out_q)
 
-    assert payload["value_anchors"] == [anchor]
-    # The standalone question, the member's right, and the only database.
-    assert phase.calls == [("q", True, "crm")]
+    assert list(asked.anchors) == [anchor]
+    # The standalone question and the member's right; one semantic project,
+    # so no database narrows the lookup.
+    assert phase.calls == [("q", True, None)]
     assert (
         worker_module._TAG_EVENT,
         {
             "type": worker_module.SOURCES_EVENT,
             "entity_resolutions": [{"mention": "IBM"}],
             "entity_resolution_skipped": None,
-            "connections": {},
         },
     ) in out_q.puts
 
 
 def test_a_question_naming_no_entity_gets_no_anchors(monkeypatch: MonkeyPatch) -> None:
-    payload = _run_loop(monkeypatch, connector_batches=[["a", "b"]])
+    asked = _run_loop(monkeypatch)
 
-    assert "value_anchors" not in payload
+    assert list(asked.anchors) == []
+
+
+def test_the_chat_events_reach_the_queue(monkeypatch: MonkeyPatch) -> None:
+    out_q = _FakeQueue()
+    result = {"type": "result", "answer": {"response": "14"}}
+
+    _run_loop(monkeypatch, out_q=out_q, events=lambda: iter([result]))
+
+    assert (worker_module._TAG_EVENT, result) in out_q.puts
+
+
+def test_the_custom_prompts_and_acronyms_are_one_section_of_the_question(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    asked = _run_loop(
+        monkeypatch,
+        acronyms=lambda: [{"name": "ARR", "description": "annual recurring revenue"}],
+        custom_prompts="Fiscal years start in July.",
+    )
+
+    assert (
+        "ORGANIZATION INSTRUCTIONS\nFiscal years start in July." in asked.instructions
+    )
+    assert "- ARR: annual recurring revenue" in asked.instructions
 
 
 # --------------------------------------------------------------------------
@@ -230,48 +233,43 @@ def test_a_pinned_worker_reads_its_generation_after_a_newer_one_is_served(
             acronyms.create_acronym("MRR", "monthly recurring revenue")
         assert app_graph.service.head != first.head
 
-        payload = _run_loop(
+        asked = _run_loop(
             monkeypatch,
-            connector_batches=[["boot-connector"]],
             pinned=worker_module.Pinned(str(first.path), first.head.id),
             acronyms=None,
         )
 
-    assert payload["acronyms"] == [
-        {"name": "ARR", "description": "annual recurring revenue"}
-    ]
+    assert "- ARR: annual recurring revenue" in asked.instructions
+    assert "MRR" not in asked.instructions
 
 
-def test_the_worker_names_the_data_sources_of_its_own_generation(
-    monkeypatch: MonkeyPatch, app_graph: AppGraph
+def test_a_pinned_worker_embeds_with_the_apps_model_over_its_socket(
+    app_graph: AppGraph,
 ) -> None:
-    from auto_ontology.dal import connections
+    from auto_ontology.hopsworks import embedding_cpu
+    from auto_ontology.vectors.remote import VectorsServer
+    from auto_ontology.vectors.tests.support import SPACE
 
-    with app_graph.seed("first"):
-        connections.insert_connection(
-            connection={"data_source": "pagila_before"}, database_name="pagila"
-        )
-    out_q = _FakeQueue()
-    with app_graph.service.reading() as first:
-        # The source moves to another data source while the question runs.
-        with app_graph.seed("second"):
-            connections.insert_connection(
-                connection={"data_source": "pagila_after"}, database_name="pagila"
-            )
-        _run_loop(
-            monkeypatch,
-            connector_batches=[["boot-connector"]],
-            pinned=worker_module.Pinned(str(first.path), first.head.id),
-            out_q=out_q,
-        )
+    asked: list[tuple[list[str], str]] = []
 
-    [sources] = [
-        value
-        for tag, value in out_q.puts
-        if tag == worker_module._TAG_EVENT
-        and value["type"] == worker_module.SOURCES_EVENT
-    ]
-    assert sources["connections"] == {"pagila": "pagila_before"}
+    def embed(texts: list[str], input_type: str, *, timeout: float) -> list:
+        asked.append((texts, input_type))
+        return [[1.0, 0.0] for _ in texts]
+
+    server = VectorsServer(None, SPACE, embed=embed)
+    address = server.start()
+    try:
+        with app_graph.service.reading() as served:
+            pinned = worker_module.Pinned(str(served.path), served.head.id, address)
+            with worker_module._graph_of(pinned):
+                vectors = embedding_cpu.encode(["how many?"], "query", timeout=5)
+            with pytest.raises(embedding_cpu.EmbeddingModelError):
+                embedding_cpu.encode(["after"], "query", timeout=5)
+    finally:
+        server.stop()
+
+    assert vectors == [[1.0, 0.0]]
+    assert asked == [(["how many?"], "query")]
 
 
 class _Refusing:
@@ -295,18 +293,13 @@ def test_a_refusal_swallowed_at_init_fails_the_worker_instead_of_starting_it(
     monkeypatch.setattr(context, "refusals", refusing.refusals)
     out_q = _FakeQueue()
 
-    def no_connectors_after_a_refusal() -> list[str]:
+    def a_chat_after_a_refusal() -> Any:
         refusing.refuse()
-        return []
+        return _Chat(lambda: iter(()))
 
-    payload = _run_loop(
-        monkeypatch,
-        connector_batches=[],
-        out_q=out_q,
-        connectors=no_connectors_after_a_refusal,
-    )
+    asked = _run_loop(monkeypatch, out_q=out_q, configured=a_chat_after_a_refusal)
 
-    assert payload == {}
+    assert asked is None
     [(error, message), done] = out_q.puts
     assert (error, done) == (worker_module._TAG_ERROR, (worker_module._TAG_DONE, None))
     assert message.startswith("Worker init failed: the chat worker's graph refused 1")
@@ -323,12 +316,27 @@ def test_a_refusal_swallowed_in_a_question_fails_it_instead_of_answering(
         refusing.refuse()
         return []
 
-    _run_loop(
-        monkeypatch,
-        connector_batches=[["boot-connector"]],
-        out_q=out_q,
-        acronyms=no_acronyms_after_a_refusal,
-    )
+    _run_loop(monkeypatch, out_q=out_q, acronyms=no_acronyms_after_a_refusal)
+
+    tags = [put[0] for put in out_q.puts]
+    assert tags == [
+        worker_module._TAG_READY,
+        worker_module._TAG_ERROR,
+        worker_module._TAG_DONE,
+    ]
+    assert "refused 1 call(s) with no graph bound" in out_q.puts[1][1]
+
+
+def test_a_question_whose_chat_meets_no_graph_fails_instead_of_answering(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    def unbound() -> Iterator[dict[str, Any]]:
+        raise GraphNotBoundError("no graph is bound here")
+        yield {}
+
+    out_q = _FakeQueue()
+
+    _run_loop(monkeypatch, out_q=out_q, events=unbound)
 
     tags = [put[0] for put in out_q.puts]
     assert tags == [
@@ -337,30 +345,7 @@ def test_a_refusal_swallowed_in_a_question_fails_it_instead_of_answering(
         worker_module._TAG_ERROR,
         worker_module._TAG_DONE,
     ]
-    assert "refused 1 call(s) with no graph bound" in out_q.puts[2][1]
-
-
-def test_a_question_whose_sources_meet_no_graph_fails_instead_of_answering(
-    monkeypatch: MonkeyPatch,
-) -> None:
-    def unbound() -> list[dict[str, Any]]:
-        raise GraphNotBoundError("no graph is bound here")
-
-    monkeypatch.setattr("auto_ontology.dal.connections.list_connections", unbound)
-    out_q = _FakeQueue()
-
-    payload = _run_loop(
-        monkeypatch, connector_batches=[["boot-connector"]], out_q=out_q
-    )
-
-    assert payload == {}
-    tags = [put[0] for put in out_q.puts]
-    assert tags == [
-        worker_module._TAG_READY,
-        worker_module._TAG_ERROR,
-        worker_module._TAG_DONE,
-    ]
-    assert out_q.puts[1][1] == "no graph is bound here"
+    assert out_q.puts[2][1] == "no graph is bound here"
 
 
 def test_acronyms_are_not_taken_as_none_when_no_graph_is_bound(

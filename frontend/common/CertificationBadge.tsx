@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Icon, IconName } from '@/common/icons';
+import { badgeClass } from '@/common/Badge';
+import { BadgeVariant } from '@/enums/badge';
 import { CertificationStatus } from '@/enums/certification';
 
 /** Status text the badge shows, which a control wrapping one names itself with. */
@@ -12,19 +14,16 @@ export const CERTIFICATION_LABEL: Record<CertificationStatus, string> = {
 	[CertificationStatus.Certified]: 'Certified',
 };
 
-const PILL_CLASS: Record<CertificationStatus, string> = {
-	[CertificationStatus.Certified]:
-		'border-accent/40 bg-accent/10 text-accent-deep dark:border-accent/30 dark:bg-accent/15 dark:text-accent-soft',
-	[CertificationStatus.Partial]:
-		'border-amber-300/60 bg-amber-100 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300',
-	[CertificationStatus.Pending]:
-		'border-zinc-200 bg-zinc-100 text-secondary dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400',
+const VARIANT: Record<CertificationStatus, BadgeVariant> = {
+	[CertificationStatus.Certified]: BadgeVariant.Success,
+	[CertificationStatus.Partial]: BadgeVariant.Notice,
+	[CertificationStatus.Pending]: BadgeVariant.Secondary,
 };
 
 const ICON_CLASS: Record<CertificationStatus, string> = {
-	[CertificationStatus.Certified]: 'text-accent',
-	[CertificationStatus.Partial]: 'text-amber-500',
-	[CertificationStatus.Pending]: 'text-secondary dark:text-zinc-500',
+	[CertificationStatus.Certified]: 'text-primary',
+	[CertificationStatus.Partial]: 'text-warning',
+	[CertificationStatus.Pending]: 'text-muted-foreground',
 };
 
 export type CertificationBadgeProps = {
@@ -74,7 +73,7 @@ export const CertificationBadge = ({
 				// mouse, which on its own the badge answers by taking focus to
 				// reveal its tooltip.
 				tabIndex={focusable ? 0 : undefined}
-				className={`group relative inline-flex shrink-0 rounded outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${className}`}
+				className={`group relative inline-flex shrink-0 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${className}`}
 			>
 				<Icon
 					name={IconName.Certification}
@@ -83,7 +82,7 @@ export const CertificationBadge = ({
 				/>
 				<span
 					aria-hidden
-					className="pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-body opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+					className="pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 -translate-x-1/2 rounded-md bg-foreground px-3 py-1.5 text-xs whitespace-nowrap text-background opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
 				>
 					{title}
 				</span>
@@ -92,11 +91,8 @@ export const CertificationBadge = ({
 	}
 
 	return (
-		<span
-			title={title}
-			className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium ${PILL_CLASS[status]} ${className}`}
-		>
-			<Icon name={IconName.Certification} className="h-3.5 w-3.5" />
+		<span title={title} className={`${badgeClass(VARIANT[status])} ${className}`}>
+			<Icon name={IconName.Certification} />
 			{title}
 		</span>
 	);

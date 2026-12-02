@@ -191,8 +191,8 @@ def refresh(
     what its stale vector's text says.
 
     Only the objects listed are rendered. A write that changes what another
-    object's document reads (a Term's name or synonyms its attributes and
-    SqlAttributes show, a column's description its table shows) lists that
+    object's document reads (a Term's name or synonyms its attributes show,
+    a column's description its table shows) lists that
     object too; what it misses a search drops as stale until the next
     :func:`reconcile`.
 

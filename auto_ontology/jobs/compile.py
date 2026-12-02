@@ -12,24 +12,35 @@ compiled databases that name entities
 pass is recorded in ``semantic_compilation_history`` as it goes: its stage, and
 the tables done of the database compiling. A pass is skipped
 while semantic compilation is switched off in Settings, unless ``--force``.
-After the pass, every database that compiled is published to the Hopsworks
-semantic layer (:func:`auto_ontology.hopsworks.semantic_publish.publish_compiled`)
-with the questions the ontology suggests for it as saved queries, which logs
-what it did and never changes the job's outcome. Then the pass's outcome is
-recorded, and the entities of the certified entity columns are resolved
-(:func:`auto_ontology.jobs.resolve.run_after_compile`), which never changes the
-outcome either. The exit code is non-zero when any database failed.
+After the pass, the system's semantic project is generated from the graph
+and published to the Hopsworks semantic layer
+(:func:`auto_ontology.hopsworks.semantic_publish.publish_compiled`, plan D40)
+with the questions the ontology suggests as saved queries, and the graph
+mirrors the build it serves
+(:func:`auto_ontology.hopsworks.semantic_publish.mirror_served`, plan D41);
+both log what they did and never change the job's outcome. Then the
+descriptions of the compiled feature groups and their features are written
+from the graph where they are empty or the app's own
+(:func:`auto_ontology.hopsworks.descriptions.write_back`), the pass's
+outcome is recorded, and the entities of the certified entity columns are
+resolved (:func:`auto_ontology.jobs.resolve.run_after_compile`), neither of
+which changes the outcome either. The exit code is non-zero when any
+database failed. The descriptions compile writes are in the system's
+language (:func:`written_language`).
 
 The job publishes the graph (:mod:`.runtime`) after each database that
-compiled, after the vectors, tagging and entity columns, and after the
-suggested questions; a database that fails is discarded, and the recorded
-outcome names the last generation published.
+compiled, after the vectors, tagging and entity columns, after the
+suggested questions and after the descriptions written back, each only
+when it changed the graph or the vectors
+(:func:`~auto_ontology.jobs.runtime.publish_changes`), and after the mirror
+when it wrote anything; a database that fails is discarded, and the
+recorded outcome names the last generation published.
 
-``--publish-only`` compiles nothing and suggests nothing: it publishes every
-database that has suggested questions again, with the ones members have not
+``--publish-only`` compiles nothing and suggests nothing: it publishes the
+semantic project again with the suggested questions members have not
 rejected, which is how a certify or a reject in the app reaches the semantic
-layer. It runs whether or not compilation is switched off, and writes nothing
-to the graph.
+layer. It runs whether or not compilation is switched off, and publishes
+nothing to the graph.
 """
 
 from __future__ import annotations
@@ -40,7 +51,9 @@ import time
 from dataclasses import dataclass, field
 
 from auto_ontology.dal.custom_analyses import list_suggestions
-from auto_ontology.hopsworks.semantic_publish import publish_compiled
+from auto_ontology.documents import language
+from auto_ontology.hopsworks.descriptions import write_back
+from auto_ontology.hopsworks.semantic_publish import mirror_served, publish_compiled
 from auto_ontology.hopsworks.semantic_suggest import Suggester
 from auto_ontology.ingestion_service.config import is_semantic_compilation_enabled
 from auto_ontology.ingestion_service.history import (
@@ -60,6 +73,7 @@ from auto_ontology.jobs.runtime import (
     UNPUBLISHED,
     Run,
     pipeline,
+    publish_changes,
 )
 from auto_ontology.semantic.compile import run_semantic_compilation
 from auto_ontology.semantic.entity_columns import (
@@ -67,6 +81,7 @@ from auto_ontology.semantic.entity_columns import (
     propose_entity_columns,
     remember_answered,
 )
+from auto_ontology.store import changes
 from auto_ontology.vectors import bound as bound_vectors
 
 logger = logging.getLogger(__name__)
@@ -93,7 +108,7 @@ def compile_pass(run: Run = UNPUBLISHED, *, publish_each: bool = True) -> Pass:
 
     With ``publish_each``, ``run`` publishes each database that compiles,
     discards each one that fails, and publishes the stages after the
-    databases. Without it the pass publishes nothing, for a caller that
+    databases, each when it changed the graph or the vectors. Without it the pass publishes nothing, for a caller that
     publishes the whole pass or none of it and then calls
     :func:`remember_answered` with the pass's ``proposals``; in a run that
     publishes, the pass then stops at the first database that fails, since
@@ -115,6 +130,7 @@ def compile_pass(run: Run = UNPUBLISHED, *, publish_each: bool = True) -> Pass:
                 f"compiling {database_name} (database {index + 1} of {len(databases)})"
             )
             record_progress(result.run_id, stage)
+            start = changes.mark()
             try:
                 tables = run_semantic_compilation(
                     database_name, on_progress=TableProgress(result.run_id, stage)
@@ -130,7 +146,8 @@ def compile_pass(run: Run = UNPUBLISHED, *, publish_each: bool = True) -> Pass:
             logger.info("Compiled %d table(s) of %s", tables, database_name)
             result.compiled.append(database_name)
             if publish_each:
-                run.publish(f"the semantic layer of {database_name}")
+                publish_changes(run, f"the semantic layer of {database_name}", start)
+        start = changes.mark()
         record_progress(result.run_id, "reconciling vectors")
         vectors = bound_vectors.reconcile()
         if vectors is not None and vectors.failed:
@@ -141,7 +158,7 @@ def compile_pass(run: Run = UNPUBLISHED, *, publish_each: bool = True) -> Pass:
         record_progress(result.run_id, "proposing entity columns")
         result.proposals = propose_entity_columns(result.compiled)
         if publish_each:
-            run.publish("the vectors, tagging and entity columns")
+            publish_changes(run, "the vectors, tagging and entity columns", start)
             remember_answered(result.proposals)
     except BaseException:
         record_run_finish(result.run_id, RUN_FAILED)
@@ -176,6 +193,14 @@ def suggested_databases() -> list[str]:
     )
 
 
+def written_language() -> str | None:
+    """The language compile writes descriptions in: the system's
+    (:func:`auto_ontology.documents.language.system_language`)."""
+    from auto_ontology.hopsworks.config import load
+
+    return language.system_language(load().language)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="compile")
     parser.add_argument(
@@ -187,7 +212,10 @@ def main(argv: list[str]) -> int:
         help="publish the suggested questions again, without compiling",
     )
     args = parser.parse_args(argv)
-    with pipeline("compile", JOB_LEASE_WAIT_SECONDS) as run:
+    with (
+        language.writing(written_language()),
+        pipeline("compile", JOB_LEASE_WAIT_SECONDS) as run,
+    ):
         if args.publish_only:
             publish_compiled(suggested_databases(), suggester=Suggester(generate=False))
             succeeded = True
@@ -197,9 +225,15 @@ def main(argv: list[str]) -> int:
         else:
             result = compile_pass(run)
             try:
-                publish_compiled(result.compiled, suggester=Suggester())
-                if result.compiled:
-                    run.publish("the suggested questions")
+                start = changes.mark()
+                project = publish_compiled(result.compiled, suggester=Suggester())
+                publish_changes(run, "the suggested questions", start)
+                if project is not None and mirror_served(project):
+                    run.publish("the mirror of the served build")
+                start = changes.mark()
+                for database_name in result.compiled:
+                    write_back(database_name)
+                publish_changes(run, "the descriptions written to Hopsworks", start)
             except BaseException:
                 record_run_finish(result.run_id, RUN_FAILED)
                 raise

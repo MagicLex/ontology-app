@@ -2,17 +2,11 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The seven `datasources` functions that reach the semantic tier.
+"""The `datasources` functions that reach the semantic tier.
 
 These need terms and attributes to join to, so they get a hand-built fixture
 rather than the Pagila ingest: a catalog with exactly the
 semantic shapes that make each join distinguishable from a wrong one.
-
-Pagila is not enough on its own for the case that matters most.
-``fetch_bridge_table_candidates`` returns **nothing** on Pagila — its junction
-tables (``film_actor``, ``film_category``) each carry a ``last_update`` column,
-so no table has an FK on every column -- the query returns nothing, which tells
-you nothing about whether it works. Hence the hand-built bridge fixture below.
 
 The fixture is built through the public writers
 (:mod:`auto_ontology.dal.tests.builders`), so it runs on both stores.
@@ -22,23 +16,17 @@ from __future__ import annotations
 
 import pytest
 
-from auto_ontology.catalog.store.db import delete_columns_batch
 from auto_ontology.dal import attributes as a
 from auto_ontology.dal import datasources as d
 from auto_ontology.dal.tags import TARGET_COLUMN, TARGET_TABLE
 from auto_ontology.dal.tests.builders import Ontology
-from auto_ontology.semantic.constants import (
-    SQL_ATTR_SOURCE_BRIDGE,
-    SQL_ATTR_SOURCE_MANUAL,
-)
 
 
 class World:
     """A tiny catalog, built so each join has something to get wrong.
 
     ``orders`` and ``customers`` are ordinary tables. ``order_tag`` is a pure
-    junction: two columns, both foreign keys, nothing else — the shape
-    ``fetch_bridge_table_candidates`` is looking for.
+    junction: two columns, both foreign keys, nothing else.
     """
 
     def __init__(self, ontology: Ontology) -> None:
@@ -150,16 +138,6 @@ def test_tables_for_schema_counts_columns_and_terms(world) -> None:
     assert rows["customers"]["columns_count"] == 2
     assert rows["orders"]["terms_count"] == 0
     assert rows["orders"]["columns_count"] == 3
-
-
-def test_tables_for_schema_counts_sql(world) -> None:
-    world.ontology.statement(
-        f"SELECT 1 -- {world.prefix}", tables=[world.tables["orders"]]
-    )
-
-    rows = _by_name(d.fetch_tables_for_schema(world.schema))
-    assert rows["orders"]["sql_count"] == 1
-    assert rows["customers"]["sql_count"] == 0
 
 
 def test_tables_for_schema_uses_the_description_fallback(world) -> None:
@@ -475,7 +453,7 @@ def test_column_descriptions_never_replace_a_certified_one(world: World) -> None
 
 
 # --------------------------------------------------------------------------
-# fetch_bridge_table_candidates
+# mark_table_as_junction
 # --------------------------------------------------------------------------
 
 
@@ -491,138 +469,3 @@ def test_mark_table_as_junction_is_idempotent_and_promote_only(world) -> None:
 
     junctions, _ = a.find_connected_junction_tables(ends)
     assert junctions == [{"id": table_id, "name": "order_tag"}]
-
-
-def test_a_pure_junction_table_is_a_candidate(world) -> None:
-    rows = d.fetch_bridge_table_candidates(world.prefix)
-    assert [r["table_name"] for r in rows] == ["order_tag"]
-
-    pairs = sorted(rows[0]["fk_pairs"], key=lambda p: p["source_column"])
-    assert pairs == [
-        {
-            "source_column": "order_id",
-            "target_table": "orders",
-            "target_schema": "shop",
-            "target_column": "order_id",
-            "target_table_id": world.tables["orders"],
-        },
-        {
-            "source_column": "tag_id",
-            "target_table": "tags",
-            "target_schema": "shop",
-            "target_column": "tag_id",
-            "target_table_id": world.tables["tags"],
-        },
-    ]
-
-
-def test_one_non_fk_column_disqualifies_the_table(world) -> None:
-    """Exactly what rules out Pagila's `film_actor`: a `last_update` column."""
-    world.column("order_tag", "last_update", 3)
-    assert d.fetch_bridge_table_candidates(world.prefix) == []
-
-
-def test_an_existing_attribute_disqualifies_the_table(world) -> None:
-    """A column already carrying meaning is not raw join plumbing."""
-    tag = world.term("Tag", represents=("tags",))
-    world.attribute("tag-ref", tag, column="order_tag.tag_id")
-    assert d.fetch_bridge_table_candidates(world.prefix) == []
-
-
-def test_an_existing_bridge_disqualifies_the_table(world) -> None:
-    """Without this the suggester re-proposes a bridge it already created."""
-    world.ontology.sql_attribute(
-        f"{world.prefix}-bridge",
-        tables=[world.tables["order_tag"]],
-        source=SQL_ATTR_SOURCE_BRIDGE,
-    )
-
-    assert d.fetch_bridge_table_candidates(world.prefix) == []
-
-
-def test_a_bridge_from_some_other_source_does_not_disqualify(world) -> None:
-    """The source filter is load-bearing; any SqlAttribute would over-exclude."""
-    world.ontology.sql_attribute(
-        f"{world.prefix}-manual",
-        tables=[world.tables["order_tag"]],
-        source=SQL_ATTR_SOURCE_MANUAL,
-    )
-
-    assert [r["table_name"] for r in d.fetch_bridge_table_candidates(world.prefix)] == [
-        "order_tag"
-    ]
-
-
-def test_a_semantic_fk_counts_as_a_foreign_key(world) -> None:
-    """SEMANTIC_FK stands in for a constraint the source database never declared.
-
-    Its direction is the subtle part: the column points at a ColumnAttribute
-    that some *other* column owns, and that other column is the join target.
-    Read backwards, every bridge would point at itself — which this asserts is
-    not what happens.
-    """
-    world.table("order_note", table_type="base table")
-    world.column("order_note", "order_ref", 1)
-    world.column("order_note", "tag_ref", 2)
-
-    world.foreign_key("order_note.order_ref", "orders.order_id")
-    # No real constraint for tag_ref -- only a semantic one, owned by tags.tag_id.
-    tag = world.term("Tag", represents=("tags",))
-    attribute = world.attribute("tag-identity", tag, column="tags.tag_id")
-    world.ontology.semantic_fk(world.columns["order_note.tag_ref"], attribute)
-
-    rows = {r["table_name"]: r for r in d.fetch_bridge_table_candidates(world.prefix)}
-    assert "order_note" in rows
-    semantic = next(
-        p for p in rows["order_note"]["fk_pairs"] if p["source_column"] == "tag_ref"
-    )
-    assert semantic["target_table"] == "tags"
-    assert semantic["target_column"] == "tag_id"
-
-
-def test_a_self_referential_bridge_is_allowed(world) -> None:
-    """`also_buy(product_id, also_buy_product_id)` — both ends the same table."""
-    world.table("also_order", table_type="base table")
-    world.column("also_order", "order_id", 1)
-    world.column("also_order", "also_order_id", 2)
-    for column in ("order_id", "also_order_id"):
-        world.foreign_key(f"also_order.{column}", "orders.order_id")
-
-    rows = {r["table_name"]: r for r in d.fetch_bridge_table_candidates(world.prefix)}
-    assert "also_order" in rows
-    assert {p["target_table"] for p in rows["also_order"]["fk_pairs"]} == {"orders"}
-    assert len(rows["also_order"]["fk_pairs"]) == 2
-
-
-def test_a_single_column_table_is_not_a_bridge(world) -> None:
-    """`tags` is all-FK-free but more to the point has one column."""
-    world.table("solo", table_type="base table")
-    world.column("solo", "order_id", 1)
-    world.foreign_key("solo.order_id", "orders.order_id")
-    names = [r["table_name"] for r in d.fetch_bridge_table_candidates(world.prefix)]
-    assert "solo" not in names
-
-
-def test_an_fk_pointing_outside_the_catalog_disqualifies(world) -> None:
-    """The second of the two size checks, and the reason both exist.
-
-    A column with a foreign key whose target column is gone passes
-    "every column has an outgoing edge" and fails "every edge lands somewhere".
-    Here the target column is deleted after the fact, which is what a partial
-    ingest leaves behind.
-    """
-    orphan = world.column("tags", "external_id", 2)
-    world.table("tag_link", table_type="base table")
-    world.column("tag_link", "tag_id", 1)
-    world.column("tag_link", "other_id", 2)
-    world.foreign_key("tag_link.tag_id", "tags.tag_id")
-    world.foreign_key("tag_link.other_id", "tags.external_id")
-    assert "tag_link" in [
-        r["table_name"] for r in d.fetch_bridge_table_candidates(world.prefix)
-    ]
-
-    # The FK goes with its target, leaving other_id unresolvable.
-    delete_columns_batch([orphan])
-    assert "tag_link" not in [
-        r["table_name"] for r in d.fetch_bridge_table_candidates(world.prefix)
-    ]

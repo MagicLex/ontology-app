@@ -10,7 +10,7 @@ import logging
 from typing import Any
 
 from auto_ontology.dal import attributes as attributes_dal
-from auto_ontology.dal import sql_attributes as sql_attr_dal
+from auto_ontology.dal import metrics as metrics_dal
 from auto_ontology.dal import terms as terms_dal
 from auto_ontology.dal.users import resolve_accessible_catalog_ids
 from auto_ontology.server import graph_binding
@@ -28,8 +28,11 @@ def list_terms_page(
     search: str | None = None,
     skip: int = 0,
     limit: int | None = None,
+    view: str | None = None,
 ) -> dict[str, Any]:
-    """Assemble one page of the Terms list with its per-card count breakdowns.
+    """Assemble one page of the Terms list, or of one ``view`` of it, with
+    its per-card count breakdowns and how many Terms each view holds under
+    *search* and *zone_ids* (``view_totals``).
 
     Resolving *zone_ids* to accessible catalog ids costs several store round
     trips, so it happens once here and is threaded through the reads that
@@ -51,7 +54,11 @@ def list_terms_page(
         data_ids_by_zone=data_ids_by_zone,
         skip=skip,
         limit=limit,
+        view=view,
     )
+    glossary = terms_dal.glossary_ids(term["id"] for term in terms)
+    for term in terms:
+        term["glossary"] = term["id"] in glossary
     # `terms` only holds every matching term when neither paging argument was
     # given — a `skip` alone (no `limit`) still returns a partial read, so it
     # needs the same separate count query and the same page-scoped id list.
@@ -59,23 +66,34 @@ def list_terms_page(
     page_term_ids = [term["id"] for term in terms] if paged else None
     total = (
         terms_dal.count_terms(
-            zone_ids=zone_ids, search=search, data_ids_by_zone=data_ids_by_zone
+            zone_ids=zone_ids,
+            search=search,
+            data_ids_by_zone=data_ids_by_zone,
+            view=view,
         )
         if paged
         else len(terms)
     )
+    view_totals = {
+        name: terms_dal.count_terms(
+            zone_ids=zone_ids,
+            search=search,
+            data_ids_by_zone=data_ids_by_zone,
+            view=name,
+        )
+        for name in terms_dal.VIEWS
+    }
     return {
         "terms": terms,
         "total": total,
+        "view_totals": view_totals,
         "column_attribute_counts": terms_dal.fetch_column_attribute_counts(
             zone_ids=zone_ids,
             data_ids_by_zone=data_ids_by_zone,
             term_ids=page_term_ids,
         ),
-        "sql_attribute_counts": sql_attr_dal.fetch_sql_attribute_counts(
-            zone_ids=zone_ids,
-            data_ids_by_zone=data_ids_by_zone,
-            term_ids=page_term_ids,
+        "metric_counts": metrics_dal.fetch_metric_counts(
+            [term["id"] for term in terms]
         ),
         "related_counts": terms_dal.fetch_related_terms_counts(
             zone_ids=zone_ids,
@@ -164,6 +182,6 @@ def update_column_attribute(
 
 def refresh_term_vectors(term_id: str, *, refresh_dependent_attrs: bool) -> None:
     """Refresh the Term's vector, and with ``refresh_dependent_attrs`` those
-    of its ColumnAttributes and SqlAttributes, whose text names it
+    of its ColumnAttributes, whose text names it
     (:func:`auto_ontology.vectors.bound.refresh`)."""
     bound_vectors.refresh({render.TERM: [term_id]}, dependents=refresh_dependent_attrs)

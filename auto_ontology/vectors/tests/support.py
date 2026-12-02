@@ -151,9 +151,8 @@ def seed_shop() -> dict[str, str]:
     Terms ``Order`` (synonym ``purchase``) and ``Customer`` (family ``cust``)
     with an attribute on each ``id``; ``orders.customer_id`` referencing the
     ``Customer id`` attribute; a Term ``Orphan`` no table represents; a
-    SqlAttribute of ``Order`` reading ``orders``; a CustomAnalysis reading
-    ``customers``, a certified suggestion with a semantic-layer query only,
-    and a rejected one; a PqlAnalysis.
+    certified suggested CustomAnalysis and a rejected one; a Metric
+    ``order_count`` reading ``orders.id``; an acronym ``SO``.
     """
     ids = {"shop": node("Database", name="shop"), "crm": node("Database", name="crm")}
     ids["public"] = node("Schema", database_id=ids["shop"], name="public")
@@ -232,30 +231,6 @@ def seed_shop() -> dict[str, str]:
     )
     ids["Orphan"] = node("Term", name="Orphan", description="Belongs nowhere.")
 
-    ids["order count"] = node(
-        "SqlAttribute",
-        name="order count",
-        description="How many orders.",
-        expression="count(*)",
-        source="manual",
-    )
-    ids["sql order count"] = node("Sql", sql_full_query="SELECT count(*) FROM orders")
-    link(
-        "HAS_SQL", ("SqlAttribute", ids["order count"]), ("Sql", ids["sql order count"])
-    )
-    link("SQL", ("Sql", ids["sql order count"]), ("Table", ids["orders"]))
-    link("PROPERTY_OF", ("SqlAttribute", ids["order count"]), ("Term", ids["Order"]))
-
-    ids["top customers"] = node("CustomAnalysis", name="top customers", description="")
-    ids["sql top customers"] = node(
-        "Sql", sql_full_query="SELECT name FROM customers LIMIT 10"
-    )
-    link(
-        "HAS_SQL",
-        ("CustomAnalysis", ids["top customers"]),
-        ("Sql", ids["sql top customers"]),
-    )
-    link("SQL", ("Sql", ids["sql top customers"]), ("Table", ids["customers"]))
     query = {"database": "shop", "metrics": ["order_count"], "group_by": ["month"]}
     ids["orders by month"] = node(
         "CustomAnalysis",
@@ -272,10 +247,22 @@ def seed_shop() -> dict[str, str]:
         state="rejected",
         structured_query=query,
     )
-    ids["churn"] = node(
-        "PqlAnalysis",
-        name="Which customers churn?",
-        description="Customers without an order in 30 days.",
-        pql="PREDICT ...",
+    ids["order_count"] = cypher.merge_node(
+        graph_schema.node("Metric"),
+        {
+            "name": "order_count",
+            "label": "Orders",
+            "description": "Distinct orders.",
+            "type": "simple",
+            "origin": "generated",
+            "build_id": 7,
+            "fingerprint": "f1",
+        },
+    )
+    link("READS", ("Metric", ids["order_count"]), ("Table", ids["orders"]))
+    link("READS", ("Metric", ids["order_count"]), ("Column", ids["orders.id"]))
+    acronym = graph_schema.node("Acronym")
+    ids["SO"] = cypher.merge_node(
+        acronym, acronym.created({"name": "SO", "description": "Sales order"})
     )
     return ids

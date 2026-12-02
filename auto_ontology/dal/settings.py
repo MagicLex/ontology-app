@@ -65,11 +65,13 @@ def seed_configuration(key: str, value: str) -> bool:
 
 
 def list_acronyms(*, newest_first: bool = False) -> list[dict[str, Any]]:
-    """Every acronym, oldest first unless ``newest_first``; of two created at
+    """Every acronym but one a document stated that a person rejected
+    (HWORKS-3942), oldest first unless ``newest_first``; of two created at
     the same time, the lower id first, or last when newest first."""
     direction = " DESC" if newest_first else ""
     return cypher.read(
-        f"MATCH (a:Acronym)\nRETURN {_ACRONYM_FIELDS}\n"
+        "MATCH (a:Acronym)\nWHERE coalesce(a.state, '') <> 'rejected'\n"
+        f"RETURN {_ACRONYM_FIELDS}\n"
         f"ORDER BY created_at{direction}, id{direction}"
     )
 

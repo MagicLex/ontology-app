@@ -31,8 +31,6 @@ from typing import TYPE_CHECKING, Literal
 
 from auto_ontology.catalog.constants import Labels
 
-from auto_ontology.semantic.constants import LABEL_SQL_ATTRIBUTE
-
 if TYPE_CHECKING:
     from auto_ontology.utils.retriever import Retriever
 
@@ -50,7 +48,6 @@ PER_LABEL_LIMIT = 10
 PER_LABEL_LIMITS: dict[str, int] = {
     Labels.COLUMN: 10,
     Labels.CUSTOM_ANALYSIS: 3,
-    LABEL_SQL_ATTRIBUTE: 3,
 }
 
 

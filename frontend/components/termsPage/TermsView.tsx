@@ -12,14 +12,16 @@ import { Button } from '@/common/Button';
 import { EmptyState } from '@/common/EmptyState';
 import { Size, ButtonTheme } from '@/enums/button';
 import { Icon, IconName } from '@/common/icons';
+import { PageHeader } from '@/common/PageHeader';
 import { InfiniteScroll } from '@/common/InfiniteScroll';
 import { SkeletonCard } from '@/common/Skeleton';
-import { ConfirmModal, ModalCreateNewItem } from '@/common/modal';
 import { SearchInput } from '@/common/SearchInput';
+import { Tab, TabList } from '@/common/Tabs';
 import { Text } from '@/common/Text';
+import { TabsVariant } from '@/enums/tabs';
+import { TermsView as View } from '@/enums/terms';
 import { TextVariant } from '@/enums/text';
 import { termsApi } from '@/api/terms';
-import { sqlAttributesApi } from '@/api/sqlAttributes';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { DEFAULT_PAGE_SIZE, useInfiniteList } from '@/hooks/useInfiniteList';
 import { type ComposerEditValue } from '@/common/SinglePageComposer';
@@ -46,26 +48,23 @@ import { OwnerPermission } from '@/types/owners';
 import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 import { SinglePageView, type SinglePageFormat } from '@/common/SinglePageView';
-import { SqlEditor } from '@/common/SqlBlock';
 import { Toast } from '@/common/Toast';
 import { OwnerLabel } from '@/common/OwnerLabel';
 import type { Owner } from '@/types/owners';
-import type { ColumnAttribute, SqlAttribute, Term, TermCount, TermDetail } from '@/types/terms';
+import type { ColumnAttribute, Term, TermCount, TermDetail } from '@/types/terms';
+import { TermDocumentsSection } from './TermDocumentsSection';
 import { TermEntitiesSection } from './TermEntitiesSection';
+import { TermMetricsSection } from './TermMetricsSection';
 
 const termFocusTrail = ({
 	focusId,
-	sqlAttrId,
 	colAttrId,
 	termName,
-	sqlAttrName,
 	colAttrName,
 }: {
 	focusId: string | null;
-	sqlAttrId: string | null;
 	colAttrId: string | null;
 	termName?: string;
-	sqlAttrName?: string;
 	colAttrName?: string;
 }): BreadcrumbItem[] => {
 	if (focusId == null) return [];
@@ -74,7 +73,6 @@ const termFocusTrail = ({
 		label: termName ?? focusId,
 		href: `/terms?focus=${encodeURIComponent(focusId)}`,
 	};
-	if (sqlAttrId != null) return [term, { label: sqlAttrName ?? sqlAttrId }];
 	if (colAttrId != null) return [term, { label: colAttrName ?? colAttrId }];
 	return [term];
 };
@@ -83,7 +81,7 @@ type TermCardProps = {
 	term: Term;
 	owners: Owner[];
 	columnAttributeCount: number;
-	sqlAttributeCount: number;
+	metricCount: number;
 	relatedCount: number;
 	certificationStatus: CertificationStatus;
 	onClick: (term: Term) => void;
@@ -91,11 +89,6 @@ type TermCardProps = {
 
 /** How many tag chips a card shows before the rest collapse to a count. */
 const CARD_TAG_LIMIT = 2;
-
-type SqlAttributeDeleteTarget = {
-	id: string;
-	name: string;
-};
 
 const LOADING_SKELETON_CLASSNAMES = [
 	'',
@@ -120,7 +113,7 @@ const TermCard = ({
 	term,
 	owners,
 	columnAttributeCount,
-	sqlAttributeCount,
+	metricCount,
 	relatedCount,
 	certificationStatus,
 	onClick,
@@ -134,16 +127,13 @@ const TermCard = ({
 			tabIndex={0}
 			onClick={() => onClick(term)}
 			onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onClick(term)}
-			className="cursor-pointer rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm transition-shadow hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700"
+			className="cursor-pointer rounded-lg border border-border bg-card p-5 transition-colors outline-none hover:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
 		>
 			{/* Card header */}
 			<div className="flex items-start justify-between gap-3">
 				<div className="min-w-0 space-y-0.5">
 					<div className="flex min-w-0 items-center gap-2">
-						<Icon
-							name={IconName.Terms}
-							className="h-4 w-4 shrink-0 text-body dark:text-zinc-300"
-						/>
+						<Icon name={IconName.Terms} className="h-4 w-4 shrink-0 text-foreground" />
 						<Text as="h2" text={term.name} variant={TextVariant.CardTitle} fill />
 					</div>
 					{term.synonyms && term.synonyms.length > 0 && (
@@ -155,19 +145,17 @@ const TermCard = ({
 					)}
 				</div>
 				<div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-					<span className="inline-flex items-center gap-1 text-sm font-semibold text-heading dark:text-zinc-100">
+					<span className="inline-flex items-center gap-1 text-sm font-semibold text-foreground">
 						<Icon name={IconName.Tag} className="h-4 w-4" />
 						Tags
 					</span>
 					{shownTags.length === 0 ? (
-						<span className="text-sm text-[#B3B4B7]">None</span>
+						<span className="text-sm text-muted-foreground">None</span>
 					) : (
 						shownTags.map((tag) => <Label key={tag.id} label={tag.name} />)
 					)}
 					{hiddenTagCount > 0 ? (
-						<span className="text-xs text-secondary dark:text-zinc-400">
-							+{hiddenTagCount}
-						</span>
+						<span className="text-xs text-muted-foreground">+{hiddenTagCount}</span>
 					) : null}
 					<OwnerLabel owner={findOwner(owners, term.owner_id)} />
 					<CertificationBadge status={certificationStatus} />
@@ -178,60 +166,54 @@ const TermCard = ({
 				{term.description != null && term.description.trim() !== '' ? (
 					<Text as="p" text={term.description} lines={3} variant={TextVariant.Body} />
 				) : (
-					<p className="text-sm italic text-secondary dark:text-zinc-500">
-						No Description Available
-					</p>
+					<p className="text-sm italic text-muted-foreground">No Description Available</p>
 				)}
 			</div>
 
 			{/* Four-column section */}
-			<div className="mt-4 grid grid-cols-4 gap-0 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700">
+			<div className="mt-4 grid grid-cols-4 gap-0 overflow-hidden rounded-lg border border-border">
 				{/* Column Attributes */}
-				<div className="border-r border-zinc-200 dark:border-zinc-700">
-					<div className="border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-700">
-						<span className="text-xs font-semibold text-secondary dark:text-zinc-400">
+				<div className="border-r border-border">
+					<div className="border-b border-border px-4 py-2.5">
+						<span className="text-xs font-semibold text-muted-foreground">
 							Column Attributes
 						</span>
 					</div>
 					<div className="flex items-center">
-						<span className="flex w-full items-center justify-between px-4 py-3 text-sm text-body dark:text-zinc-300">
+						<span className="flex w-full items-center justify-between px-4 py-3 text-sm text-foreground">
 							<span>Column Attributes</span>
-							<span className="ml-1.5 font-medium text-heading dark:text-zinc-100">
+							<span className="ml-1.5 font-medium text-foreground">
 								{columnAttributeCount}
 							</span>
 						</span>
 					</div>
 				</div>
 
-				{/* SQL Attributes */}
-				<div className="border-r border-zinc-200 dark:border-zinc-700">
-					<div className="border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-700">
-						<span className="text-xs font-semibold text-secondary dark:text-zinc-400">
-							SQL Attributes
-						</span>
+				{/* Metrics */}
+				<div className="border-r border-border">
+					<div className="border-b border-border px-4 py-2.5">
+						<span className="text-xs font-semibold text-muted-foreground">Metrics</span>
 					</div>
 					<div className="flex items-center">
-						<span className="flex w-full items-center justify-between px-4 py-3 text-sm text-body dark:text-zinc-300">
-							<span>SQL Attributes</span>
-							<span className="ml-1.5 font-medium text-heading dark:text-zinc-100">
-								{sqlAttributeCount}
+						<span className="flex w-full items-center justify-between px-4 py-3 text-sm text-foreground">
+							<span>Metrics</span>
+							<span className="ml-1.5 font-medium text-foreground">
+								{metricCount}
 							</span>
 						</span>
 					</div>
 				</div>
 
 				{/* Related Terms */}
-				<div className="border-r border-zinc-200 dark:border-zinc-700">
-					<div className="border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-700">
-						<span className="text-xs font-semibold text-secondary dark:text-zinc-400">
+				<div className="border-r border-border">
+					<div className="border-b border-border px-4 py-2.5">
+						<span className="text-xs font-semibold text-muted-foreground">
 							Related Terms
 						</span>
 					</div>
-					<div className="flex items-center justify-between px-4 py-3 text-sm text-body dark:text-zinc-300">
+					<div className="flex items-center justify-between px-4 py-3 text-sm text-foreground">
 						<span>Related Terms</span>
-						<span className="font-medium text-heading dark:text-zinc-100">
-							{relatedCount}
-						</span>
+						<span className="font-medium text-foreground">{relatedCount}</span>
 					</div>
 				</div>
 			</div>
@@ -246,13 +228,13 @@ const TermCard = ({
  */
 type TermBadgeCounts = {
 	columnAttributes: Map<string, number>;
-	sqlAttributes: Map<string, number>;
+	metrics: Map<string, number>;
 	related: Map<string, number>;
 };
 
 const EMPTY_BADGE_COUNTS: TermBadgeCounts = {
 	columnAttributes: new Map(),
-	sqlAttributes: new Map(),
+	metrics: new Map(),
 	related: new Map(),
 };
 
@@ -261,11 +243,6 @@ const withCounts = (held: Map<string, number>, rows: TermCount[] | undefined) =>
 	for (const { term_id: termId, count } of rows ?? []) merged.set(termId, count);
 	return merged;
 };
-
-const FIELD_INPUT_CLASSNAME =
-	'w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-500';
-
-const FIELD_LABEL_CLASSNAME = 'mb-1.5 block text-sm font-medium text-heading dark:text-zinc-100';
 
 export const TermsView = () => {
 	const navigate = useNavigate();
@@ -277,10 +254,11 @@ export const TermsView = () => {
 	const { data: owners = [] } = useQuery(ownerQueries.all());
 	const [searchParams] = useSearchParams();
 	const focusId = searchParams.get('focus');
-	const sqlAttrId = searchParams.get('sqlAttr');
 	const colAttrId = searchParams.get('colAttr');
+	// The glossary unless the URL asks for the Terms that only stand for a table.
+	const view = searchParams.get('view') === View.Data ? View.Data : View.Glossary;
+	const [viewTotals, setViewTotals] = useState<Partial<Record<View, number>>>({});
 
-	const [sqlAttrs, setSqlAttrs] = useState<SqlAttribute[]>([]);
 	const [columnAttrs, setColumnAttrs] = useState<ColumnAttribute[]>([]);
 	const [badgeCounts, setBadgeCounts] = useState<TermBadgeCounts>(EMPTY_BADGE_COUNTS);
 	const [hasLoadedTerms, setHasLoadedTerms] = useState(false);
@@ -301,23 +279,9 @@ export const TermsView = () => {
 	 * fetch below is what the header and the edit form fall back to.
 	 */
 	const [focusedTermDetail, setFocusedTermDetail] = useState<TermDetail | null>(null);
-	const [createSqlAttrModalOpen, setCreateSqlAttrModalOpen] = useState(false);
-	const [sqlAttrsEpoch, setSqlAttrsEpoch] = useState(0);
+	const [termEpoch, setTermEpoch] = useState(0);
 	const [columnAttrsEpoch, setColumnAttrsEpoch] = useState(0);
-	const [sqlAttrName, setSqlAttrName] = useState('');
-	const [sqlAttrDescription, setSqlAttrDescription] = useState('');
-	const [sqlAttrSql, setSqlAttrSql] = useState('');
-	const [sqlAttrValidating, setSqlAttrValidating] = useState(false);
-	const [sqlAttrValidationMessage, setSqlAttrValidationMessage] = useState<string | null>(null);
-	const [sqlAttrSqlValidated, setSqlAttrSqlValidated] = useState(false);
-	const [sqlAttrSubmitting, setSqlAttrSubmitting] = useState(false);
-	const [sqlAttrSubmitError, setSqlAttrSubmitError] = useState<string | null>(null);
-	const [deletingSqlAttr, setDeletingSqlAttr] = useState<SqlAttributeDeleteTarget | null>(null);
-	const [deletingSqlAttrBusy, setDeletingSqlAttrBusy] = useState(false);
-	const [deleteSqlAttrError, setDeleteSqlAttrError] = useState<string | null>(null);
 	const [termEditing, setTermEditing] = useState(false);
-	const [sqlAttrEditing, setSqlAttrEditing] = useState(false);
-	const [sqlAttrEditError, setSqlAttrEditError] = useState<string | null>(null);
 	const [columnAttrEditing, setColumnAttrEditing] = useState(false);
 	const [columnAttrEditError, setColumnAttrEditError] = useState<string | null>(null);
 	// Every write that saves on its own rather than through the Save toolbar --
@@ -325,15 +289,11 @@ export const TermsView = () => {
 	const [writeError, setWriteError] = useState<string | null>(null);
 
 	const [prevFocusId, setPrevFocusId] = useState(focusId);
-	const [prevSqlAttrId, setPrevSqlAttrId] = useState(sqlAttrId);
 	const [prevColAttrId, setPrevColAttrId] = useState(colAttrId);
-	if (focusId !== prevFocusId || sqlAttrId !== prevSqlAttrId || colAttrId !== prevColAttrId) {
+	if (focusId !== prevFocusId || colAttrId !== prevColAttrId) {
 		setPrevFocusId(focusId);
-		setPrevSqlAttrId(sqlAttrId);
 		setPrevColAttrId(colAttrId);
 		setTermEditing(false);
-		setSqlAttrEditing(false);
-		setSqlAttrEditError(null);
 		setColumnAttrEditing(false);
 		setColumnAttrEditError(null);
 		setWriteError(null);
@@ -341,21 +301,12 @@ export const TermsView = () => {
 		// old one on screen until the new term's fetch lands.
 		if (focusId == null) setFocusedTermDetail(null);
 	}
-	const [sqlEditModalOpen, setSqlEditModalOpen] = useState(false);
-	const [sqlEditValue, setSqlEditValue] = useState('');
-	const [sqlEditOriginalValue, setSqlEditOriginalValue] = useState('');
-	const [sqlEditValidating, setSqlEditValidating] = useState(false);
-	const [sqlEditValidationMessage, setSqlEditValidationMessage] = useState<string | null>(null);
-	const [sqlEditValidated, setSqlEditValidated] = useState(false);
-	const [sqlEditSubmitting, setSqlEditSubmitting] = useState(false);
-	const [sqlEditError, setSqlEditError] = useState<string | null>(null);
-
-	// Attribute deep-links (`?focus=&colAttr=` / `?sqlAttr=`) skip the term
-	// single-page fetch, so the header would otherwise fall back to the term
-	// id. Load the term whenever an attribute page is open.
+	// An attribute deep-link (`?focus=&colAttr=`) skips the term single-page
+	// fetch, so the header would otherwise fall back to the term id. Load the
+	// term whenever an attribute page is open.
 	useEffect(() => {
 		if (focusId == null) return;
-		if (colAttrId == null && sqlAttrId == null) return;
+		if (colAttrId == null) return;
 
 		const termId = focusId;
 		let cancelled = false;
@@ -366,13 +317,14 @@ export const TermsView = () => {
 		return () => {
 			cancelled = true;
 		};
-	}, [focusId, colAttrId, sqlAttrId]);
+	}, [focusId, colAttrId]);
 
 	const fetchTermsPage = useCallback(
 		async (skip: number, limit: number) => {
 			const query = debouncedSearchQuery;
 			const res = await termsApi.list({
 				...(query ? { query } : {}),
+				view,
 				skip,
 				limit,
 			});
@@ -384,6 +336,7 @@ export const TermsView = () => {
 			// stale response merged in here would show counts for a search that
 			// is no longer on screen.
 			if (debouncedSearchQueryRef.current === query) {
+				if (res.view_totals) setViewTotals(res.view_totals);
 				setBadgeCounts((held) => {
 					const base = skip === 0 ? EMPTY_BADGE_COUNTS : held;
 					return {
@@ -391,7 +344,7 @@ export const TermsView = () => {
 							base.columnAttributes,
 							res.column_attribute_counts,
 						),
-						sqlAttributes: withCounts(base.sqlAttributes, res.sql_attribute_counts),
+						metrics: withCounts(base.metrics, res.metric_counts),
 						related: withCounts(base.related, res.related_counts),
 					};
 				});
@@ -399,7 +352,7 @@ export const TermsView = () => {
 			setHasLoadedTerms(true);
 			return { items: res.terms ?? [], total: res.total ?? 0 };
 		},
-		[debouncedSearchQuery],
+		[debouncedSearchQuery, view],
 	);
 
 	const {
@@ -437,193 +390,6 @@ export const TermsView = () => {
 		},
 		[navigate],
 	);
-
-	const handleSqlAttrCreated = useCallback((attribute: SqlAttribute) => {
-		setSqlAttrs((prev) => [...prev, attribute]);
-		// Re-fetch the term's single page so the new attribute shows up in the
-		// "SQL Attributes" table without changing which term is focused.
-		setSqlAttrsEpoch((prev) => prev + 1);
-	}, []);
-
-	const trimmedSqlAttrName = sqlAttrName.trim();
-	const trimmedSqlAttrSql = sqlAttrSql.trim();
-	const canCreateSqlAttr =
-		trimmedSqlAttrName.length > 0 && trimmedSqlAttrSql.length > 0 && sqlAttrSqlValidated;
-
-	const resetCreateSqlAttrForm = () => {
-		setSqlAttrName('');
-		setSqlAttrDescription('');
-		setSqlAttrSql('');
-		setSqlAttrValidating(false);
-		setSqlAttrValidationMessage(null);
-		setSqlAttrSqlValidated(false);
-		setSqlAttrSubmitting(false);
-		setSqlAttrSubmitError(null);
-	};
-
-	const handleCreateSqlAttrClose = () => {
-		if (sqlAttrValidating || sqlAttrSubmitting) return;
-		resetCreateSqlAttrForm();
-		setCreateSqlAttrModalOpen(false);
-	};
-
-	const handleSqlAttrSqlChange = (value: string) => {
-		setSqlAttrSql(value);
-		setSqlAttrSqlValidated(false);
-		setSqlAttrValidationMessage(null);
-	};
-
-	const handleValidateSqlAttrSql = async () => {
-		if (trimmedSqlAttrSql.length === 0) return;
-		setSqlAttrValidating(true);
-		setSqlAttrValidationMessage(null);
-		setSqlAttrSqlValidated(false);
-		const res = await sqlAttributesApi.validate({
-			expression: trimmedSqlAttrSql,
-			term_id: focusId ?? undefined,
-		});
-		setSqlAttrValidating(false);
-		if (res.error) {
-			setSqlAttrValidationMessage(res.message ?? 'SQL validation failed');
-			return;
-		}
-		const isValid = res.data.valid === true;
-		setSqlAttrSqlValidated(isValid);
-		setSqlAttrValidationMessage(isValid ? 'SQL is valid.' : 'SQL validation failed');
-	};
-
-	const handleCreateSqlAttr = async () => {
-		if (!canCreateSqlAttr || focusId == null) return;
-		setSqlAttrSubmitting(true);
-		setSqlAttrSubmitError(null);
-		const res = await sqlAttributesApi.create({
-			name: trimmedSqlAttrName,
-			description: sqlAttrDescription.trim(),
-			expression: trimmedSqlAttrSql,
-			term_id: focusId,
-			source: 'manual',
-		});
-		setSqlAttrSubmitting(false);
-		if (res.error) {
-			setSqlAttrSubmitError(res.message ?? 'Failed to create SQL attribute');
-			return;
-		}
-		handleSqlAttrCreated(res.data);
-		resetCreateSqlAttrForm();
-		setCreateSqlAttrModalOpen(false);
-	};
-
-	const handleDeleteSqlAttrClose = () => {
-		if (deletingSqlAttrBusy) return;
-		setDeletingSqlAttr(null);
-		setDeleteSqlAttrError(null);
-	};
-
-	const handleDeleteSqlAttrConfirm = async () => {
-		if (deletingSqlAttr == null) return;
-		setDeletingSqlAttrBusy(true);
-		setDeleteSqlAttrError(null);
-		const res = await sqlAttributesApi.delete(deletingSqlAttr.id);
-		setDeletingSqlAttrBusy(false);
-		if (res.error) {
-			setDeleteSqlAttrError(res.message ?? 'Failed to delete SQL attribute');
-			return;
-		}
-		setSqlAttrs((prev) => prev.filter((attr) => attr.id !== deletingSqlAttr.id));
-		setSqlAttrsEpoch((prev) => prev + 1);
-		setDeletingSqlAttr(null);
-		if (focusId != null) {
-			navigate(`/terms?focus=${encodeURIComponent(focusId)}`);
-		}
-	};
-
-	const updateSqlAttr = async (payload: {
-		id: string;
-		name: string;
-		description: string;
-		expression: string;
-		termId: string;
-	}) => {
-		const res = await sqlAttributesApi.update(payload.id, {
-			name: payload.name,
-			description: payload.description,
-			expression: payload.expression,
-			term_id: payload.termId,
-			source: 'manual',
-		});
-		if (res.error) {
-			return res;
-		}
-		setSqlAttrs((prev) => {
-			const exists = prev.some((attr) => attr.id === res.data.id);
-			if (!exists) return [...prev, res.data];
-			return prev.map((attr) => (attr.id === res.data.id ? res.data : attr));
-		});
-		setSqlAttrsEpoch((prev) => prev + 1);
-		return res;
-	};
-
-	const handleSqlAttrEditSave = async (payload: Record<string, ComposerEditValue>) => {
-		if (focusedSqlAttr == null || focusId == null) {
-			return { error: true, message: 'SQL attribute not found' };
-		}
-		setSqlAttrEditError(null);
-		const description =
-			typeof payload.description === 'string'
-				? payload.description
-				: (focusedSqlAttr.description ?? '');
-		const name = typeof payload.name === 'string' ? payload.name.trim() : focusedSqlAttr.name;
-		if (!name) {
-			return { error: true, message: 'SQL attribute name cannot be blank' };
-		}
-
-		const patch: { name?: string; description?: string } = {};
-		if (name !== focusedSqlAttr.name.trim()) {
-			patch.name = name;
-		}
-		if (description !== (focusedSqlAttr.description ?? '')) {
-			patch.description = description;
-		}
-		const nextTagIds = stagedTagIds(payload[TAGS_SECTION_ID]);
-		if (Object.keys(patch).length === 0 && nextTagIds == null) {
-			return { error: false };
-		}
-
-		if (Object.keys(patch).length > 0) {
-			const res = await sqlAttributesApi.patch(focusedSqlAttr.id, patch);
-			if (res.error) {
-				return { error: true, message: res.message ?? 'Failed to update SQL attribute' };
-			}
-			setSqlAttrs((prev) =>
-				prev.map((attr) => (attr.id === focusedSqlAttr.id ? res.data : attr)),
-			);
-		}
-
-		if (nextTagIds != null) {
-			const { error: tagError, tags } = await syncTags({
-				type: TagItemType.SqlAttribute,
-				itemId: focusedSqlAttr.id,
-				current: focusedSqlAttr.tags ?? [],
-				nextIds: nextTagIds,
-			});
-			// What the attribute carries now, which is what the *next* save has
-			// to diff against. Applied here rather than left to the refetch
-			// below, which lands a round trip later: re-opening Edit before it
-			// does would otherwise measure the change against the tags this
-			// save already replaced. On a partial failure this is whatever
-			// landed, so it holds either way.
-			setSqlAttrs((prev) =>
-				prev.map((attr) => (attr.id === focusedSqlAttr.id ? { ...attr, tags } : attr)),
-			);
-			if (tagError != null) {
-				setSqlAttrsEpoch((prev) => prev + 1);
-				return { error: true, message: tagError };
-			}
-		}
-
-		setSqlAttrsEpoch((prev) => prev + 1);
-		return { error: false };
-	};
 
 	const handleColumnAttrEditSave = async (payload: Record<string, ComposerEditValue>) => {
 		if (focusedColAttr == null || focusId == null) {
@@ -692,8 +458,12 @@ export const TermsView = () => {
 				current: focusedColAttr.tags ?? [],
 				nextIds: nextTagIds,
 			});
-			// As on the SQL attribute above: the baseline the next save diffs
-			// against cannot wait for the refetch.
+			// What the attribute carries now, which is what the *next* save has
+			// to diff against. Applied here rather than left to the refetch
+			// below, which lands a round trip later: re-opening Edit before it
+			// does would otherwise measure the change against the tags this
+			// save already replaced. On a partial failure this is whatever
+			// landed, so it holds either way.
 			setColumnAttrs((prev) =>
 				prev.map((attr) => (attr.id === focusedColAttr.id ? { ...attr, tags } : attr)),
 			);
@@ -764,12 +534,12 @@ export const TermsView = () => {
 				// Some of the writes may have landed, and the text edit — if
 				// there was one — is already saved, so the refetch has to
 				// happen even on this failure.
-				setSqlAttrsEpoch((prev) => prev + 1);
+				setTermEpoch((prev) => prev + 1);
 				return { error: true, message: tagError };
 			}
 		}
 
-		setSqlAttrsEpoch((prev) => prev + 1);
+		setTermEpoch((prev) => prev + 1);
 		return { error: false };
 	};
 
@@ -796,7 +566,7 @@ export const TermsView = () => {
 			description_certified: res.data.description_certified,
 			certification: res.data.certification,
 		});
-		setSqlAttrsEpoch((prev) => prev + 1);
+		setTermEpoch((prev) => prev + 1);
 	};
 
 	// Attributes carry a single top-level certification flag, so the `id`
@@ -825,24 +595,9 @@ export const TermsView = () => {
 		setColumnAttrsEpoch((prev) => prev + 1);
 	};
 
-	const handleSqlAttrCertificationChange = async (_id: string, certified: boolean) => {
-		if (focusedSqlAttr == null) return;
-		const res = await sqlAttributesApi.patch(focusedSqlAttr.id, { certified });
-		if (res.error) {
-			setWriteError(res.message ?? 'Failed to update certification');
-			return;
-		}
-		setWriteError(null);
-		setSqlAttrs((prev) =>
-			prev.map((attr) => (attr.id === focusedSqlAttr.id ? res.data : attr)),
-		);
-		applyTermCertification(res.data.term_id, res.term_certification);
-		setSqlAttrsEpoch((prev) => prev + 1);
-	};
-
-	// Certification dropdowns in the attribute tables save immediately. Each
+	// Certification dropdowns in the attribute table save immediately. Each
 	// one is offered only when the caller may edit that attribute, and the
-	// epoch bump refetches the term page (`treeDataEpoch={sqlAttrsEpoch}`).
+	// epoch bump refetches the term page (`treeDataEpoch={termEpoch}`).
 	const handleTermTableCertificationChange = async (
 		sectionId: string,
 		rowId: string,
@@ -862,100 +617,14 @@ export const TermsView = () => {
 				),
 			);
 			applyTermCertification(focusId, res.term_certification);
-			setSqlAttrsEpoch((prev) => prev + 1);
-		} else if (sectionId === 'sql_attributes') {
-			const res = await sqlAttributesApi.patch(rowId, { certified });
-			if (res.error) {
-				setWriteError(res.message ?? 'Failed to update certification');
-				return;
-			}
-			setWriteError(null);
-			setSqlAttrs((prev) => prev.map((attr) => (attr.id === rowId ? res.data : attr)));
-			applyTermCertification(res.data.term_id, res.term_certification);
-			setSqlAttrsEpoch((prev) => prev + 1);
+			setTermEpoch((prev) => prev + 1);
 		}
-	};
-
-	const trimmedSqlEditValue = sqlEditValue.trim();
-	const sqlEditUnchanged = trimmedSqlEditValue === sqlEditOriginalValue.trim();
-	const canSaveSqlEdit =
-		trimmedSqlEditValue.length > 0 &&
-		!sqlEditUnchanged &&
-		sqlEditValidated &&
-		!sqlEditValidating &&
-		!sqlEditSubmitting;
-
-	const resetSqlEditModal = () => {
-		setSqlEditValue('');
-		setSqlEditOriginalValue('');
-		setSqlEditValidating(false);
-		setSqlEditValidationMessage(null);
-		setSqlEditValidated(false);
-		setSqlEditSubmitting(false);
-		setSqlEditError(null);
-	};
-
-	const handleSqlEditClose = () => {
-		if (sqlEditValidating || sqlEditSubmitting) return;
-		resetSqlEditModal();
-		setSqlEditModalOpen(false);
-	};
-
-	const handleSqlEditChange = (value: string) => {
-		setSqlEditValue(value);
-		setSqlEditValidated(false);
-		setSqlEditValidationMessage(null);
-	};
-
-	const handleValidateSqlEdit = async () => {
-		if (trimmedSqlEditValue.length === 0) return;
-		setSqlEditValidating(true);
-		setSqlEditValidationMessage(null);
-		setSqlEditValidated(false);
-		const res = await sqlAttributesApi.validate({
-			expression: trimmedSqlEditValue,
-			term_id: focusId ?? undefined,
-			attribute_id: focusedSqlAttr?.id,
-		});
-		setSqlEditValidating(false);
-		if (res.error) {
-			setSqlEditValidationMessage(res.message ?? 'SQL validation failed');
-			return;
-		}
-		const isValid = res.data.valid === true;
-		setSqlEditValidated(isValid);
-		setSqlEditValidationMessage(isValid ? 'SQL is valid.' : 'SQL validation failed');
-	};
-
-	const handleSaveSqlEdit = async () => {
-		if (!canSaveSqlEdit || focusedSqlAttr == null || focusId == null) return;
-		setSqlEditSubmitting(true);
-		setSqlEditError(null);
-		const res = await updateSqlAttr({
-			id: focusedSqlAttr.id,
-			name: focusedSqlAttr.name,
-			description: focusedSqlAttr.description ?? '',
-			expression: trimmedSqlEditValue,
-			termId: focusedSqlAttr.term_id,
-		});
-		setSqlEditSubmitting(false);
-		if (res.error) {
-			setSqlEditError(res.message ?? 'Failed to save SQL');
-			return;
-		}
-		resetSqlEditModal();
-		setSqlEditModalOpen(false);
-		setSqlAttrEditing(false);
 	};
 
 	const handleDataTableRowClick = useCallback(
 		(sectionId: string, rowId: string) => {
 			if (focusId == null) return;
-			if (sectionId === 'sql_attributes') {
-				navigate(
-					`/terms?focus=${encodeURIComponent(focusId)}&sqlAttr=${encodeURIComponent(rowId)}`,
-				);
-			} else if (sectionId === 'column_attributes') {
+			if (sectionId === 'column_attributes') {
 				navigate(
 					`/terms?focus=${encodeURIComponent(focusId)}&colAttr=${encodeURIComponent(rowId)}`,
 				);
@@ -1065,82 +734,11 @@ export const TermsView = () => {
 		[focusId, queryClient],
 	);
 
-	const getSqlAttributeSinglePage = useCallback(
-		async (attrId: string): Promise<SinglePageFormat> => {
-			const [res, tagOptions, ownerDirectory] = await Promise.all([
-				sqlAttributesApi.get(attrId),
-				fetchTagOptions(queryClient),
-				fetchOwnerDirectory(queryClient),
-			]);
-			if (res.error || !res.data) {
-				return {
-					sections: [],
-					header: { header: { title: 'SQL Attribute Not Found' } },
-				};
-			}
-			const attr = res.data;
-
-			// Upsert into the sqlAttrs cache so the breadcrumb title (derived
-			// from that state) is correct even on a direct deep-link, when
-			// this is the first sql-attribute fetch of the session (the Terms
-			// list no longer preloads every SqlAttribute node).
-			setSqlAttrs((prev) => {
-				const exists = prev.some((a) => a.id === attr.id);
-				if (!exists) return [...prev, attr];
-				return prev.map((a) => (a.id === attr.id ? attr : a));
-			});
-
-			const termRes = await termsApi.get(attr.term_id);
-
-			return {
-				header: {
-					header: {
-						title: attr.name,
-						icon: IconName.ChartLine,
-						titleEditable: true,
-						certification: { certified: attr.certified, showLabel: true },
-					},
-				},
-				sections: [
-					{
-						type: ComposerSectionKind.TEXT_CARD,
-						id: 'description',
-						title: 'Description',
-						body: attr.description ?? '',
-						editable: true,
-						suggestable: true,
-					},
-					{
-						type: ComposerSectionKind.SQL_BLOCK,
-						id: 'sql',
-						title: 'SQL',
-						sql: attr.expression ?? '',
-						editable: true,
-					},
-				],
-				leftPanel: entitySidePanel({
-					owner: entityOwnerSection(
-						termRes.error ? null : termRes.data.owner_id,
-						ownerDirectory,
-						OwnerPermission.catalog,
-						false,
-						'Term Owner',
-					),
-					tags: entityTagsSection(attr.tags, tagOptions),
-					activity: attr,
-					showCreatedBy: true,
-				}),
-			};
-		},
-		[queryClient],
-	);
-
 	const getSinglePage = useCallback(
 		async (termId: string): Promise<SinglePageFormat> => {
-			const [res, attrsRes, sqlAttrsRes, tagOptions, ownerDirectory] = await Promise.all([
+			const [res, attrsRes, tagOptions, ownerDirectory] = await Promise.all([
 				termsApi.get(termId),
 				termsApi.getColumnAttributes(termId),
-				termsApi.getSqlAttributes(termId),
 				fetchTagOptions(queryClient),
 				fetchOwnerDirectory(queryClient),
 			]);
@@ -1152,18 +750,16 @@ export const TermsView = () => {
 			}
 			const term = res.data;
 			const termAttrs = attrsRes?.data ?? [];
-			const termSqlAttrs = sqlAttrsRes?.data ?? [];
 			// The header reads this when the term isn't on a page the list loaded,
 			// which is the normal case for a link straight into a term.
 			setFocusedTermDetail(term);
 			const relatedTerms = term.related_terms ?? [];
-			// Populate the sqlAttrs/columnAttrs caches from this term's own
-			// attributes (fetched per-term above) rather than a global list —
-			// the Terms list endpoint only returns counts, not the attribute
-			// nodes themselves, to avoid pulling every attribute in the graph
-			// on every page load. This keeps breadcrumb titles working once
-			// the user has opened this term's detail page.
-			setSqlAttrs(termSqlAttrs);
+			// Populate the columnAttrs cache from this term's own attributes
+			// (fetched per-term above) rather than a global list: the Terms
+			// list endpoint only returns counts, not the attribute nodes
+			// themselves, to avoid pulling every attribute in the graph on
+			// every page load. This keeps breadcrumb titles working once the
+			// user has opened this term's detail page.
 			setColumnAttrs(termAttrs);
 
 			return {
@@ -1236,31 +832,6 @@ export const TermsView = () => {
 							certification: attributeStatus(attr),
 						})),
 					},
-					{
-						type: ComposerSectionKind.DATA_TABLE,
-						id: 'sql_attributes',
-						title: 'SQL Attributes',
-						rowIdKey: 'id',
-						layout: 'fixed',
-						columns: [
-							{ key: 'name', label: 'Attribute Name', width: 'w-1/3' },
-							{ key: 'description', label: 'Description', truncate: true },
-							{
-								key: 'certification',
-								label: 'Certification',
-								type: ComposerColumnType.CERTIFICATION,
-								align: 'center',
-								width: 'w-44',
-							},
-						],
-						rows: termSqlAttrs.map((attr) => ({
-							id: attr.id,
-							name: attr.name,
-							description: attr.description ?? '',
-							certification: attributeStatus(attr),
-						})),
-						emptyMessage: 'SQL Attribute Does Not Exist',
-					},
 				],
 				leftPanel: entitySidePanel({
 					owner: entityOwnerSection(
@@ -1282,169 +853,27 @@ export const TermsView = () => {
 	const focusedTerm =
 		(focusId != null && focusedTermDetail?.id === focusId ? focusedTermDetail : null) ??
 		listedTerm;
-	const focusedSqlAttr =
-		sqlAttrId != null ? (sqlAttrs.find((attr) => attr.id === sqlAttrId) ?? null) : null;
 	const focusedColAttr =
 		colAttrId != null ? (columnAttrs.find((attr) => attr.id === colAttrId) ?? null) : null;
 
 	useBreadcrumbTrail(
 		termFocusTrail({
 			focusId,
-			sqlAttrId,
 			colAttrId,
-			termName: focusedTerm?.name ?? focusedSqlAttr?.term_name ?? focusedColAttr?.term_name,
-			sqlAttrName: focusedSqlAttr?.name,
+			termName: focusedTerm?.name ?? focusedColAttr?.term_name,
 			colAttrName: focusedColAttr?.name,
 		}),
 	);
 
 	const canEditCatalog = can(Permission.CatalogEdit);
 	const canEditFocusedTerm = canEditCatalog;
-	const canEditFocusedSqlAttr = canEditCatalog;
 	const canEditFocusedColAttr = canEditCatalog;
 	const canCertifyAttributeRow = (): boolean => canEditCatalog;
-
-	if (focusId != null && sqlAttrId != null) {
-		const sqlAttrTitle = focusedSqlAttr?.name ?? sqlAttrId;
-		return (
-			<div className="flex h-full w-full flex-col bg-white dark:bg-zinc-950">
-				<main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-					<SinglePageView
-						key={sqlAttrId}
-						dataId={sqlAttrId}
-						getSinglePage={getSqlAttributeSinglePage}
-						treeDataEpoch={sqlAttrsEpoch}
-						headerActions={
-							<>
-								{sqlAttrEditing || !canEditFocusedSqlAttr ? null : (
-									<>
-										<Button
-											theme={ButtonTheme.Primary}
-											size={Size.REGULAR}
-											type="button"
-											onClick={() => {
-												setSqlAttrEditError(null);
-												setSqlAttrEditing(true);
-											}}
-											aria-label={`Edit ${sqlAttrTitle}`}
-											title="Edit"
-											iconPosition="left"
-										>
-											<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
-											Edit
-										</Button>
-										<Button
-											theme={ButtonTheme.DangerSubtle}
-											size={Size.REGULAR}
-											type="button"
-											onClick={() => {
-												setDeletingSqlAttr({
-													id: sqlAttrId,
-													name: sqlAttrTitle,
-												});
-												setDeleteSqlAttrError(null);
-											}}
-											aria-label={`Delete ${sqlAttrTitle}`}
-											title="Delete"
-											iconPosition="left"
-										>
-											<Icon name={IconName.Trash} className="h-3.5 w-3.5" />
-											Delete
-										</Button>
-									</>
-								)}
-							</>
-						}
-						isEditing={sqlAttrEditing}
-						onPatchEdits={handleSqlAttrEditSave}
-						onSave={() => {
-							setSqlAttrEditing(false);
-							setSqlAttrEditError(null);
-						}}
-						onCancel={() => {
-							setSqlAttrEditing(false);
-							setSqlAttrEditError(null);
-						}}
-						onEditSql={(_sectionId, sql) => {
-							resetSqlEditModal();
-							setSqlEditValue(sql);
-							setSqlEditOriginalValue(sql);
-							setSqlEditModalOpen(true);
-						}}
-						onSuggestDescription={async (sectionId) => {
-							if (sectionId !== 'description') return null;
-							const res = await sqlAttributesApi.suggestDescription(sqlAttrId);
-							if (res.error) return null;
-							return res.data;
-						}}
-						onCertificationChange={handleSqlAttrCertificationChange}
-					/>
-				</main>
-				<Toast
-					open={sqlAttrEditError != null || writeError != null}
-					message={sqlAttrEditError ?? writeError ?? ''}
-					variant={ToastVariant.Error}
-					onClose={() => {
-						setSqlAttrEditError(null);
-						setWriteError(null);
-					}}
-				/>
-				<ConfirmModal
-					open={deletingSqlAttr !== null}
-					onCancel={handleDeleteSqlAttrClose}
-					onConfirm={handleDeleteSqlAttrConfirm}
-					title="Delete SQL Attribute"
-					message={[
-						'Are you sure you want to delete ',
-						<strong key="name">{deletingSqlAttr?.name}</strong>,
-						'? This action cannot be undone.',
-					]}
-					confirming={deletingSqlAttrBusy}
-					error={deleteSqlAttrError}
-				/>
-				<ModalCreateNewItem
-					open={sqlEditModalOpen}
-					onClose={handleSqlEditClose}
-					title="SQL Code"
-					submitLabel={sqlEditSubmitting ? 'Saving…' : 'Save'}
-					onSubmit={handleSaveSqlEdit}
-					canSubmit={canSaveSqlEdit}
-					secondaryAction={{
-						label: sqlEditValidating ? 'Validating…' : 'Validate SQL',
-						onClick: handleValidateSqlEdit,
-						disabled:
-							trimmedSqlEditValue.length === 0 ||
-							sqlEditValidating ||
-							sqlEditUnchanged,
-					}}
-				>
-					<SqlEditor
-						value={sqlEditValue}
-						onChange={handleSqlEditChange}
-						label="SQL Code"
-						rows={10}
-					/>
-
-					{sqlEditValidationMessage != null && (
-						<p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-body dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300">
-							{sqlEditValidationMessage}
-						</p>
-					)}
-
-					{sqlEditError != null && (
-						<p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-							{sqlEditError}
-						</p>
-					)}
-				</ModalCreateNewItem>
-			</div>
-		);
-	}
 
 	if (focusId != null && colAttrId != null) {
 		const colAttrTitle = focusedColAttr?.name ?? colAttrId;
 		return (
-			<div className="flex h-full w-full flex-col bg-white dark:bg-zinc-950">
+			<div className="flex h-full w-full flex-col bg-background">
 				<main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
 					<SinglePageView
 						key={colAttrId}
@@ -1464,7 +893,6 @@ export const TermsView = () => {
 										}}
 										aria-label={`Edit ${colAttrTitle}`}
 										title="Edit"
-										iconPosition="left"
 									>
 										<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
 										Edit
@@ -1500,13 +928,13 @@ export const TermsView = () => {
 
 	if (focusId != null) {
 		return (
-			<div className="flex h-full w-full flex-col bg-white dark:bg-zinc-950">
+			<div className="flex h-full w-full flex-col bg-background">
 				<main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
 					<SinglePageView
 						key={focusId}
 						dataId={focusId}
 						getSinglePage={getSinglePage}
-						treeDataEpoch={sqlAttrsEpoch}
+						treeDataEpoch={termEpoch}
 						headerActions={
 							<>
 								{termEditing || !canEditFocusedTerm ? null : (
@@ -1517,25 +945,11 @@ export const TermsView = () => {
 										onClick={() => {
 											setTermEditing(true);
 										}}
-										iconPosition="left"
 									>
 										<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
 										Edit
 									</Button>
 								)}
-								{canEditCatalog ? (
-									<Button
-										theme={ButtonTheme.Primary}
-										size={Size.REGULAR}
-										type="button"
-										onClick={() => setCreateSqlAttrModalOpen(true)}
-										iconPosition="left"
-										shadow
-									>
-										<Icon name={IconName.Plus} className="h-4 w-4" />
-										Create New SQL Attribute
-									</Button>
-								) : null}
 							</>
 						}
 						isEditing={termEditing}
@@ -1551,6 +965,15 @@ export const TermsView = () => {
 						onDataTableCertificationChange={handleTermTableCertificationChange}
 						canCertifyDataTableRow={canCertifyAttributeRow}
 					/>
+					<TermDocumentsSection
+						key={`documents-${focusId}`}
+						termId={focusId}
+						canDecide={canEditCatalog}
+						onOpenTerm={(termId) =>
+							navigate(`/terms?focus=${encodeURIComponent(termId)}`)
+						}
+					/>
+					<TermMetricsSection key={focusId} termId={focusId} />
 					<TermEntitiesSection
 						key={focusId}
 						termId={focusId}
@@ -1563,69 +986,17 @@ export const TermsView = () => {
 					variant={ToastVariant.Error}
 					onClose={() => setWriteError(null)}
 				/>
-				<ModalCreateNewItem
-					open={createSqlAttrModalOpen}
-					onClose={handleCreateSqlAttrClose}
-					title="Create New SQL Attribute"
-					submitLabel={sqlAttrSubmitting ? 'Creating…' : 'Create'}
-					onSubmit={handleCreateSqlAttr}
-					canSubmit={canCreateSqlAttr}
-					secondaryAction={{
-						label: sqlAttrValidating ? 'Validating…' : 'Validate SQL',
-						onClick: handleValidateSqlAttrSql,
-						disabled: trimmedSqlAttrSql.length === 0 || sqlAttrValidating,
-					}}
-				>
-					<div>
-						<label className={FIELD_LABEL_CLASSNAME}>Attribute Name</label>
-						<input
-							type="text"
-							value={sqlAttrName}
-							onChange={(e) => setSqlAttrName(e.target.value)}
-							placeholder="Attribute Name"
-							className={FIELD_INPUT_CLASSNAME}
-						/>
-					</div>
-
-					<div>
-						<label className={FIELD_LABEL_CLASSNAME}>Description (Optional)</label>
-						<textarea
-							value={sqlAttrDescription}
-							onChange={(e) => setSqlAttrDescription(e.target.value)}
-							placeholder="Add Description"
-							rows={3}
-							className={`resize-y ${FIELD_INPUT_CLASSNAME}`}
-						/>
-					</div>
-
-					<div>
-						<SqlEditor value={sqlAttrSql} onChange={handleSqlAttrSqlChange} rows={10} />
-					</div>
-
-					{sqlAttrValidationMessage != null && (
-						<p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-body dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-300">
-							{sqlAttrValidationMessage}
-						</p>
-					)}
-
-					{sqlAttrSubmitError != null && (
-						<p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-							{sqlAttrSubmitError}
-						</p>
-					)}
-				</ModalCreateNewItem>
 			</div>
 		);
 	}
 
 	return (
-		<div className="flex h-full w-full flex-col bg-white dark:bg-zinc-950">
-			<header className="flex items-center gap-3 border-b border-zinc-200 px-6 py-4 dark:border-zinc-800">
-				<Icon name={IconName.Terms} className="h-5 w-5 text-body dark:text-zinc-300" />
-				<h1 className="text-lg font-semibold tracking-tight text-heading dark:text-zinc-100">
-					Terms
-				</h1>
-			</header>
+		<div className="flex h-full w-full flex-col bg-background">
+			<PageHeader
+				title="Terms"
+				icon={IconName.Terms}
+				description="The business vocabulary: what each term means, which columns and metrics carry it, and what documents state about it."
+			/>
 
 			<InfiniteScroll
 				className="flex-1 px-6 py-6"
@@ -1637,6 +1008,36 @@ export const TermsView = () => {
 				// instead (see `error` on `InfiniteScroll`).
 				error={terms.length > 0 ? error : null}
 			>
+				<div className="mb-4">
+					<TabList label="Terms views" variant={TabsVariant.Segmented}>
+						{[
+							{ id: View.Glossary, label: 'Glossary' },
+							{ id: View.Data, label: 'Terms from data' },
+						].map((tab) => (
+							<Tab
+								key={tab.id}
+								selected={view === tab.id}
+								variant={TabsVariant.Segmented}
+								onClick={() =>
+									navigate(tab.id === View.Data ? '/terms?view=data' : '/terms')
+								}
+							>
+								{tab.label}
+								{viewTotals[tab.id] != null && (
+									<span className="text-muted-foreground">
+										{viewTotals[tab.id]}
+									</span>
+								)}
+							</Tab>
+						))}
+					</TabList>
+					<p className="mt-2 text-xs text-muted-foreground">
+						{view === View.Glossary
+							? 'The organisation’s own vocabulary: the Terms its documents define beside the tables’ own, and any Term a person edited or certified.'
+							: 'Terms that stand for a table, made by compile. A definition a document gives one shows on its page; it joins the glossary when a person edits or certifies it. The semantic layer needs them.'}
+					</p>
+				</div>
+
 				{hasLoadedTerms && (
 					<SearchInput
 						value={searchQuery}
@@ -1650,11 +1051,11 @@ export const TermsView = () => {
 				{loading && <TermsLoadingSkeleton />}
 
 				{!loading && error != null && terms.length === 0 && (
-					<div className="mx-auto max-w-lg rounded-2xl border border-red-200/80 bg-white/90 px-8 py-10 text-center shadow-xl shadow-red-100/50 dark:border-red-900/50 dark:bg-zinc-950/80 dark:shadow-none">
-						<h2 className="text-lg font-semibold tracking-tight text-red-800 dark:text-red-300">
+					<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
+						<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
 							Couldn&apos;t load terms
 						</h2>
-						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-red-100 bg-red-50/80 p-3 text-left text-xs text-red-900/80 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-200">
+						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 							{error}
 						</pre>
 						{/* `reload`, not `loadMore`: a failed first page leaves
@@ -1679,7 +1080,22 @@ export const TermsView = () => {
 						title={
 							debouncedSearchQuery
 								? 'No Terms Match Your Search'
-								: 'No Terms Created Yet'
+								: view === View.Glossary
+									? 'No Glossary Yet'
+									: 'No Terms Created Yet'
+						}
+						description={
+							!debouncedSearchQuery && view === View.Glossary
+								? 'No document defines a Term of its own and nobody has edited or certified one. The Terms that stand for tables are under Terms from data.'
+								: undefined
+						}
+						action={
+							!debouncedSearchQuery && view === View.Glossary
+								? {
+										label: 'Terms from data',
+										onClick: () => navigate('/terms?view=data'),
+									}
+								: undefined
 						}
 					/>
 				)}
@@ -1694,7 +1110,7 @@ export const TermsView = () => {
 								columnAttributeCount={
 									badgeCounts.columnAttributes.get(term.id) ?? 0
 								}
-								sqlAttributeCount={badgeCounts.sqlAttributes.get(term.id) ?? 0}
+								metricCount={badgeCounts.metrics.get(term.id) ?? 0}
 								relatedCount={badgeCounts.related.get(term.id) ?? 0}
 								certificationStatus={term.certification}
 								onClick={handleCardClick}

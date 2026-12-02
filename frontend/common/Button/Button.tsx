@@ -4,68 +4,58 @@
 
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
 
+import { Spinner } from '@/common/Spinner';
 import { ButtonTheme, Size } from '@/enums/button';
+
+// The Hopsworks button: one shape, a few looks. Primary is the solid green
+// call to action, Secondary and Outline (and Soft, Minimal) the outlined
+// button for everything else, the danger themes the red-tinted destructive
+// button, and the icon themes the borderless icon button.
+const OUTLINE =
+	'border border-border bg-background text-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted dark:border-input dark:bg-input/30 dark:hover:bg-input/50';
+const DESTRUCTIVE =
+	'border border-transparent bg-destructive/10 text-destructive-foreground hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30';
+const GHOST_ICON =
+	'border border-transparent text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50';
 
 const themeClasses: Record<ButtonTheme, string> = {
 	[ButtonTheme.Primary]:
-		'border border-transparent bg-accent text-white hover:bg-accent-strong disabled:bg-zinc-100 disabled:text-disabled dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500',
-	[ButtonTheme.Secondary]:
-		'border border-zinc-300 bg-white text-body hover:border-accent hover:bg-accent/10 hover:text-accent-strong dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-accent/20 dark:hover:text-accent-soft disabled:border-transparent disabled:bg-zinc-100 disabled:text-disabled dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500',
-	[ButtonTheme.Outline]:
-		'border border-accent bg-white text-accent-strong hover:bg-accent-strong hover:text-white dark:bg-zinc-900 dark:hover:bg-accent-strong disabled:border-zinc-300 disabled:bg-transparent disabled:text-disabled dark:disabled:border-zinc-600 dark:disabled:text-zinc-500',
-	[ButtonTheme.Danger]:
-		'border border-transparent bg-red-600 text-white hover:bg-red-700 disabled:bg-zinc-100 disabled:text-disabled dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500',
-	[ButtonTheme.DangerOutline]:
-		'border border-red-500 bg-white text-red-600 hover:bg-red-600 hover:text-white dark:border-red-500 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-600 disabled:border-zinc-300 disabled:bg-white disabled:text-disabled dark:disabled:border-zinc-600 dark:disabled:bg-zinc-900 dark:disabled:text-zinc-500',
-	[ButtonTheme.DangerSubtle]:
-		'border border-red-300 bg-white text-red-600 hover:bg-red-50 dark:border-red-800 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-950/30 disabled:border-zinc-300 disabled:bg-white disabled:text-disabled dark:disabled:border-zinc-600 dark:disabled:bg-zinc-900 dark:disabled:text-zinc-500',
-	[ButtonTheme.Minimal]:
-		'border border-transparent bg-transparent text-body hover:bg-accent/10 hover:text-accent-strong dark:text-zinc-300 dark:hover:bg-accent/20 dark:hover:text-accent-soft disabled:text-disabled disabled:hover:bg-transparent dark:disabled:text-zinc-500',
-	[ButtonTheme.Icon]:
-		'border border-transparent bg-transparent text-secondary hover:bg-accent/10 hover:text-accent-strong dark:hover:bg-accent/20 dark:hover:text-accent-soft disabled:text-disabled disabled:hover:bg-transparent dark:disabled:text-zinc-600',
-	[ButtonTheme.IconNeutral]:
-		'border border-transparent bg-transparent text-secondary hover:bg-zinc-100 hover:text-body dark:hover:bg-zinc-700 dark:hover:text-zinc-200 disabled:text-disabled disabled:hover:bg-transparent dark:disabled:text-zinc-600',
+		'border border-transparent bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active',
+	[ButtonTheme.Secondary]: OUTLINE,
+	[ButtonTheme.Outline]: OUTLINE,
+	[ButtonTheme.Soft]: OUTLINE,
+	[ButtonTheme.Minimal]: OUTLINE,
+	[ButtonTheme.Danger]: DESTRUCTIVE,
+	[ButtonTheme.DangerOutline]: DESTRUCTIVE,
+	[ButtonTheme.DangerSubtle]: DESTRUCTIVE,
+	[ButtonTheme.Icon]: GHOST_ICON,
+	[ButtonTheme.IconNeutral]: GHOST_ICON,
 	[ButtonTheme.IconDanger]:
-		'border border-transparent bg-transparent text-secondary hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 disabled:text-disabled disabled:hover:bg-transparent dark:disabled:text-zinc-600',
-	[ButtonTheme.Soft]:
-		'border border-accent/40 bg-white text-accent-deep hover:bg-accent/10 dark:border-accent/40 dark:bg-zinc-900 dark:text-accent-soft dark:hover:bg-accent/15 disabled:border-zinc-300 disabled:bg-white disabled:text-disabled dark:disabled:border-zinc-600 dark:disabled:bg-zinc-900 dark:disabled:text-zinc-500',
+		'border border-transparent text-muted-foreground hover:bg-destructive/10 hover:text-destructive-foreground dark:hover:bg-destructive/20',
 };
 
 const sizeClasses: Record<Size, string> = {
-	[Size.SMALL]: 'h-[26px] text-xs',
-	[Size.REGULAR]: 'h-9 text-sm',
-	[Size.LARGE]: 'h-10 text-sm',
-};
-
-const radiusClasses: Record<Size, string> = {
-	[Size.SMALL]: 'rounded-md',
-	[Size.REGULAR]: 'rounded-lg',
-	[Size.LARGE]: 'rounded-xl',
+	[Size.SMALL]: "h-7 gap-1 rounded-md text-[0.8rem] [&_svg:not([class*='size-'])]:size-3.5",
+	[Size.REGULAR]: 'h-8 gap-1.5 rounded-lg text-sm',
+	[Size.LARGE]: 'h-9 gap-1.5 rounded-lg text-sm',
 };
 
 const iconOnlySizeClasses: Record<Size, string> = {
-	[Size.SMALL]: 'w-[26px]',
-	[Size.REGULAR]: 'w-9',
-	[Size.LARGE]: 'w-10',
+	[Size.SMALL]: 'w-7',
+	[Size.REGULAR]: 'w-8',
+	[Size.LARGE]: 'w-9',
 };
 
-export type IconPosition = 'left' | 'right';
-
-const setPaddingClasses = (size: Size, noPadding: boolean): string => {
-	if (noPadding) return 'p-0';
-	return size === Size.SMALL ? 'px-2' : 'px-4';
-};
+const setPaddingClasses = (noPadding: boolean): string => (noPadding ? 'p-0' : 'px-2.5');
 
 export type ButtonProps = {
 	theme?: ButtonTheme;
 	size?: Size;
 	loading?: boolean;
-	iconPosition?: IconPosition;
 	iconOnly?: boolean;
 	noPadding?: boolean;
 	rounded?: boolean;
 	full?: boolean;
-	shadow?: boolean;
 };
 
 export const Button = forwardRef<
@@ -78,12 +68,10 @@ export const Button = forwardRef<
 			theme = ButtonTheme.Primary,
 			size = Size.REGULAR,
 			loading = false,
-			iconPosition,
 			iconOnly = false,
 			noPadding = false,
 			rounded = false,
 			full = false,
-			shadow = false,
 			disabled = false,
 			type = 'button',
 			...props
@@ -97,19 +85,18 @@ export const Button = forwardRef<
 			disabled={disabled || loading}
 			aria-busy={loading || undefined}
 			className={[
-				'inline-flex cursor-pointer items-center justify-center whitespace-nowrap font-medium transition-colors disabled:cursor-default disabled:opacity-100',
+				"inline-flex shrink-0 cursor-pointer items-center justify-center bg-clip-padding font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 				themeClasses[theme],
 				sizeClasses[size],
-				rounded ? 'rounded-full' : radiusClasses[size],
-				iconOnly ? iconOnlySizeClasses[size] : setPaddingClasses(size, noPadding),
+				rounded && 'rounded-full',
+				iconOnly ? iconOnlySizeClasses[size] : setPaddingClasses(noPadding),
 				iconOnly && 'p-0',
-				iconPosition && 'gap-1.5',
 				full && 'w-full',
-				shadow && 'shadow-sm',
 			]
 				.filter(Boolean)
 				.join(' ')}
 		>
+			{loading && <Spinner className="size-4 text-current" />}
 			{children}
 		</button>
 	),

@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState } from 'react';
+import { CHECKBOX_CLASS } from '@/common/fieldClasses';
 import type { Database, Schema, Table } from '@/types/datasources';
 import { DataModels, TableType } from '@/enums/datasources';
-import { Icon } from '@/common/icons';
+import { Icon, IconName } from '@/common/icons';
 import { catalogNodeInfo } from '@/components/dataPage/catalog-node-utils';
 import { getTableType } from '@/components/dataPage/get-table-type';
 import { Text } from '@/common/Text';
 
 const treeRowClassName =
-	'flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm text-heading hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/70';
+	'flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm text-foreground hover:bg-muted/90';
 
 export type DataTreeSelectProps = {
 	databases: Database[];
@@ -336,10 +337,19 @@ export const DataTreeSelect = ({
 				onClick={() => {
 					void onToggle();
 				}}
-				className="inline-flex w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[10px] text-secondary hover:bg-zinc-200/80 dark:hover:bg-zinc-700/80"
+				className="inline-flex w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[10px] text-muted-foreground hover:bg-accent/80"
 				aria-label={isOpen ? 'Collapse' : 'Expand'}
 			>
-				{loadingIds[id] ? '…' : hasChildren ? (isOpen ? '▼' : '▶') : '·'}
+				{loadingIds[id] ? (
+					'…'
+				) : hasChildren ? (
+					<Icon
+						name={IconName.ChevronRight}
+						className={`size-3.5 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+					/>
+				) : (
+					'·'
+				)}
 			</button>
 			<input
 				type={singleSelect ? 'radio' : 'checkbox'}
@@ -351,15 +361,10 @@ export const DataTreeSelect = ({
 					}
 				}}
 				onChange={onSelectionChange}
-				className={`h-4 w-4 cursor-pointer border-zinc-300 text-accent focus:ring-accent/40 dark:border-zinc-600 ${
-					singleSelect ? '' : 'rounded'
-				}`}
+				className={`${CHECKBOX_CLASS} ${singleSelect ? '' : 'rounded'}`}
 			/>
 			<span className="inline-flex shrink-0" title={catalogNodeInfo[node].title} aria-hidden>
-				<Icon
-					name={catalogNodeInfo[node].icon}
-					className="h-4 w-4 text-zinc-500 dark:text-zinc-400"
-				/>
+				<Icon name={catalogNodeInfo[node].icon} className="h-4 w-4 text-muted-foreground" />
 			</span>
 			<Text text={label} />
 		</div>
@@ -385,13 +390,7 @@ export const DataTreeSelect = ({
 	};
 
 	return (
-		<div
-			className={
-				framed
-					? 'rounded-lg border border-zinc-200/90 bg-white/90 p-2 dark:border-zinc-700/90 dark:bg-zinc-950/40'
-					: ''
-			}
-		>
+		<div className={framed ? 'rounded-lg border border-border bg-card p-2' : ''}>
 			<div className="max-h-[min(50vh,420px)] overflow-y-auto">
 				{databases.map((db) => {
 					// Folding a lone schema into its database's row saves a

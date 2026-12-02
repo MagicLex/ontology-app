@@ -27,10 +27,7 @@ OUTPUT = ROOT / "auto_ontology" / "server" / "route_permissions.json"
 EXTRA: dict[str, list[str]] = {
     "GET /api/me": [],
     "GET /api/sources": ["connection:read"],
-    "POST /api/sources": ["connection:manage"],
-    "DELETE /api/sources/{}": ["connection:manage"],
     "POST /api/semantic-compilation/trigger": ["semanticCompilation:manage"],
-    "GET /api/sql-attributes": ["catalog:read"],
     "GET /api/graph": ["catalog:read"],
     "GET /api/graph/history": ["checkpoint:read"],
     "POST /api/graph/restore": ["checkpoint:restore"],
@@ -38,6 +35,19 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],
+    # A member deletes their own conversations; the route lets a holder of
+    # conversation:delete delete anyone's.
+    "DELETE /api/conversations/{}": ["conversation:write"],
+    # Chat drafts a metric for its asker, who alone reads and confirms it.
+    "GET /api/metric-drafts/{}": ["chat:use"],
+    "POST /api/metric-drafts/{}/confirm": ["chat:use"],
+    # The dashboard's tiles show data, as chat answers do: the members who
+    # may chat read and change the one dashboard, and nobody else reads it.
+    "GET /api/dashboard": ["chat:use"],
+    "POST /api/dashboard/tiles": ["chat:use"],
+    "PATCH /api/dashboard/tiles/{}": ["chat:use"],
+    "DELETE /api/dashboard/tiles/{}": ["chat:use"],
+    "POST /api/dashboard/tiles/{}/refresh": ["chat:use"],
     "GET /api/configurations/entity-resolution-pii": ["pii:read"],
     "PUT /api/configurations/entity-resolution-pii": ["pii:manage"],
     # Writes check the Term's edit rule (catalog:edit or its owner) in the
@@ -47,13 +57,34 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/terms/{}/entity-columns/{}/certify": ["catalog:read"],
     "POST /api/terms/{}/entity-columns/{}/reject": ["catalog:read"],
     "GET /api/terms/{}/entities": ["catalog:read"],
+    "GET /api/terms/{}/metrics": ["catalog:read"],
     "POST /api/terms/{}/entities/merge": ["catalog:read"],
     "POST /api/terms/{}/entities/{}/split": ["catalog:read"],
+    "GET /api/documents": ["catalog:read"],
+    "GET /api/documents/items": ["catalog:read"],
+    "GET /api/documents/graph": ["catalog:read"],
+    "GET /api/documents/processes": ["catalog:read"],
+    "POST /api/documents/items/{}/{}/certify": ["catalog:edit"],
+    "POST /api/documents/items/{}/{}/reject": ["catalog:edit"],
+    "POST /api/documents/{}/scan": ["catalog:edit"],
+    "PUT /api/documents/{}/kinds": ["catalog:edit"],
 }
 
 #: Routes upstream had that the Hopsworks app does not serve.
 DROPPED = re.compile(
-    r"^/api/(auth|api-tokens|invitations|sso-discovery|sso-providers|zones|groups|connections)(/|$)"
+    r"^/api/(auth|api-tokens|invitations|sso-discovery|sso-providers|zones|groups|connections"
+    r"|pql-analyses|model|sql-attributes|exploration/sql-attributes|exploration/sql"
+    r"|configurations/sql-query-timeout|terms/\{[^}]+\}/sql-attributes)(/|$)"
+)
+#: Methods of routes the app keeps that it no longer serves: an analysis is
+#: suggested, never written by a person.
+DROPPED_METHODS = frozenset(
+    {
+        "POST /api/custom-analyses",
+        "PUT /api/custom-analyses/{}",
+        "DELETE /api/custom-analyses/{}",
+        "POST /api/custom-analyses/validate",
+    }
 )
 
 
@@ -68,7 +99,7 @@ def build() -> dict[str, list[str]]:
         if DROPPED.match(path):
             continue
         for method, operation in operations.items():
-            if not isinstance(operation, dict):
+            if not isinstance(operation, dict) or key(method, path) in DROPPED_METHODS:
                 continue
             permissions = operation.get("x-auto-ontology-permissions") or {}
             if permissions == "public":

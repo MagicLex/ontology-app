@@ -6,28 +6,30 @@ import { ChevronDown, ChevronUp, Download } from '@/adapters/ui/icons';
 import { downloadCsv } from './export-csv';
 import type { ChartSpec } from './types';
 
-/** Per-chart actions: reveal the underlying rows, or export them as CSV. */
+/** Per-chart actions: reveal the underlying rows, or export them as CSV. Without `onToggleData`, export only. */
 export const ChartToolbar: FC<{
 	spec: ChartSpec;
 	dataOpen: boolean;
 	dataId: string;
-	onToggleData: () => void;
+	onToggleData?: () => void;
 }> = ({ spec, dataOpen, dataId, onToggleData }) => (
 	<div className="result-chart-toolbar">
-		<button
-			type="button"
-			className="result-chart-tool"
-			aria-expanded={dataOpen}
-			aria-controls={dataOpen ? dataId : undefined}
-			onClick={onToggleData}
-		>
-			{dataOpen ? (
-				<ChevronUp className="h-3.5 w-3.5" />
-			) : (
-				<ChevronDown className="h-3.5 w-3.5" />
-			)}
-			{dataOpen ? 'Hide data' : 'Show data'}
-		</button>
+		{onToggleData && (
+			<button
+				type="button"
+				className="result-chart-tool"
+				aria-expanded={dataOpen}
+				aria-controls={dataOpen ? dataId : undefined}
+				onClick={onToggleData}
+			>
+				{dataOpen ? (
+					<ChevronUp className="h-3.5 w-3.5" />
+				) : (
+					<ChevronDown className="h-3.5 w-3.5" />
+				)}
+				{dataOpen ? 'Hide data' : 'Show data'}
+			</button>
+		)}
 		<button
 			type="button"
 			className="result-chart-tool"

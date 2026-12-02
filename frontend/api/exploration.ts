@@ -16,8 +16,6 @@ import type {
 	ExplorationRelationshipsPageDto,
 	ExplorationTermNode,
 	SemanticExplorationGraph,
-	SqlAttributeExplorationDetails,
-	SqlExplorationDetails,
 	TableExplorationDetails,
 	TermExplorationDetails,
 } from '@/types/exploration';
@@ -63,14 +61,6 @@ export const explorationApi = {
 			pageQuery(params),
 		),
 
-	getSqlAttributeExplorationDetails: (attrId: string) =>
-		requests.get<{ data: SqlAttributeExplorationDetails }>(
-			`exploration/sql-attributes/${attrId}/details`,
-		),
-
-	getSqlExplorationDetails: (sqlId: string) =>
-		requests.get<{ data: SqlExplorationDetails }>(`exploration/sql/${sqlId}/details`),
-
 	/** The real hop chain connecting two Terms, for highlighting a clicked term↔term edge. */
 	getSemanticLinkPath: (termId: string, otherTermId: string) =>
 		requests.get<{ data: ExplorationLinkPathDto }>(
@@ -107,7 +97,6 @@ export const explorationApi = {
 					nodeType: 'term',
 					relationshipCount: node.relationship_count,
 					columnAttributesCount: 0,
-					sqlAttributesCount: 0,
 				} satisfies ExplorationTermNode;
 			}
 			return {
@@ -122,7 +111,6 @@ export const explorationApi = {
 				schemaId: node.schema_id ?? '',
 				schemaName: '',
 				columnsCount: 0,
-				sqlCount: 0,
 				termsCount: 0,
 			} satisfies ExplorationDataNode;
 		});

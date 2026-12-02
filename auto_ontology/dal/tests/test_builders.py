@@ -10,7 +10,6 @@ from __future__ import annotations
 from auto_ontology.dal import attributes as a
 from auto_ontology.dal import custom_analyses as ca
 from auto_ontology.dal import datasources as d
-from auto_ontology.dal import sql_attributes as sa
 from auto_ontology.dal import tags as tg
 from auto_ontology.dal import terms as t
 from auto_ontology.dal import zones as z
@@ -39,25 +38,18 @@ def test_the_catalog_is_where_its_reads_look(ontology: Ontology) -> None:
     assert d.fetch_schema_ids_for_database(f"{ontology.prefix}-shop") == [schema]
 
 
-def test_a_foreign_key_and_a_join(ontology: Ontology) -> None:
+def test_a_foreign_key(ontology: Ontology) -> None:
     _, _, customers, orders = _shop(ontology)
     source = ontology.column_of(orders, "customer_id")
     target = ontology.column_of(customers, "id")
 
     ontology.foreign_key(source, target)
-    ontology.table_join(orders, customers, [{"source": "customer_id", "target": "id"}])
 
     declared = {
         row["id"]: row["fk_target_col_id"]
         for row in a.find_unlinked_fk_columns(f"{ontology.prefix}-shop")
     }
     assert declared[source] == target
-    joins = [
-        edge
-        for edge in d.fetch_join_edges()
-        if {edge["source_table_id"], edge["target_table_id"]} == {customers, orders}
-    ]
-    assert len(joins) == 1
 
 
 def test_a_term_of_one_table_of_none_and_of_two(ontology: Ontology) -> None:
@@ -109,24 +101,12 @@ def test_a_semantic_fk_left_out_of_join_paths(ontology: Ontology) -> None:
     ]
 
 
-def test_sql_attributes_and_analyses_reach_their_tables(ontology: Ontology) -> None:
-    _, _, customers, orders = _shop(ontology)
-    term = ontology.term(f"{ontology.prefix}-Customer", represents=[customers])
+def test_a_suggested_analysis(ontology: Ontology) -> None:
+    analysis = ontology.custom_analysis(f"{ontology.prefix}-churn")
 
-    attribute = ontology.sql_attribute(
-        f"{ontology.prefix}-revenue", term_id=term, tables=[orders]
-    )
-    analysis = ontology.custom_analysis(f"{ontology.prefix}-churn", tables=[customers])
-
-    found = sa.get_full_sql_attribute_by_id(attribute)
-    assert found is not None and found["term_id"] == term
-    assert [row["id"] for row in sa.fetch_tables_from_sql_attributes([attribute])] == [
-        orders
-    ]
-    assert ca.get_custom_analysis_by_id(analysis) == analysis
-    assert [row["id"] for row in ca.fetch_tables_from_custom_analyses([analysis])] == [
-        customers
-    ]
+    found = ca.get_suggestion(analysis)
+    assert found is not None
+    assert found["structured_query"] == {"metrics": [f"{ontology.prefix}-churn"]}
 
 
 def test_tags_and_zones_hang_on_what_they_name(ontology: Ontology) -> None:

@@ -4,13 +4,14 @@
 
 import { pageQuery, requests } from './requests';
 import type { CertificationStatus } from '@/enums/certification';
+import type { TermsView } from '@/enums/terms';
 import type {
 	ColumnAttribute,
 	RelatedTermCount,
-	SqlAttribute,
 	Term,
 	TermCount,
 	TermDetail,
+	TermMetrics,
 } from '@/types/terms';
 import type { PageParams, ResponseWithError } from './types';
 
@@ -20,8 +21,8 @@ type PagedResult<T> = { data: T[]; count: number; total: number };
 type AttributeListResult = PagedResult<ColumnAttribute>;
 type AttributeListResponse = ResponseWithError<AttributeListResult>;
 
-type SqlAttributeListResult = PagedResult<SqlAttribute>;
-type SqlAttributeListResponse = ResponseWithError<SqlAttributeListResult>;
+type MetricsResult = { data: TermMetrics };
+type MetricsResponse = ResponseWithError<MetricsResult>;
 
 type SingleResult = { data: TermDetail };
 type SingleResponse = ResponseWithError<SingleResult>;
@@ -77,20 +78,26 @@ type ListResult = {
 	 * into what it already holds instead of replacing it.
 	 */
 	column_attribute_counts: TermCount[];
-	sql_attribute_counts: TermCount[];
+	/** How many metrics of the semantic project read each term's tables. */
+	metric_counts: TermCount[];
 	related_counts: RelatedTermCount[];
+	/** How many Terms each view holds under the same filter. */
+	view_totals?: Record<TermsView, number>;
 };
 type ListResponse = ResponseWithError<ListResult>;
 
 export type TermsListParams = PageParams & {
 	/** Case-insensitive substring filter on the term name. */
 	query?: string;
+	/** One view of the Terms; every Term without. */
+	view?: TermsView;
 };
 
 export const termsApi = {
 	list: (params?: TermsListParams): Promise<ListResponse> =>
 		requests.get<ListResult>('terms', {
 			...(params?.query ? { query: params.query } : {}),
+			...(params?.view ? { view: params.view } : {}),
 			...pageQuery(params),
 		}),
 	get: (id: string): Promise<SingleResponse> => requests.get<SingleResult>(`terms/${id}`),
@@ -107,6 +114,7 @@ export const termsApi = {
 			`terms/${encodeURIComponent(termId)}/column-attributes/${encodeURIComponent(attrId)}`,
 			payload,
 		),
-	getSqlAttributes: (id: string, params?: PageParams): Promise<SqlAttributeListResponse> =>
-		requests.get<SqlAttributeListResult>(`terms/${id}/sql-attributes`, pageQuery(params)),
+	/** Read-only: metrics are defined in the Hopsworks semantic layer. */
+	getMetrics: (id: string): Promise<MetricsResponse> =>
+		requests.get<MetricsResult>(`terms/${encodeURIComponent(id)}/metrics`),
 };

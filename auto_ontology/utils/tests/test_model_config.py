@@ -10,7 +10,7 @@ import pytest
 
 from auto_ontology.utils import model_config
 
-_PREFIXES = ("DEFAULT_MODELS", "REASONING", "NON_REASONING", "EMBED", "RERANK")
+_PREFIXES = ("DEFAULT_MODELS", "REASONING", "NON_REASONING", "EMBED")
 _FIELDS = ("ENDPOINT", "API_KEY", "MODEL")
 _LEGACY = ("NVIDIA_API_KEY", "BASE_URL", "MODEL_NAME")
 
@@ -32,10 +32,6 @@ NVAPI_DEFAULTS = {
     ("NON_REASONING", "ENDPOINT"): "https://integrate.api.nvidia.com/v1",
     ("EMBED", "MODEL"): "nvidia/nemotron-3.5-embed-1b",
     ("EMBED", "ENDPOINT"): "https://integrate.api.nvidia.com/v1",
-    ("RERANK", "MODEL"): "nvidia/nemotron-3.5-rerank-8b",
-    ("RERANK", "ENDPOINT"): (
-        "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-8b/reranking"
-    ),
 }
 
 

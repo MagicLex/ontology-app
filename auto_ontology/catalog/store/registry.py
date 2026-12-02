@@ -12,8 +12,7 @@ containment of a child in its parent or a relationship of its own.
 A property the label does not have is dropped, not refused: callers set
 properties opportunistically. Identity differs per label: ``Table`` and
 ``Column`` arrive with a generated ``id``, ``Schema`` with
-``(database_name, name)``, ``Database`` with ``name``, and a ``Sql`` is one
-node per statement text.
+``(database_name, name)`` and ``Database`` with ``name``.
 
 Only labels whose group is ported have an entry. ``Conversation`` is added
 with its group's node model.
@@ -21,13 +20,11 @@ with its group's node model.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from auto_ontology.catalog.constants import Edges, Labels
-from auto_ontology.semantic.constants import LABEL_SQL_ATTRIBUTE
 from auto_ontology.store import graph_schema
-from auto_ontology.store.graph_schema import NodeModel, md5_hex
+from auto_ontology.store.graph_schema import NodeModel
 
 __all__ = [
     "ENTITIES",
@@ -38,7 +35,6 @@ __all__ = [
     "UnknownLink",
     "entity_spec",
     "link_spec",
-    "md5_hex",
     "projected",
 ]
 
@@ -60,9 +56,6 @@ class EntitySpec:
     #: ``("name",)`` means "unique by name"; ``("parent", "name")`` means
     #: "unique by name within its parent".
     natural_key: tuple[str, ...] = field(default_factory=tuple)
-    #: Natural-key parts that are unique through a stored md5 of the value,
-    #: mapped to the derived property holding the hash.
-    hashed_keys: Mapping[str, str] = field(default_factory=dict)
 
 
 def _spec(label: str, **identity: object) -> EntitySpec:
@@ -71,7 +64,7 @@ def _spec(label: str, **identity: object) -> EntitySpec:
     return EntitySpec(
         label=label,
         model=model,
-        columns=frozenset(model.names),
+        columns=frozenset(model.names) | {p.name for p in model.extra},
         parent_column=parent_column,
         parent_label=parent_label,
         **identity,
@@ -83,15 +76,6 @@ ENTITIES: dict[str, EntitySpec] = {
     Labels.SCHEMA: _spec(Labels.SCHEMA, natural_key=("parent", "name")),
     Labels.TABLE: _spec(Labels.TABLE, natural_key=("parent", "name")),
     Labels.COLUMN: _spec(Labels.COLUMN, natural_key=("parent", "name")),
-    Labels.SQL: _spec(
-        Labels.SQL,
-        natural_key=("sql_full_query",),
-        hashed_keys={"sql_full_query": "sql_hash"},
-    ),
-    Labels.CUSTOM_ANALYSIS: _spec(Labels.CUSTOM_ANALYSIS, natural_key=("name",)),
-    # Creating a SqlAttribute stores its statement with `add_query`, as an
-    # ingest does, so the attribute reaches the same tables and columns.
-    LABEL_SQL_ATTRIBUTE: _spec(LABEL_SQL_ATTRIBUTE, natural_key=("name",)),
 }
 
 
@@ -122,24 +106,6 @@ LINKS: dict[tuple[str, str, str], LinkSpec] = _links(
     LinkSpec(Edges.CONTAINS, Labels.SCHEMA, Labels.TABLE, is_parent_link=True),
     LinkSpec(Edges.CONTAINS, Labels.TABLE, Labels.COLUMN, is_parent_link=True),
     LinkSpec(Edges.FOREIGN_KEY, Labels.COLUMN, Labels.COLUMN),
-    LinkSpec(
-        Edges.JOIN,
-        Labels.TABLE,
-        Labels.TABLE,
-        property_columns=frozenset({"join_columns"}),
-    ),
-    # Column-level JOIN and UNION, written by query ingestion. `refs`
-    # accumulates instead of being overwritten: see `queries._write_link`.
-    LinkSpec(
-        Edges.JOIN, Labels.COLUMN, Labels.COLUMN, property_columns=frozenset({"refs"})
-    ),
-    LinkSpec(
-        Edges.UNION, Labels.COLUMN, Labels.COLUMN, property_columns=frozenset({"refs"})
-    ),
-    LinkSpec(Edges.SQL, Labels.SQL, Labels.TABLE),
-    LinkSpec(Edges.SQL, Labels.SQL, Labels.COLUMN),
-    LinkSpec(Edges.HAS_SQL, Labels.CUSTOM_ANALYSIS, Labels.SQL),
-    LinkSpec(Edges.HAS_SQL, LABEL_SQL_ATTRIBUTE, Labels.SQL),
 )
 
 

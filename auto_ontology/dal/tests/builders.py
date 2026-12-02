@@ -15,9 +15,12 @@ reaches it, with the function that makes it named at the builder:
   a Term that represents no table
                   the Term is made on a table that is then deleted
                   (``catalog.store.db.delete_table``)
-  a Term that represents several tables, a table-level join
-                  a model import (``model_interchange.apply_import_model``),
-                  their only writer
+  a Term that represents several tables, a further table of a Term, a
+  second column of an attribute, an attribute whose ``term_name`` is an
+  earlier name of its Term, a foreign key across databases
+                  written directly (:meth:`Ontology._link`), as the model
+                  import that was their only writer wrote them before plan
+                  revision 6 removed it
   an attribute no column has
                   the attribute is merged onto a column that is then deleted
                   (``catalog.store.db.delete_columns_batch``), as a re-ingest
@@ -34,25 +37,17 @@ candidate, discarded unread when the test ends (root ``conftest.py``).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
 
-from auto_ontology.catalog.constants import Labels, Props
-from auto_ontology.catalog.model.node import CatalogNode
+from auto_ontology.catalog.constants import Labels
 from auto_ontology.dal.types import new_id
 
-#: The label of a SqlAttribute node, as the services write it.
-SQL_ATTRIBUTE = "SqlAttribute"
 #: What a builder gives a column when the test names no type.
 DEFAULT_DATATYPE = "text"
-
-
-def _own_statement(name: str) -> str:
-    quoted = name.replace("'", "''")
-    return f"SELECT '{quoted}' AS name"
 
 
 def unique_prefix(stem: str = "b") -> str:
@@ -196,87 +191,6 @@ class Ontology:
         )
         add_fks(frame, datetime.now(UTC), source.database)
 
-    def _node(self, node_id: str) -> CatalogNode:
-        path = self._paths[node_id]
-        return CatalogNode(
-            name=path.name,
-            label=path.label,
-            props={"name": path.name},
-            existing_id=node_id,
-            match_props={"id": node_id},
-        )
-
-    def statement(
-        self,
-        sql: str,
-        *,
-        tables: Iterable[str] = (),
-        columns: Iterable[str] = (),
-        owner: CatalogNode | None = None,
-    ) -> str:
-        """A SQL statement that references *tables* and *columns*, written as
-        query ingestion and the services write one
-        (``catalog.store.queries.add_query``), and had by *owner* when given.
-        Returns the statement's id."""
-        from auto_ontology.catalog.store.queries import add_query
-
-        statement_id = new_id()
-        node = CatalogNode(
-            name=f"query_{statement_id}",
-            label=Labels.SQL,
-            props={
-                "name": f"query_{statement_id}",
-                "sql_full_query": sql,
-                "total_counter": 1,
-            },
-            existing_id=statement_id,
-            match_props={"sql_full_query": sql},
-        )
-        edges: list[tuple[CatalogNode, CatalogNode, dict]] = []
-        if owner is not None:
-            edges.append((owner, node, {Props.ANALYSIS_ID: owner.get_id()}))
-        for referenced in (*tables, *columns):
-            edges.append((node, self._node(referenced), {Props.SQL_ID: statement_id}))
-        add_query(edges)
-        return statement_id
-
-    def table_join(
-        self, source_table_id: str, target_table_id: str, join_columns: list[dict]
-    ) -> None:
-        """A table-level join, which only a model import writes."""
-        self._import(
-            {
-                "databases": self._catalog_document([source_table_id, target_table_id]),
-                "joins": [
-                    {
-                        "source_table_id": source_table_id,
-                        "target_table_id": target_table_id,
-                        "join_columns": join_columns,
-                    }
-                ],
-            },
-            {},
-        )
-
-    def column_join(
-        self, left_column_id: str, right_column_id: str, *, statement_id: str
-    ) -> None:
-        """A column-level join a statement observed, as query ingestion
-        writes it."""
-        from auto_ontology.catalog.store.queries import add_query
-
-        left, right = self._paths[left_column_id], self._paths[right_column_id]
-        condition = f"{left.table}.{left.name} = {right.table}.{right.name}"
-        add_query(
-            [
-                (
-                    self._node(left_column_id),
-                    self._node(right_column_id),
-                    {Props.JOIN: True, "refs": [f"{statement_id}|{condition}"]},
-                )
-            ]
-        )
-
     # ------------------------------------------------------------------
     # Terms and attributes
     # ------------------------------------------------------------------
@@ -296,14 +210,15 @@ class Ontology:
         One table: ``terms.upsert_table_term``, as compilation writes it.
         None: the same, on a table made for it and then deleted
         (``catalog.store.db.delete_table``), which leaves the Term. Several:
-        a model import, the only writer of a Term several tables represent;
-        the Term is ``generated``, with no synonyms.
+        the Term and its ``REPRESENTS`` written directly
+        (:meth:`_link`), since no writer makes that shape any more; the
+        Term is ``generated``, with no synonyms.
         """
         if len(represents) > 1:
             assert synonyms is None and fallback_reason is None, (
-                "a Term of several tables is imported: no synonyms or fallback"
+                "a Term of several tables is written directly: no synonyms or fallback"
             )
-            term_id = self._imported_term(name, description, represents)
+            term_id = self._written_term(name, description, represents)
         else:
             table_id = represents[0] if represents else self._scratch_table(name)
             from auto_ontology.dal.terms import upsert_table_term
@@ -346,69 +261,37 @@ class Ontology:
 
             delete_data_layer(database)
 
-    def _import(
-        self, data_layer: dict[str, Any], semantic_layer: dict[str, Any]
+    def _link(
+        self, kind: str, source: str, target: str, pairs: Sequence[tuple[str, str]]
     ) -> None:
-        """Apply a model document, without replacing anything."""
-        from auto_ontology.dal.model_interchange import apply_import_model
-        from auto_ontology.server.model_interchange.schemas import (
-            AutoOntologyModelDocument,
+        """The *kind* relationships ``(source id, target id)`` of *pairs*,
+        stamped, each made only when it is not there."""
+        from auto_ontology.store import cypher
+
+        cypher.write_rows(
+            "UNWIND $rows AS row\n"
+            f"MATCH (a:{source}) WHERE a.id = row[0]\n"
+            f"MATCH (b:{target}) WHERE b.id = row[1]\n"
+            f"MERGE (a)-[r:{kind}]->(b) ON CREATE SET r += $prov",
+            [list(pair) for pair in pairs],
         )
 
-        document = {"data_layer": data_layer, "semantic_layer": semantic_layer}
-        apply_import_model(
-            AutoOntologyModelDocument.model_validate(document), replace=False
-        )
-
-    def _imported_term(
+    def _written_term(
         self, name: str, description: str | None, represents: Sequence[str]
     ) -> str:
-        from auto_ontology.dal.terms import fetch_all_terms
+        from auto_ontology.store import cypher, graph_schema
 
-        self._import(
-            {"databases": self._catalog_document(represents)},
-            {
-                "terms": [
-                    {
-                        "id": new_id(),
-                        "name": name,
-                        "description": description or "",
-                        "represents": list(represents),
-                    }
-                ]
-            },
+        term_id = cypher.merge_node(
+            graph_schema.node(graph_schema.TERM),
+            {"name": name, "description": description or ""},
         )
-        found = [row for row in fetch_all_terms(search=name) if row["name"] == name]
-        assert len(found) == 1, f"imported term {name!r}: {found}"
-        return found[0]["id"]
-
-    def _catalog_document(self, table_ids: Iterable[str]) -> list[dict[str, Any]]:
-        """The databases, schemas and tables of *table_ids* as an import
-        document names them: by their live ids, so the import finds them and
-        writes nothing to them."""
-        databases: dict[str, dict[str, dict[str, Any]]] = {}
-        for table_id in table_ids:
-            table = self._paths[table_id]
-            schema_id = table.parent
-            assert schema_id is not None
-            schema = self._paths[schema_id]
-            database_id = schema.parent
-            assert database_id is not None
-            schemas = databases.setdefault(database_id, {})
-            entry = schemas.setdefault(
-                schema_id,
-                {
-                    "id": schema_id,
-                    "name": schema.name,
-                    "database_name": schema.database,
-                    "tables": [],
-                },
-            )
-            entry["tables"].append({"id": table_id, "name": table.name})
-        return [
-            {"id": database_id, "schemas": list(schemas.values())}
-            for database_id, schemas in databases.items()
-        ]
+        self._link(
+            graph_schema.REPRESENTS,
+            Labels.TABLE,
+            graph_schema.TERM,
+            [(table_id, term_id) for table_id in represents],
+        )
+        return term_id
 
     def term_name(self, term_id: str) -> str:
         return self._term_names[term_id]
@@ -524,117 +407,75 @@ class Ontology:
         set_semantic_fk_join_default(table_id, attribute_id, scratch)
         delete_columns_batch([scratch])
 
-    def _columns_document(self, column_ids: Iterable[str]) -> list[dict[str, Any]]:
-        """:meth:`_catalog_document` of the tables of *column_ids*, each
-        listing those of its columns, by their live ids."""
-        column_ids = list(dict.fromkeys(column_ids))
-        tables = [self._paths[column_id].parent for column_id in column_ids]
-        databases = self._catalog_document(dict.fromkeys(tables))  # type: ignore[arg-type]
-        for database in databases:
-            for schema in database["schemas"]:
-                for table in schema["tables"]:
-                    table["columns"] = [
-                        {"id": column_id, "name": self._paths[column_id].name}
-                        for column_id, owner in zip(column_ids, tables, strict=True)
-                        if owner == table["id"]
-                    ]
-        return databases
+    def foreign_key_across(self, source_column_id: str, target_column_id: str) -> None:
+        """A foreign key whose two columns are in different databases, which
+        ingest never records: written directly (:meth:`_link`)."""
+        from auto_ontology.store import graph_schema
 
-    def imported_foreign_key(
-        self, source_column_id: str, target_column_id: str
-    ) -> None:
-        """A foreign key as a model import writes it
-        (``model_interchange.apply_import_model``): the one writer that
-        records a key whose two columns are in different databases."""
-        self._import(
-            {
-                "databases": self._columns_document(
-                    [source_column_id, target_column_id]
-                ),
-                "foreign_keys": [
-                    {
-                        "source_column_id": source_column_id,
-                        "target_column_id": target_column_id,
-                    }
-                ],
-            },
-            {},
+        self._link(
+            graph_schema.FOREIGN_KEY,
+            Labels.COLUMN,
+            Labels.COLUMN,
+            [(source_column_id, target_column_id)],
         )
 
     def represent(self, term_id: str, table_ids: Sequence[str]) -> None:
-        """*table_ids* represent the existing Term *term_id* too: a model
-        import naming the Term with them, the only writer that links a Term
-        to a further table. Its links to other tables stay."""
-        self._import(
-            {"databases": self._catalog_document(table_ids)},
-            {
-                "terms": [
-                    {
-                        "id": term_id,
-                        "name": self._term_names[term_id],
-                        "represents": list(table_ids),
-                    }
-                ]
-            },
+        """*table_ids* represent the existing Term *term_id* too, written
+        directly (:meth:`_link`). Its links to other tables stay."""
+        from auto_ontology.store import graph_schema
+
+        self._link(
+            graph_schema.REPRESENTS,
+            Labels.TABLE,
+            graph_schema.TERM,
+            [(table_id, term_id) for table_id in table_ids],
         )
 
     def attribute_on(self, attribute_id: str, *, term_id: str, column_id: str) -> None:
         """The column *column_id* has the existing attribute *attribute_id*
-        too: a model import naming the attribute on that column, the only
-        writer that gives an attribute a second column."""
-        from auto_ontology.dal.terms import get_full_term_by_id
+        too, written directly (:meth:`_link`): no writer gives an attribute a
+        second column. *term_id* is the attribute's Term."""
+        from auto_ontology.store import graph_schema
 
-        table_id = self._paths[column_id].parent
-        term = get_full_term_by_id(term_id)
-        assert term is not None, term_id
-        represented = [row["id"] for row in term["tables"] if row["id"] == table_id]
-        self._import(
-            {"databases": self._columns_document([column_id])},
-            {
-                "terms": [
-                    {
-                        "id": term_id,
-                        "name": self._term_names[term_id],
-                        "represents": represented,
-                        "columns_attributes": [
-                            {"id": attribute_id, "column_id": column_id}
-                        ],
-                    }
-                ]
-            },
+        self._link(
+            graph_schema.HAS_ATTRIBUTE,
+            Labels.COLUMN,
+            graph_schema.COLUMN_ATTRIBUTE,
+            [(column_id, attribute_id)],
         )
 
-    def imported_attribute(
+    def attribute_named_for(
         self, name: str, *, term_id: str, column_id: str, term_name: str
     ) -> str:
-        """A new ColumnAttribute of *term_id* on *column_id*, written by a
-        model import whose document calls the Term *term_name*: re-importing
-        an export taken before the Term was renamed leaves that name in the
-        attribute's ``term_name``. *column_id* has no other attribute."""
-        from auto_ontology.dal.attributes import find_column_attribute_by_column_id
-        from auto_ontology.dal.terms import get_full_term_by_id
+        """A new ColumnAttribute of *term_id* on *column_id* whose
+        ``term_name`` is *term_name*, an earlier name of the Term, written
+        directly: a model import of an export taken before the Term was
+        renamed left such an attribute. *column_id* has no other attribute."""
+        from auto_ontology.store import cypher, graph_schema
 
-        table_id = self._paths[column_id].parent
-        term = get_full_term_by_id(term_id)
-        assert term is not None, term_id
-        represented = [row["id"] for row in term["tables"] if row["id"] == table_id]
-        self._import(
-            {"databases": self._columns_document([column_id])},
+        column = self._paths[column_id]
+        assert column.parent is not None
+        attribute_id = cypher.merge_node(
+            graph_schema.node(graph_schema.COLUMN_ATTRIBUTE),
             {
-                "terms": [
-                    {
-                        "id": term_id,
-                        "name": term_name,
-                        "represents": represented,
-                        "columns_attributes": [
-                            {"id": new_id(), "name": name, "column_id": column_id}
-                        ],
-                    }
-                ]
+                "name": name,
+                "source_column": column.name,
+                "term_name": term_name,
+                "table_id": column.parent,
             },
         )
-        attribute_id = find_column_attribute_by_column_id(column_id)
-        assert attribute_id is not None, column_id
+        self._link(
+            graph_schema.HAS_ATTRIBUTE,
+            Labels.COLUMN,
+            graph_schema.COLUMN_ATTRIBUTE,
+            [(column_id, attribute_id)],
+        )
+        self._link(
+            graph_schema.PROPERTY_OF,
+            graph_schema.COLUMN_ATTRIBUTE,
+            graph_schema.TERM,
+            [(attribute_id, term_id)],
+        )
         return attribute_id
 
     def update_catalog(self, node_id: str, **properties: Any) -> None:
@@ -650,35 +491,6 @@ class Ontology:
         if "name" in properties:
             self._paths[node_id] = replace(path, name=properties["name"])
 
-    def rewrite_sql_attribute(
-        self,
-        attribute_id: str,
-        expression: str,
-        *,
-        tables: Iterable[str] = (),
-        columns: Iterable[str] = (),
-    ) -> None:
-        """Give the SqlAttribute *attribute_id* the statement *expression*,
-        which references *tables* and *columns*, in place of its own: what
-        ``server.sql_attributes.service.update_sql_attribute`` writes for a
-        new expression (``sql_attributes.detach_existing_sql_edges``, then
-        ``catalog.store.queries.add_query``), without the parse."""
-        from auto_ontology.dal.sql_attributes import (
-            detach_existing_sql_edges,
-            update_sql_attribute,
-        )
-
-        detach_existing_sql_edges(attribute_id)
-        owner = CatalogNode(
-            name=attribute_id,
-            label=SQL_ATTRIBUTE,
-            props={},
-            existing_id=attribute_id,
-            match_props={"id": attribute_id},
-        )
-        self.statement(expression, tables=tables, columns=columns, owner=owner)
-        update_sql_attribute(attribute_id, expression=expression)
-
     def certify_term(self, term_id: str) -> None:
         from auto_ontology.dal.terms import update_term
 
@@ -689,94 +501,20 @@ class Ontology:
 
         assert update_column_attribute(attribute_id, term_id, certified=True)
 
-    # ------------------------------------------------------------------
-    # SQL attributes and analyses, as their services write them
-    # ------------------------------------------------------------------
-
-    def sql_attribute(
-        self,
-        name: str,
-        *,
-        expression: str | None = None,
-        term_id: str | None = None,
-        tables: Iterable[str] = (),
-        columns: Iterable[str] = (),
-        source: str | None = "manual",
-        description: str | None = None,
-        statement: str | None = None,
-        **properties: Any,
-    ) -> str:
-        """A SqlAttribute with its statement *expression*, which references
-        *tables* and *columns*, linked to *term_id* when given: what
-        ``server.sql_attributes.service.create_sql_attribute`` writes, without
-        the parse and the embedding. *statement*, when given, is the text of
-        the statement instead, as an edit of the expression alone leaves it.
-
-        A statement is one node per text, so two owners of one *expression*
-        share it and its references; the default is a text of the
-        attribute's own."""
-        from auto_ontology.dal.sql_attributes import find_attr_by_name, link_to_term
-
-        expression = expression or _own_statement(name)
-
-        node = CatalogNode(
-            name=name,
-            label=SQL_ATTRIBUTE,
-            props={
-                "name": name,
-                "description": description,
-                "expression": expression,
-                "source": source,
-                **properties,
-            },
-            match_props={"name": name},
-        )
-        self.statement(
-            statement or expression, tables=tables, columns=columns, owner=node
-        )
-        found = find_attr_by_name(name, exclude_id=None)
-        assert found is not None, name
-        attribute_id = found["id"]
-        if term_id is not None:
-            link_to_term(attribute_id, term_id)
-        return attribute_id
-
     def custom_analysis(
         self,
         name: str,
         *,
-        sql: str | None = None,
-        tables: Iterable[str] = (),
-        columns: Iterable[str] = (),
+        structured_query: Mapping[str, Any] | None = None,
         description: str | None = None,
-        **properties: Any,
     ) -> str:
-        """A CustomAnalysis with its statement *sql*, which references
-        *tables* and *columns*: what
-        ``server.custom_analyses.service.create_custom_analysis`` writes,
-        without the parse and the embedding. As for :meth:`sql_attribute`,
-        the default *sql* is the analysis's own."""
-        from auto_ontology.dal.custom_analyses import find_analysis_by_name
+        """A suggested CustomAnalysis whose semantic-layer query is
+        *structured_query* (by default one metric named for the analysis), as
+        ``custom_analyses.insert_suggestion`` writes it."""
+        from auto_ontology.dal.custom_analyses import insert_suggestion
 
-        sql = sql or _own_statement(name)
-
-        node = CatalogNode(
-            name=name,
-            label=Labels.CUSTOM_ANALYSIS,
-            props={"name": name, "description": description, **properties},
-            match_props={"name": name},
-        )
-        self.statement(sql, tables=tables, columns=columns, owner=node)
-        found = find_analysis_by_name(name, exclude_id=None)
-        assert found is not None, name
-        return found["id"]
-
-    def pql_analysis(self, name: str, *, pql: str, description: str = "") -> str:
-        from auto_ontology.dal.pql_analyses import upsert_pql_analysis_node
-
-        analysis_id = new_id()
-        upsert_pql_analysis_node(analysis_id, name, description, pql)
-        return analysis_id
+        query = structured_query or {"metrics": [name.replace(" ", "_")]}
+        return insert_suggestion(name, description, query)["id"]
 
     # ------------------------------------------------------------------
     # Governance and access

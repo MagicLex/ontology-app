@@ -18,7 +18,7 @@ from unittest import mock
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, BaseRoute
 from fastapi.testclient import TestClient
 
 from auto_ontology.server import authz, graph_binding
@@ -31,8 +31,13 @@ from auto_ontology.store.testing import AppGraph
 #: other method writes).
 _RONDB = "reads or writes RonDB only"
 _CHATS = "reads or writes a conversation's row in RonDB and the chat files"
+_DASHBOARD = "reads or writes the tiles' rows in RonDB and their result files"
 _NO_STORE = "touches no store: identity, project members, or a job start"
 _POST_READS = "a POST that only reads the graph"
+_DASHBOARD_QUERY = (
+    _POST_READS + ", for what reads personal data, and asks the semantic layer; "
+    "the tile is a row in RonDB and its result a file"
+)
 _ALIAS_DECISION = (
     "checks the edit on the accepted generation, then holds the writer lease "
     "while it rewrites alias rows in Hopsworks feature groups, which the "
@@ -78,6 +83,21 @@ EXCEPTIONS: dict[str, str] = {
         "a write of its own: its answer says whether the compile job started "
         "after the acceptance"
     ),
+    "GET /api/metric-drafts/{}": _RONDB,
+    "POST /api/dashboard/tiles": _DASHBOARD_QUERY,
+    "PATCH /api/dashboard/tiles/{}": _DASHBOARD,
+    "DELETE /api/dashboard/tiles/{}": _DASHBOARD,
+    "POST /api/dashboard/tiles/{}/refresh": _DASHBOARD_QUERY,
+    "POST /api/documents/{}/scan": (
+        "reads the documents in the graph and writes an owner's request to RonDB"
+    ),
+    "PUT /api/documents/{}/kinds": (
+        "reads the documents in the graph and writes an owner's request to RonDB"
+    ),
+    "POST /api/metric-drafts/{}/confirm": (
+        "saves and compiles in the semantic layer under its own lease, then "
+        "mirrors the served build in a write of its own"
+    ),
     "POST /api/model/export": _POST_READS,
     "POST /api/model/import": (
         "async: reads its body on the event loop, then writes in a worker "
@@ -115,15 +135,30 @@ def _app_routes() -> dict[str, str]:
     from auto_ontology.server.__main__ import create_app
 
     found: dict[str, str] = {}
-    for route in iter_route_contexts(create_app().routes):
-        if not isinstance(route.original_route, APIRoute):
-            continue
-        path = authz._PARAMETER.sub("{}", route.path)
+    for route_path, methods in _api_routes(create_app().routes):
+        path = authz._PARAMETER.sub("{}", route_path)
         if not path.startswith("/api/"):
             continue
-        for method in route.methods:
+        for method in methods:
             found[f"{method} {path}"] = method
     return found
+
+
+def _api_routes(routes: list[BaseRoute]) -> Iterator[tuple[str, set[str]]]:
+    """The path, an included router's prefix applied, and the methods of
+    every API route of ``routes``."""
+    try:
+        from fastapi.routing import iter_route_contexts
+    except ImportError:
+        # fastapi 0.136 has no route contexts: include_router copies a
+        # router's routes into the app, prefix applied.
+        for route in routes:
+            if isinstance(route, APIRoute):
+                yield route.path, route.methods
+        return
+    for route in iter_route_contexts(routes):
+        if isinstance(route.original_route, APIRoute):
+            yield route.path, route.methods
 
 
 def test_every_api_route_is_listed_once_with_a_kind() -> None:

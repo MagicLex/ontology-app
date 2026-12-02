@@ -104,6 +104,27 @@ def test_the_chat_transcripts_have_no_table() -> None:
     assert not hasattr(s, "messages") and not hasattr(s, "conversation_analytics")
 
 
+def test_the_sql_attribute_suggestions_have_no_table() -> None:
+    """The cache of suggested SQL attribute descriptions went with the SQL
+    attributes (plan revision 6), and its create step with it."""
+    assert "create:sql_attribute_suggestion" not in {
+        step.id for step in migrations.steps()
+    }
+    assert not hasattr(s, "sql_attribute_suggestion")
+
+
+def test_the_dashboard_s_tiles_have_a_create_step_that_holds_no_result() -> None:
+    """A tile's row is small, well under NDB's row cap: what its query
+    returned is a file (:mod:`auto_ontology.infra.dashboard_files`)."""
+    by_id = {step.id: step for step in migrations.steps()}
+    create = by_id["create:dashboard_tiles"]
+    assert (create.kind, create.table) == ("create", s.dashboard_tiles.name)
+    for column in ("title", "query", "chart", "result_file", "refresh_error"):
+        assert f"{column} " in create.sql, column
+    assert "MEDIUMTEXT" not in create.sql
+    assert "rows" not in {column.name for column in s.dashboard_tiles.columns}
+
+
 def test_every_alteration_step_is_named_in_the_schema() -> None:
     """A column or constraint an alteration adds says so, or the create grows."""
     named = {

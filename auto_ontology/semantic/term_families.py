@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any
 
+from auto_ontology.dal.attributes import fetch_semantic_fk_join_groups
 from auto_ontology.dal.term_families import (
     fetch_family_candidates,
     fetch_family_edges,
@@ -284,15 +285,33 @@ def _expand(seeds: set[str], neighbours: dict[str, set[str]]) -> set[str]:
     return found
 
 
+def semantic_fk_edges(database_name: str) -> list[dict[str, Any]]:
+    """The semantic foreign keys of *database_name* used in join paths, as
+    data edges of ``origin`` ``semantic_fk``: column to the column whose
+    attribute it references."""
+    return [
+        {
+            "source_table_id": row["source_table_id"],
+            "source_column": row["source_column_name"],
+            "target_table_id": row["target_table_id"],
+            "target_column": row["target_column_name"],
+            "origin": "semantic_fk",
+        }
+        for row in fetch_semantic_fk_join_groups(database_name)
+        if row.get("use_in_join_paths")
+    ]
+
+
 def resolve_term_families(database_name: str) -> int:
     """Recompute the term families of *database_name*; return how many exist.
 
-    A ColumnAttribute's vector names its family: compilation refreshes the
-    database's vectors after this, before key inference.
+    The data edges are the declared foreign keys and the semantic ones, so
+    this runs after the semantic foreign keys. A ColumnAttribute's vector
+    names its family: compilation refreshes the database's vectors after this.
     """
     families = detect_term_families(
         fetch_family_candidates(database_name),
-        fetch_family_edges(database_name),
+        [*fetch_family_edges(database_name), *semantic_fk_edges(database_name)],
     )
     linked = replace_term_families(
         database_name,

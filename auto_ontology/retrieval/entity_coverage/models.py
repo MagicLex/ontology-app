@@ -37,7 +37,7 @@ class QuestionExtractionLiteModel(StrictLLMOutputModel):
 
 
 class QuestionExtractionModel(QuestionExtractionLiteModel):
-    """Full sanitize + entity extraction structured output (text-to-sql)."""
+    """Full sanitize + entity extraction structured output."""
 
     subject: str = Field(
         ...,
@@ -73,7 +73,23 @@ class EntityCoverageResponse(BaseModel):
     )
 
 
+class CombinedCandidateFilterModel(BaseModel):
+    """LLM structured output for filtering custom analyses and metrics in one call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    custom_analysis_ids: list[str] = Field(
+        ...,
+        description="IDs of custom analyses to KEEP. Empty list if none are relevant.",
+    )
+    metric_ids: list[str] = Field(
+        ...,
+        description="IDs of metrics to KEEP. Empty list if none are relevant.",
+    )
+
+
 __all__ = [
+    "CombinedCandidateFilterModel",
     "QuestionExtractionLiteModel",
     "QuestionExtractionModel",
     "EntityCoverageResponse",

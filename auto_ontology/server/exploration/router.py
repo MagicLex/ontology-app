@@ -20,8 +20,6 @@ from auto_ontology.server.responses import (
     ExplorationLinkPathResponse,
     ExplorationRelatedNodesResponse,
     SemanticExplorationGraphResponse,
-    SqlAttributeExplorationDetailsResponse,
-    SqlExplorationDetailsResponse,
     TableExplorationDetailsResponse,
     TableZonesResponse,
     TermExplorationDetailsResponse,
@@ -65,7 +63,7 @@ _SEMANTIC_GRAPH_LIMIT_QUERY = Query(
 
 @router.get("/exploration/edges", response_model=ExplorationEdgeListResponse)
 def list_data_exploration_edges() -> dict:
-    """Table connections backed by a shared SQL query or a foreign key."""
+    """Table connections backed by a foreign key."""
     rows = service.fetch_data_exploration_edges(zone_ids=None)
     return {"data": rows, "count": len(rows)}
 
@@ -101,7 +99,7 @@ def get_table_exploration_details(
     skip: int = SKIP_QUERY,
     limit: int | None = LIMIT_QUERY,
 ) -> dict:
-    """Columns-adjacent SQL and one ordered page of Term details for an Exploration modal."""
+    """One ordered page of Term details for an Exploration modal."""
     return {
         "data": service.fetch_table_exploration_details(
             table_id, zone_ids=None, skip=skip, limit=limit
@@ -131,7 +129,7 @@ def get_term_exploration_details(
     response_model=ColumnExplorationDetailsResponse,
 )
 def get_column_exploration_details(column_id: str) -> dict:
-    """The Column's own ColumnAttribute, FK target, referencing FK Columns and Sql queries, for expanding it on the Exploration graph."""
+    """The Column's own ColumnAttribute, FK target and referencing FK Columns, for expanding it on the Exploration graph."""
     return {"data": service.fetch_column_exploration_details(column_id, zone_ids=None)}
 
 
@@ -152,26 +150,6 @@ def get_column_attribute_exploration_details(
             attr_id, zone_ids=None, skip=skip, limit=limit
         )
     }
-
-
-@router.get(
-    "/exploration/sql-attributes/{attr_id}/details",
-    response_model=SqlAttributeExplorationDetailsResponse,
-)
-def get_sql_attribute_exploration_details(attr_id: str) -> dict:
-    """A SqlAttribute's own Sql query and owning Term, for expanding it on the Exploration graph."""
-    return {
-        "data": service.fetch_sql_attribute_exploration_details(attr_id, zone_ids=None)
-    }
-
-
-@router.get(
-    "/exploration/sql/{sql_id}/details",
-    response_model=SqlExplorationDetailsResponse,
-)
-def get_sql_exploration_details(sql_id: str) -> dict:
-    """CustomAnalysis, Column, Table and SqlAttribute nodes hanging off this Sql node, for expanding it on the Exploration graph."""
-    return {"data": service.fetch_sql_exploration_details(sql_id, zone_ids=None)}
 
 
 @router.get(
@@ -201,8 +179,8 @@ def get_exploration_node_relationships(
     ),
     layer: Literal["data", "semantic"] = Query(
         description=(
-            "Which graph to walk: ``data`` relates tables sharing a SQL query or "
-            "a foreign key, ``semantic`` relates terms sharing a table."
+            "Which graph to walk: ``data`` relates tables joined by a foreign "
+            "key, ``semantic`` relates terms sharing a table."
         )
     ),
     skip: int = SKIP_QUERY,

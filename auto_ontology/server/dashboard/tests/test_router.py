@@ -1,0 +1,911 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+
+"""The dashboard's routes, through the app's identity check and route
+permissions, against the session's store, chat files of the test's own and
+the fake gateway serving the wwi project: which answers become tiles, what a
+refresh replaces and what it leaves, who may do what, and the limits."""
+
+from __future__ import annotations
+
+import contextvars
+import os
+import threading
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+import yaml
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+from auto_ontology.dal import dashboard as tiles
+from auto_ontology.dal import schema as s
+from auto_ontology.dal.tags import PII_TAG_NAME, TARGET_COLUMN, get_tag_by_name
+from auto_ontology.dal.tests.builders import Ontology
+from auto_ontology.hopsworks import identity
+from auto_ontology.hopsworks.tests.semantic_fakes import (
+    FakeSemanticLayerError,
+    FakeSemanticProject,
+)
+from auto_ontology.infra import dashboard_files
+from auto_ontology.retrieval.semantic_chat.plan import SemanticPlan
+from auto_ontology.retrieval.semantic_chat.tests.support import (
+    FakeAsk,
+    chat,
+    events,
+    reply,
+    result,
+    wwi_system,
+)
+from auto_ontology.retrieval.visualization.chart_specs import build_chart_spec
+from auto_ontology.retrieval.visualization.prompts import PlotRecommendation
+from auto_ontology.server import authz, graph_binding
+from auto_ontology.server.chat import conversation_dal
+from auto_ontology.server.chat.helpers import build_result_message
+from auto_ontology.server.dashboard import router as dashboard
+from auto_ontology.server.dashboard import service
+from auto_ontology.server.entities.tests.test_router import KEY, _signed
+from auto_ontology.store.testing import AppGraph
+
+OWNER, SCIENTIST, COLLEAGUE, OBSERVER = "owner", "scientist", "colleague", "observer"
+ROLES = {
+    OWNER: "admin",
+    SCIENTIST: "editor",
+    COLLEAGUE: "editor",
+    OBSERVER: "reader",
+}
+
+BY_STATUS = "How many orders were placed in March 2025, by status?"
+MARCH = [
+    {"order__status": "Delivered", "order_count": 31},
+    {"order__status": "Shipped", "order_count": 7},
+    {"order__status": "Cancelled", "order_count": 4},
+]
+APRIL = [
+    {"order__status": "Delivered", "order_count": 40},
+    {"order__status": "Shipped", "order_count": 3},
+]
+BARS = PlotRecommendation(
+    plot_type="bar", title="Orders by status", x="order__status", y="order_count"
+)
+
+
+@pytest.fixture(autouse=True)
+def require_store(chat_directory: Path, dashboard_directory: Path) -> Iterator[None]:
+    if not os.environ.get("MYSQL_USER"):
+        pytest.skip("MYSQL_* not set")
+    from auto_ontology.dal.session import store
+
+    def clean() -> None:
+        store().query_write(s.dashboard_tiles.delete())
+        store().query_write(s.conversations.delete())
+
+    clean()
+    yield
+    clean()
+
+
+@pytest.fixture
+def wwi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[FakeSemanticProject, dict[tuple[str, str], str]]:
+    """The wwi system with the ids of its columns, and the dashboard asking
+    its gateway through a chat whose model would fail the test if it were
+    asked."""
+    fake, columns = wwi_system()
+    the_chat = chat(fake, FakeAsk([]))
+    monkeypatch.setattr(service, "chat", lambda: the_chat)
+    return fake, columns
+
+
+@pytest.fixture
+def system(
+    wwi: tuple[FakeSemanticProject, dict[tuple[str, str], str]],
+) -> FakeSemanticProject:
+    return wwi[0]
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv(identity.KEY_ENV, KEY)
+    monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
+    monkeypatch.setattr(identity.member_roles, "role", ROLES.get)
+    app = FastAPI(dependencies=[Depends(authz.authorize)])
+    app.add_middleware(authz.IdentityMiddleware)
+    app.include_router(dashboard.router, prefix="/api")
+    return TestClient(app)
+
+
+def _asked(
+    fake: FakeSemanticProject,
+    user: str,
+    question: str,
+    replied: SemanticPlan,
+    rows: list[dict[str, Any]],
+    plot: PlotRecommendation | None = None,
+) -> tuple[str, str]:
+    """A conversation of ``user`` in which chat answered ``question`` with
+    ``rows``, kept as the chat keeps a turn: the answer, then its chart or
+    its table. Returns the conversation's id and the answer's message id."""
+    fake.rows = lambda request: rows
+    # Twice: a query grouped by an entity alone is asked again before it runs.
+    answer = result(events(chat(fake, FakeAsk([replied, replied])), question))
+    conversation_id = uuid.uuid4()
+    prepared = conversation_dal.prepare_conversation(
+        conversation_id=conversation_id, user_id=user, question=question, source="test"
+    )
+    message_id = conversation_dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=user,
+        analytics_id=prepared.analytics_id,
+        response=answer["response"],
+        sql_code=answer["sql_code"],
+        semantic_query=answer["semantic_query"],
+    )
+    charts = [build_chart_spec(pd.DataFrame(rows), plot)] if plot else None
+    built = build_result_message(answer["sql_response_from_db"], charts)
+    assert built is not None
+    conversation_dal.persist_result_message(
+        conversation_id=conversation_id,
+        user_id=user,
+        content=built[0],
+        sql_response=built[1],
+    )
+    return str(conversation_id), message_id
+
+
+def _orders_by_status(fake: FakeSemanticProject, user: str = SCIENTIST) -> tuple:
+    return _asked(
+        fake,
+        user,
+        BY_STATUS,
+        reply(
+            metrics=["order_count"],
+            group_by=["order__status"],
+            time_start="2025-03-01",
+            time_end="2025-03-31",
+        ),
+        MARCH,
+        BARS,
+    )
+
+
+def _add(client: TestClient, source: tuple, user: str = SCIENTIST) -> Any:
+    return client.post(
+        "/api/dashboard/tiles",
+        json={"conversation_id": source[0], "message_id": source[1]},
+        headers=_signed(user),
+    )
+
+
+def _refresh(client: TestClient, tile_id: str, user: str = SCIENTIST) -> Any:
+    return client.post(f"/api/dashboard/tiles/{tile_id}/refresh", headers=_signed(user))
+
+
+def _listed(client: TestClient, user: str = SCIENTIST, query: str = "") -> Any:
+    response = client.get(f"/api/dashboard{query}", headers=_signed(user))
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+def _executed(fake: FakeSemanticProject) -> int:
+    return len([call for call in fake.calls if call[0] == "execute"])
+
+
+def _files(root: Path, tile_id: str) -> list[str]:
+    return sorted(path.name for path in (root / "dashboard" / tile_id).iterdir())
+
+
+def _low_stock(fake: FakeSemanticProject, user: str = OWNER) -> tuple:
+    return _asked(
+        fake,
+        user,
+        "Which products have fewer than 20 in stock?",
+        reply(
+            "listing",
+            group_by=["product__product_name"],
+            filters=[("product__stock_on_hand", "<", "20")],
+        ),
+        [{"product__product_name": "USB rocket launcher (Gray)"}],
+    )
+
+
+def _per_customer(fake: FakeSemanticProject, user: str = SCIENTIST) -> tuple:
+    return _asked(
+        fake,
+        user,
+        "How many orders did each customer place?",
+        reply(metrics=["order_count"], group_by=["customer"]),
+        [{"customer": 7, "order_count": 3}],
+    )
+
+
+def _tag_personal(column_id: str) -> None:
+    """Tag the column ``column_id`` PII, as a member does on the column's
+    page."""
+    found = get_tag_by_name(PII_TAG_NAME)
+    tag_id = found["id"] if found else Ontology().tag(PII_TAG_NAME)
+    Ontology().label(tag_id, TARGET_COLUMN, column_id, by=OWNER)
+
+
+def _queried(fake: FakeSemanticProject, since: int) -> list[str]:
+    """The calls since ``since`` that plan or run a query."""
+    return [c[0] for c in fake.calls[since:] if c[0] in ("query", "sql", "execute")]
+
+
+def _without_metric(fake: FakeSemanticProject, metric: str) -> dict[str, str]:
+    """Serve a build without ``metric``; returns the files served before."""
+    before = dict(fake.files)
+    [generated] = list(fake.files)
+    project = yaml.safe_load(fake.files[generated])
+    project["metrics"] = [m for m in project["metrics"] if m["name"] != metric]
+    fake.serve({generated: yaml.safe_dump(project)})
+    return before
+
+
+# ---------------------------------------------------------------------------
+# Adding
+# ---------------------------------------------------------------------------
+
+
+def test_an_answer_with_a_chart_becomes_a_tile_with_a_result_of_its_own(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    source = _orders_by_status(system)
+    ran = _executed(system)
+
+    added = _add(client, source)
+
+    assert added.status_code == 201, added.text
+    tile = added.json()["data"]
+    assert (tile["title"], tile["kind"], tile["charted"]) == (
+        BY_STATUS,
+        "metric_query",
+        True,
+    )
+    assert tile["request"]["metrics"] == ["order_count"]
+    assert tile["request"]["time_range"] == {"start": "2025-03-01", "end": "2025-03-31"}
+    assert tile["created_by"] == SCIENTIST
+    assert tile["source"] == {
+        "conversation_id": source[0],
+        "message_id": source[1],
+        "available": True,
+    }
+    assert tile["refresh_error"] is None
+    found = tile["result"]
+    assert (found["rows"], found["columns"]) == (
+        MARCH,
+        ["order__status", "order_count"],
+    )
+    assert found["build"] == 100
+    assert found["chart"]["type"] == "bar"
+    assert found["chart"]["data"] == MARCH
+    assert found["semantic_query"]["request"] == tile["request"]
+    assert found["semantic_query"]["sql"].startswith("SELECT /* fake plan */")
+    assert _executed(system) == ran + 1, "the tile's query ran once, for the tile"
+    assert service.chat().ask.asked == [], "and no model was asked"
+    row = tiles.get_tile(tile["id"])
+    assert _files(dashboard_directory, tile["id"]) == [f"{row['result_file']}.json"]
+    assert row["chart"]["x"] == "order__status"
+
+
+def test_every_member_who_may_chat_sees_the_tile_and_only_its_adder_its_conversation(
+    client: TestClient, system: FakeSemanticProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+
+    theirs = _listed(client, COLLEAGUE)
+
+    assert theirs["limits"] == {"tiles": 24, "rows": 1000, "refreshes": 2}
+    [seen] = theirs["tiles"]
+    assert (seen["id"], seen["result"]["rows"]) == (tile["id"], MARCH)
+    assert seen["source"] == {
+        "conversation_id": None,
+        "message_id": None,
+        "available": False,
+    }, "a conversation is its owner's: nobody else is told which one"
+    [mine] = _listed(client, SCIENTIST)["tiles"]
+    assert mine["source"] == tile["source"]
+
+    def unread(*_args: Any) -> Any:
+        raise AssertionError("no result file is read")
+
+    monkeypatch.setattr(dashboard_files.files(), "read_result", unread)
+    [light] = _listed(client, SCIENTIST, "?results=false")["tiles"]
+    assert (light["id"], light["result"]) == (tile["id"], None)
+    assert light["source"]["message_id"] == tile["source"]["message_id"]
+
+
+def test_an_answer_shown_as_a_table_becomes_a_table_tile(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    low = [{"product__product_name": "USB rocket launcher (Gray)"}]
+
+    tile = _add(client, _low_stock(system), OWNER).json()["data"]
+
+    assert (tile["kind"], tile["charted"]) == ("listing", False)
+    assert tile["request"]["filters"] == [
+        {"group_by": "product__stock_on_hand", "op": "<", "value": 20}
+    ]
+    assert (tile["result"]["rows"], tile["result"]["chart"]) == (low, None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [
+        ("document", "from the documents alone"),
+        ("draft", "drafted metric"),
+        ("no_dimension", "ran no query"),
+        ("refused", "ran no query"),
+        ("information", "ran no query"),
+    ],
+)
+def test_an_answer_that_ran_no_query_cannot_be_a_tile(
+    client: TestClient, system: FakeSemanticProject, kind: str, said: str
+) -> None:
+    conversation = conversation_dal.create_conversation(SCIENTIST, "Backorders")
+    conversation_dal.add_message(
+        conversation["id"], SCIENTIST, role="user", content="What is a backorder?"
+    )
+    answer = conversation_dal.add_message(
+        conversation["id"],
+        SCIENTIST,
+        role="assistant",
+        content="An order line that waits for stock [1].",
+        semantic_query={"project": "sales_ontology_p3", "build": 100, "kind": kind},
+    )
+
+    refused = _add(client, (conversation["id"], answer["id"]))
+
+    assert refused.status_code == 422, refused.text
+    assert said in refused.json()["detail"]
+    assert tiles.count_tiles() == 0
+    assert _executed(system) == 0
+
+
+def test_only_an_answer_of_the_caller_s_own_conversation_is_added_and_only_once(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    source = _orders_by_status(system)
+    messages = conversation_dal.get_conversation(source[0], SCIENTIST)["messages"]
+    question, _, chart = messages
+
+    assert _add(client, source, COLLEAGUE).status_code == 404
+    assert _add(client, (source[0], str(uuid.uuid4()))).status_code == 404
+    assert _add(client, (str(uuid.uuid4()), source[1])).status_code == 404
+    assert _add(client, (source[0], question["id"])).status_code == 422
+    assert _add(client, (source[0], chart["id"])).status_code == 422
+    assert _add(client, ("not-a-uuid", source[1])).status_code == 422
+    assert tiles.count_tiles() == 0
+
+    assert _add(client, source).status_code == 201
+    again = _add(client, source)
+    assert again.status_code == 409
+    assert "already" in again.json()["detail"]
+    assert tiles.count_tiles() == 1
+
+
+def test_a_full_dashboard_takes_no_more_tiles_and_runs_nothing_for_them(
+    client: TestClient, system: FakeSemanticProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "MAX_TILES", 1)
+    assert _add(client, _orders_by_status(system)).status_code == 201
+    another = _orders_by_status(system, OWNER)
+    ran = _executed(system)
+
+    refused = _add(client, another, OWNER)
+
+    assert refused.status_code == 409
+    assert "holds 1 tiles" in refused.json()["detail"]
+    assert _executed(system) == ran
+    assert tiles.count_tiles() == 1
+
+
+def test_an_answer_whose_query_no_longer_runs_is_not_added(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    source = _orders_by_status(system)
+
+    system.failing_metrics = {"order_count": "the query failed on Trino"}
+    failed = _add(client, source)
+    system.failing_metrics = {}
+    _without_metric(system, "order_count")
+    refused = _add(client, source)
+
+    assert (failed.status_code, refused.status_code) == (502, 409)
+    assert "could not be run" in failed.json()["detail"]
+    assert "no longer accepts" in refused.json()["detail"]
+    assert "has no metric order_count" in refused.json()["detail"]
+    assert tiles.count_tiles() == 0
+    assert not (dashboard_directory / "dashboard").exists()
+
+
+# ---------------------------------------------------------------------------
+# Refreshing
+# ---------------------------------------------------------------------------
+
+
+def test_a_refresh_runs_the_query_again_and_replaces_the_result(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    [first] = _files(dashboard_directory, tile["id"])
+    system.rows = lambda request: APRIL
+    system.answered = {"cache": "hit", "served_from": None}
+    ran = _executed(system)
+
+    refreshed = _refresh(client, tile["id"], COLLEAGUE)
+
+    assert refreshed.status_code == 200, refreshed.text
+    now = refreshed.json()["data"]
+    assert now["refresh_error"] is None
+    assert now["result"]["rows"] == APRIL
+    assert now["result"]["chart"]["data"] == APRIL
+    assert now["result"]["chart"]["title"] == "Orders by status"
+    assert now["result"]["semantic_query"]["cache"] == "hit"
+    assert now["result"]["refreshed_at"] > tile["result"]["refreshed_at"]
+    assert now["source"]["available"] is False, "the colleague's view of it"
+    assert _executed(system) == ran + 1
+    assert service.chat().ask.asked == []
+    [kept] = _files(dashboard_directory, tile["id"])
+    assert kept != first, "a new file, the earlier one deleted"
+    [listed] = _listed(client)["tiles"]
+    assert listed["result"]["rows"] == APRIL
+
+
+def test_a_value_that_is_no_number_is_kept_as_none(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    """A ratio over nothing comes back as NaN, which JSON cannot carry: the
+    dashboard still answers."""
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    system.rows = lambda request: [
+        {"order__status": "Delivered", "order_count": float("nan")},
+        {"order__status": "Shipped", "order_count": float("inf")},
+        {"order__status": "Cancelled", "order_count": 4},
+    ]
+
+    refreshed = _refresh(client, tile["id"])
+
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["data"]["result"]["rows"] == [
+        {"order__status": "Delivered", "order_count": None},
+        {"order__status": "Shipped", "order_count": None},
+        {"order__status": "Cancelled", "order_count": 4},
+    ]
+    [listed] = _listed(client)["tiles"]
+    assert listed["result"]["rows"][0]["order_count"] is None
+
+
+def test_a_query_the_served_build_no_longer_accepts_leaves_the_tile_not_current(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    kept = _files(dashboard_directory, tile["id"])
+    earlier = _without_metric(system, "order_count")
+    ran = _executed(system)
+
+    refused = _refresh(client, tile["id"])
+
+    assert refused.status_code == 200, refused.text
+    stale = refused.json()["data"]
+    assert stale["refresh_error"]["message"] == (
+        "The semantic layer no longer accepts this query: the semantic project "
+        "has no metric order_count"
+    )
+    assert stale["refresh_error"]["at"] > tile["result"]["refreshed_at"]
+    assert stale["result"] == tile["result"], "the result it had"
+    assert _files(dashboard_directory, tile["id"]) == kept
+    assert _executed(system) == ran
+    [listed] = _listed(client, COLLEAGUE)["tiles"]
+    assert listed["refresh_error"] == stale["refresh_error"]
+
+    system.serve(earlier)
+    system.rows = lambda request: APRIL
+    current = _refresh(client, tile["id"]).json()["data"]
+
+    assert current["refresh_error"] is None
+    assert (current["result"]["rows"], current["result"]["build"]) == (APRIL, 102)
+
+
+def test_a_semantic_layer_that_fails_leaves_the_result_and_says_so(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    system.failing_metrics = {"order_count": "the query failed on Trino"}
+
+    failed = _refresh(client, tile["id"]).json()["data"]
+
+    assert failed["refresh_error"]["message"].startswith(
+        "The query could not be run: the semantic layer could not run the query"
+    )
+    assert "Trino" in failed["refresh_error"]["message"]
+    assert failed["result"] == tile["result"]
+
+
+def test_a_query_that_reads_personal_data_now_leaves_the_tile_with_no_result(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    """A column tagged PII after the answer was saved: the tile's query
+    groups by it, so the refresh is refused before anything is planned, and
+    the values the tile showed go, since nobody reads them through the app
+    any more."""
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    service.chat().personal = lambda: {"order__status"}
+    ran = len(system.calls)
+
+    refused = _refresh(client, tile["id"]).json()["data"]
+
+    said = refused["refresh_error"]["message"]
+    assert "order__status read personal data" in said
+    assert said.endswith("The result the tile had was removed")
+    assert refused["result"] is None
+    assert not (dashboard_directory / "dashboard" / tile["id"]).exists()
+    assert not [c for c in system.calls[ran:] if c[0] in ("sql", "execute")]
+    [listed] = _listed(client, COLLEAGUE)["tiles"]
+    assert (listed["result"], listed["refresh_error"]["message"]) == (None, said)
+
+    service.chat().personal = lambda: set()
+    again = _refresh(client, tile["id"]).json()["data"]
+
+    assert (again["result"]["rows"], again["refresh_error"]) == (MARCH, None)
+
+
+# ---------------------------------------------------------------------------
+# Reading: what reads personal data now, checked with no query
+# ---------------------------------------------------------------------------
+
+
+def test_a_result_read_after_its_column_was_tagged_personal_is_removed(
+    client: TestClient,
+    wwi: tuple[FakeSemanticProject, dict[tuple[str, str], str]],
+    dashboard_directory: Path,
+) -> None:
+    """Nobody refreshed the tile since the order's status was tagged PII:
+    the next member to open the dashboard is not shown the values, and they
+    are gone for everyone, as on a refresh refused for personal data."""
+    system, columns = wwi
+    by_status = _add(client, _orders_by_status(system)).json()["data"]
+    low_stock = _add(client, _low_stock(system), OWNER).json()["data"]
+    _tag_personal(columns[("sales_orders", "status")])
+    since = len(system.calls)
+
+    listed = {tile["id"]: tile for tile in _listed(client, COLLEAGUE)["tiles"]}
+
+    emptied = listed[by_status["id"]]
+    said = emptied["refresh_error"]["message"]
+    assert "order__status read personal data" in said
+    assert said.endswith("The result the tile had was removed")
+    assert (emptied["result"], emptied["withheld"]) == (None, None)
+    assert not (dashboard_directory / "dashboard" / by_status["id"]).exists()
+    assert tiles.get_tile(by_status["id"])["result_file"] is None
+    untouched = listed[low_stock["id"]]
+    assert untouched["result"] == low_stock["result"]
+    assert (untouched["refresh_error"], untouched["withheld"]) == (None, None)
+    assert _queried(system, since) == [], "the check runs no query"
+    assert service.chat().ask.asked == []
+    [again] = [
+        tile
+        for tile in _listed(client, SCIENTIST)["tiles"]
+        if tile["id"] == by_status["id"]
+    ]
+    assert (again["result"], again["refresh_error"]["message"]) == (None, said)
+
+
+def test_a_result_that_cannot_be_checked_is_not_given_and_is_kept(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    """Without a served build to tell what reads personal data, no result is
+    handed out unchecked; the files stay for when it can be told."""
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    kept = _files(dashboard_directory, tile["id"])
+    served = system.current_build_id
+    system.current_build_id = None
+
+    [withheld] = _listed(client, COLLEAGUE)["tiles"]
+    refreshed = _refresh(client, tile["id"]).json()["data"]
+
+    assert withheld["result"] is None
+    assert withheld["refresh_error"] is None
+    assert withheld["withheld"] == (
+        "The result could not be checked against what reads personal data: the "
+        "semantic project serves no build"
+    )
+    assert refreshed["result"] is None
+    assert refreshed["withheld"] == withheld["withheld"]
+    assert refreshed["refresh_error"]["message"] == (
+        "The query could not be run: the semantic project serves no build"
+    )
+    assert _files(dashboard_directory, tile["id"]) == kept
+
+    def down() -> Any:
+        raise FakeSemanticLayerError(503, "the gateway is restarting")
+
+    system.current_build_id = served
+    serving = system.serving
+    system.serving = down  # type: ignore[method-assign]
+    [unanswered] = _listed(client)["tiles"]
+    assert unanswered["result"] is None
+    assert "does not answer" in unanswered["withheld"]
+
+    system.serving = serving  # type: ignore[method-assign]
+    [shown] = _listed(client)["tiles"]
+    assert (shown["result"], shown["withheld"]) == (tile["result"], None)
+    assert shown["refresh_error"] is not None, "until a refresh succeeds"
+
+
+def test_a_tile_over_an_entity_is_withheld_while_the_build_cannot_be_read(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    """The served build's definition says which key each entity is over; while
+    it cannot be read, whether a tile grouped by an entity reads personal data
+    cannot be told, so that tile alone is withheld and a refresh of it keeps
+    its result."""
+    per_customer = _add(client, _per_customer(system)).json()["data"]
+    by_status = _add(client, _orders_by_status(system)).json()["data"]
+
+    def unreadable(build_id: int | None = None) -> Any:
+        raise FakeSemanticLayerError(503, "the artifact store is restarting")
+
+    system.get_artifact = unreadable  # type: ignore[method-assign]
+    system.serve(dict(system.files))
+    ran = _executed(system)
+
+    listed = {tile["id"]: tile for tile in _listed(client, COLLEAGUE)["tiles"]}
+    refreshed = _refresh(client, per_customer["id"]).json()["data"]
+
+    assert listed[per_customer["id"]]["result"] is None
+    assert (
+        "cannot be told whether the query reads personal data"
+        in (listed[per_customer["id"]]["withheld"])
+    )
+    assert listed[by_status["id"]]["result"] == by_status["result"]
+    assert listed[by_status["id"]]["withheld"] is None
+    assert refreshed["result"] is None
+    assert refreshed["refresh_error"]["message"].startswith(
+        "The query could not be run: the served build's definition cannot be read"
+    )
+    assert _executed(system) == ran
+    assert (dashboard_directory / "dashboard" / per_customer["id"]).exists()
+
+
+def test_a_refresh_beyond_what_runs_at_once_is_told_to_retry(
+    client: TestClient, system: FakeSemanticProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    monkeypatch.setattr(service, "REFRESH_WAIT_SECONDS", 0.0)
+    for _ in range(service.REFRESHES):
+        assert service._slots.acquire(blocking=False)
+    try:
+        busy = _refresh(client, tile["id"])
+    finally:
+        for _ in range(service.REFRESHES):
+            service._slots.release()
+
+    assert busy.status_code == 429
+    assert busy.headers["Retry-After"] == str(service.RETRY_AFTER_SECONDS)
+    assert _refresh(client, tile["id"]).status_code == 200
+
+
+def test_a_refresh_that_waited_for_another_of_the_same_tile_runs_nothing_again(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    ran = _executed(system)
+    answers: list[dict[str, Any]] = []
+    lock = service._lock_of(tile["id"])
+    entered = threading.Event()
+    acquire = lock.acquire
+
+    class Watched:
+        """The tile's lock, saying when the waiting refresh reached it."""
+
+        def acquire(self, timeout: float) -> bool:
+            entered.set()
+            return acquire(timeout=timeout)
+
+        def release(self) -> None:
+            lock.release()
+
+    service._tile_locks[tile["id"]] = Watched()  # type: ignore[assignment]
+    lock.acquire()
+    try:
+        waiting = threading.Thread(
+            target=contextvars.copy_context().run,
+            args=(lambda: answers.append(service.refresh_tile(tile["id"], SCIENTIST)),),
+        )
+        waiting.start()
+        assert entered.wait(timeout=10)
+        # What the refresh that holds the lock leaves when it ends.
+        name = dashboard_files.files().write_result(
+            tile["id"], {**tile["result"], "rows": APRIL}
+        )
+        assert tiles.set_result(tile["id"], name)
+    finally:
+        lock.release()
+    waiting.join(timeout=10)
+    service._tile_locks.pop(tile["id"], None)
+
+    [answer] = answers
+    assert answer["result"]["rows"] == APRIL
+    assert _executed(system) == ran
+
+
+def test_a_tile_outlives_its_conversation(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    source = _orders_by_status(system)
+    tile = _add(client, source).json()["data"]
+
+    assert conversation_dal.delete_conversation(source[0], SCIENTIST)
+    system.rows = lambda request: APRIL
+    refreshed = _refresh(client, tile["id"]).json()["data"]
+
+    assert refreshed["result"]["rows"] == APRIL
+    assert refreshed["source"] == {
+        "conversation_id": None,
+        "message_id": None,
+        "available": False,
+    }
+    assert tiles.get_tile(tile["id"])["message_id"] == source[1]
+
+
+# ---------------------------------------------------------------------------
+# Renaming and removing
+# ---------------------------------------------------------------------------
+
+
+def test_any_member_who_may_chat_renames_a_tile(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    path = f"/api/dashboard/tiles/{tile['id']}"
+
+    renamed = client.patch(
+        path, json={"title": "  Orders by   status, March "}, headers=_signed(COLLEAGUE)
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["data"]["title"] == "Orders by status, March"
+    assert renamed.json()["data"]["result"] is None, "a rename checks no result"
+    for title in ("", "   ", "x" * 201):
+        refused = client.patch(path, json={"title": title}, headers=_signed(SCIENTIST))
+        assert refused.status_code == 422, title
+    missing = client.patch(
+        f"/api/dashboard/tiles/{uuid.uuid4()}",
+        json={"title": "Orders"},
+        headers=_signed(SCIENTIST),
+    )
+    assert missing.status_code == 404
+    [listed] = _listed(client)["tiles"]
+    assert (listed["title"], listed["result"]["rows"]) == (
+        "Orders by status, March",
+        MARCH,
+    )
+
+
+def test_a_removed_tile_takes_its_result_with_it_and_leaves_the_conversation(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    source = _orders_by_status(system)
+    tile = _add(client, source).json()["data"]
+    path = f"/api/dashboard/tiles/{tile['id']}"
+
+    removed = client.delete(path, headers=_signed(COLLEAGUE))
+
+    assert removed.status_code == 204
+    assert _listed(client)["tiles"] == []
+    assert not (dashboard_directory / "dashboard" / tile["id"]).exists()
+    assert conversation_dal.get_conversation(source[0], SCIENTIST) is not None
+    assert client.delete(path, headers=_signed(COLLEAGUE)).status_code == 404
+    assert _refresh(client, tile["id"]).status_code == 404
+    assert (
+        client.delete(
+            "/api/dashboard/tiles/not-a-uuid", headers=_signed(SCIENTIST)
+        ).status_code
+        == 422
+    )
+    assert _add(client, source).status_code == 201, "the answer can be added again"
+
+
+# ---------------------------------------------------------------------------
+# Who may
+# ---------------------------------------------------------------------------
+
+
+def test_a_member_without_chat_reads_and_changes_nothing(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    source = _orders_by_status(system)
+    tile = _add(client, source).json()["data"]
+    path = f"/api/dashboard/tiles/{tile['id']}"
+    observer = _signed(OBSERVER)
+
+    refused = [
+        client.get("/api/dashboard", headers=observer),
+        client.get("/api/dashboard?results=false", headers=observer),
+        _add(client, source, OBSERVER),
+        client.patch(path, json={"title": "Mine"}, headers=observer),
+        _refresh(client, tile["id"], OBSERVER),
+        client.delete(path, headers=observer),
+    ]
+
+    assert [response.status_code for response in refused] == [403] * 6
+    assert all("chat:use" in response.json()["detail"] for response in refused)
+    assert client.get("/api/dashboard").status_code == 401
+    assert client.get("/api/dashboard", headers=_signed("stranger")).status_code == 403
+    assert _listed(client, OWNER)["tiles"][0]["title"] == BY_STATUS
+
+
+def test_in_the_app_a_tile_s_query_is_checked_against_the_served_generation(
+    app_graph: AppGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The routes that run a query read what is personal data from the graph,
+    through the binding ``route_graph.json`` gives them: the generation the
+    app serves, where the customer's key is tagged PII, not the graph the
+    question was asked on."""
+    with app_graph.seed():
+        fake, _ = wwi_system(pii=[("sales_customers", "customer_id")])
+    the_chat = chat(fake, FakeAsk([]))
+    monkeypatch.setattr(service, "chat", lambda: the_chat)
+    monkeypatch.setenv(identity.KEY_ENV, KEY)
+    monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
+    monkeypatch.setattr(identity.member_roles, "role", ROLES.get)
+    app = FastAPI(
+        dependencies=[
+            Depends(authz.authorize),
+            Depends(graph_binding.bind_graph, scope="function"),
+        ]
+    )
+    app.add_middleware(authz.IdentityMiddleware)
+    graph_binding.register_handlers(app)
+    graph_binding.install(
+        app, app_graph.service, lease_name=app_graph.lease_name, holder="app"
+    )
+    app.include_router(dashboard.router, prefix="/api")
+    served = TestClient(app)
+    per_customer = _asked(
+        fake,
+        SCIENTIST,
+        "How many orders did each customer place?",
+        reply(metrics=["order_count"], group_by=["customer"]),
+        [{"customer": 7, "order_count": 3}],
+    )
+    by_status = _orders_by_status(fake)
+
+    refused = _add(served, per_customer)
+    added = _add(served, by_status)
+
+    assert refused.status_code == 409, refused.text
+    assert "customer read personal data" in refused.json()["detail"]
+    assert added.status_code == 201, added.text
+    tile = added.json()["data"]
+    fake.rows = lambda request: APRIL
+    refreshed = _refresh(served, tile["id"])
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["data"]["result"]["rows"] == APRIL
+    assert refreshed.json()["data"]["refresh_error"] is None
+    [listed] = _listed(served, COLLEAGUE)["tiles"]
+    assert (listed["result"]["rows"], listed["withheld"]) == (APRIL, None)
+
+
+def test_the_routes_are_in_both_route_tables() -> None:
+    permissions = authz.route_permissions()
+    kinds = graph_binding.route_graph()
+    expected = {
+        "GET /api/dashboard": graph_binding.READ,
+        "POST /api/dashboard/tiles": graph_binding.READ,
+        "PATCH /api/dashboard/tiles/{}": graph_binding.NONE,
+        "DELETE /api/dashboard/tiles/{}": graph_binding.NONE,
+        "POST /api/dashboard/tiles/{}/refresh": graph_binding.READ,
+    }
+
+    for route, kind in expected.items():
+        assert permissions[route] == {"chat:use"}, route
+        assert kinds[route] == kind, route
+    assert sorted(route for route in kinds if "/dashboard" in route) == sorted(expected)
+    assert sorted(r for r in permissions if "/dashboard" in r) == sorted(expected)

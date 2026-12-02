@@ -47,16 +47,11 @@ from auto_ontology.dal import tags as tags_dal
 from auto_ontology.dal.tags import (
     TARGET_COLUMN,
     TARGET_COLUMN_ATTRIBUTE,
-    TARGET_SQL_ATTRIBUTE,
     TARGET_TABLE,
     TARGET_TERM,
 )
 from auto_ontology.ingestion_service.pii import withhold_pii_in_request
-from auto_ontology.semantic.constants import (
-    LABEL_COLUMN_ATTRIBUTE,
-    LABEL_SQL_ATTRIBUTE,
-    LABEL_TERM,
-)
+from auto_ontology.semantic.constants import LABEL_COLUMN_ATTRIBUTE, LABEL_TERM
 from auto_ontology.catalog.constants import Labels
 from auto_ontology.server.search import service as search_service
 from auto_ontology.store.context import graph_transaction
@@ -65,10 +60,10 @@ logger = logging.getLogger(__name__)
 
 #: Which search hits can carry a tag, and as which kind of target.
 #:
-#: Global search answers over ten kinds and only five of them are taggable:
+#: Global search answers over eight kinds and only four of them are taggable:
 #: Databases and Schemas are containers a tag is deliberately not applied to
-#: (see ``tag_target`` in ``auto_ontology/dal/schema.py``), and the two analysis kinds have
-#: no tag column at all. Hits of those kinds are dropped rather than refused --
+#: (see ``tag_target`` in ``auto_ontology/dal/schema.py``), and the analysis kind
+#: has no tag column at all. Hits of those kinds are dropped rather than refused --
 #: a rule saved from the *All* tab legitimately matches them, and it still means
 #: "label what you can".
 #:
@@ -80,7 +75,6 @@ TAGGABLE_SEARCH_TYPES: dict[str, str] = {
     Labels.TABLE: TARGET_TABLE,
     Labels.COLUMN: TARGET_COLUMN,
     LABEL_COLUMN_ATTRIBUTE: TARGET_COLUMN_ATTRIBUTE,
-    LABEL_SQL_ATTRIBUTE: TARGET_SQL_ATTRIBUTE,
 }
 
 

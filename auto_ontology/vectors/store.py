@@ -341,6 +341,10 @@ class VectorsStore:
         self._contents = SharedLock()
         self._index: _Index | None = None
         self._state: State | None = None
+        #: The writes made through this object: vectors put or removed, the
+        #: graph it is built for recorded anew, the store emptied or given
+        #: schema steps. Only ever grows, so a caller compares two readings.
+        self.writes = 0
 
     @classmethod
     def on(cls, handle: Any) -> VectorsStore:
@@ -404,7 +408,7 @@ class VectorsStore:
         :meth:`put`.
         """
         write = self._writing()
-        schema.migrate(write)
+        self.writes += len(schema.migrate(write))
         if self.state().space == space:
             return False
         with self._lock:
@@ -428,6 +432,7 @@ class VectorsStore:
             )
             self._index = None
             self._state = State(space, None)
+        self.writes += 1
         return True
 
     def check_graph(self, head: Head) -> None:
@@ -446,6 +451,8 @@ class VectorsStore:
         ``head`` names. Raises :class:`StaleGraphError` as
         :meth:`check_graph` does."""
         self.check_graph(head)
+        if self.state().graph != GraphPosition.of(head):
+            self.writes += 1
         self._writing()(
             f"MERGE (s:{schema.STORE_NODE} {{id: $id}})\n"
             "SET s.graph_checkpoint = $checkpoint, s.graph_generation = $generation,\n"
@@ -520,6 +527,7 @@ class VectorsStore:
                 if self._index is not None:
                     for made, array in batch:
                         self._index.put(made.id, array, _values(made))
+        self.writes += len(checked)
         return len(checked)
 
     def remove(self, ids: Iterable[str]) -> list[str]:
@@ -540,6 +548,7 @@ class VectorsStore:
             if self._index is not None:
                 for node_id in removed:
                     self._index.remove(node_id)
+        self.writes += len(removed)
         return removed
 
     def ids(

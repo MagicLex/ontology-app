@@ -316,7 +316,7 @@ def test_calculate_columns_profiling(
     )
 
     def _fake_execute(sql: str) -> pd.DataFrame:
-        # The main profiling query (SELECT *) gets the full table. A
+        # The main profiling query (the row sample) gets the full table. A
         # per-column DISTINCT probe (see _distinct_values_if_low_cardinality)
         # fires for non-unique text columns ("status", "token" here) — a
         # real connector would return only that column, so the mock must
@@ -659,7 +659,7 @@ def test_distinct_probe_is_gated_but_the_row_sample_is_not(
 ) -> None:
     """The setting governs the DISTINCT probes only.
 
-    ``SELECT * ... LIMIT`` is bounded and always runs. The DISTINCT probe is
+    The ``... LIMIT`` row sample is bounded and always runs. The DISTINCT probe is
     the unbounded one -- a full-column scan per column where DISTINCT + LIMIT
     does not early-stop -- so it is the one worth turning off.
     """
@@ -680,8 +680,8 @@ def test_distinct_probe_is_gated_but_the_row_sample_is_not(
     on_sql = [c[0][0] for c in on.execute.call_args_list]
 
     # Both sample the rows; only the enabled one issues the DISTINCT probe.
-    assert sum("SELECT * FROM" in s for s in off_sql) == 1
-    assert sum("SELECT * FROM" in s for s in on_sql) == 1
+    assert sum(s.startswith('SELECT "status" FROM') for s in off_sql) == 1
+    assert sum(s.startswith('SELECT "status" FROM') for s in on_sql) == 1
     assert not any("SELECT DISTINCT" in s for s in off_sql)
     assert sum("SELECT DISTINCT" in s for s in on_sql) == 1
 
@@ -756,7 +756,7 @@ def test_profiling_looks_up_pii_tags_when_not_given(
 @patch("auto_ontology.semantic.visit_enter.clear_column_values")
 @patch("auto_ontology.semantic.visit_enter.pii_tagged_column_ids")
 @patch("auto_ontology.semantic.visit_enter.calculate_columns_profiling")
-@patch("auto_ontology.semantic.visit_enter._resolve_connector")
+@patch("auto_ontology.semantic.visit_enter._resolve_reader")
 @patch("auto_ontology.semantic.visit_enter.merge_column_attribute")
 @patch("auto_ontology.semantic.visit_enter.upsert_table_term")
 @patch("auto_ontology.semantic.visit_enter.suggest_potential_foreign_keys")
@@ -816,7 +816,7 @@ def test_process_table_withholds_pii_columns(
 @patch("auto_ontology.semantic.visit_enter.clear_column_values")
 @patch("auto_ontology.semantic.visit_enter.pii_tagged_column_ids")
 @patch("auto_ontology.semantic.visit_enter.calculate_columns_profiling")
-@patch("auto_ontology.semantic.visit_enter._resolve_connector")
+@patch("auto_ontology.semantic.visit_enter._resolve_reader")
 @patch("auto_ontology.semantic.visit_enter.merge_column_attribute")
 @patch("auto_ontology.semantic.visit_enter.upsert_table_term")
 @patch("auto_ontology.semantic.visit_enter.suggest_potential_foreign_keys")
@@ -859,7 +859,7 @@ def test_process_table_samples_nothing_when_pii_tags_are_unreadable(
     mock_clear.assert_called_once_with("t1", ["account_id"])
 
 
-@patch("auto_ontology.semantic.visit_enter.get_connectors")
+@patch("auto_ontology.semantic.visit_enter.reader_for")
 @patch("auto_ontology.semantic.visit_enter.merge_column_attribute")
 @patch("auto_ontology.semantic.visit_enter.upsert_table_term")
 @patch("auto_ontology.semantic.visit_enter.suggest_potential_foreign_keys")
@@ -869,13 +869,13 @@ def test_row_sample_runs_even_with_the_setting_off(
     mock_fk_suggest: MagicMock,
     mock_upsert_term: MagicMock,
     mock_merge_col_attr: MagicMock,
-    mock_get_connectors: MagicMock,
+    mock_reader_for: MagicMock,
 ) -> None:
-    """``SELECT * ... LIMIT 1000`` is unconditional, end to end.
+    """The ``... LIMIT 1000`` row sample is unconditional, end to end.
 
-    Asserted against the real connector-resolution path (``get_connectors``)
-    rather than a patched ``_resolve_connector``, and by recording every SQL
-    string the connector is asked to run.
+    Asserted against the real reader-resolution path (``reader_for``) rather
+    than a patched ``_resolve_reader``, and by recording every SQL string the
+    reader is asked to run. It names its columns, never ``*``.
     """
     from auto_ontology.semantic.models import PotentialFkResult, TableTermsResult
 
@@ -893,7 +893,7 @@ def test_row_sample_runs_even_with_the_setting_off(
         return pd.DataFrame({"amount": [1, 2, 3]})
 
     spy.execute.side_effect = _record
-    mock_get_connectors.return_value = [spy]
+    mock_reader_for.return_value = spy
 
     table = {"id": "t1", "name": "orders", "description": "", "schema_name": "public"}
     ctx = {"columns": [{"name": "amount", "data_type": "numeric"}], "fks": []}
@@ -906,11 +906,11 @@ def test_row_sample_runs_even_with_the_setting_off(
         probe_distinct_values=False,
     )
 
-    assert executed == ["SELECT * FROM `nvapp`.`public`.`orders` LIMIT 1000"]
+    assert executed == ["SELECT `amount` FROM `nvapp`.`public`.`orders` LIMIT 1000"]
 
 
 @patch("auto_ontology.semantic.visit_enter.calculate_columns_profiling")
-@patch("auto_ontology.semantic.visit_enter._resolve_connector")
+@patch("auto_ontology.semantic.visit_enter._resolve_reader")
 @patch("auto_ontology.semantic.visit_enter.merge_column_attribute")
 @patch("auto_ontology.semantic.visit_enter.upsert_table_term")
 @patch("auto_ontology.semantic.visit_enter.suggest_potential_foreign_keys")
@@ -1203,6 +1203,16 @@ def test_a_sql_error_on_one_table_does_not_disable_sampling() -> None:
     assert not _sampling_breaker.is_open(connector)
 
 
+def test_a_warehouse_that_cannot_be_reached_disables_sampling() -> None:
+    """What a refused or reset connection says counts, whatever raised it."""
+    connector = _CappedConnector(RuntimeError("[Errno 111] Connection refused"))
+
+    for _ in range(_MAX_CONSECUTIVE_SAMPLE_FAILURES):
+        calculate_columns_profiling(TABLE, COLUMNS, connector)
+
+    assert _sampling_breaker.is_open(connector)
+
+
 @patch("auto_ontology.semantic.visit_enter.store_column_date_formats")
 @patch("auto_ontology.semantic.visit_enter.store_column_uniqueness")
 @patch("auto_ontology.semantic.visit_enter.store_column_sample_values")
@@ -1254,7 +1264,7 @@ def test_distinct_probe_timeouts_count_toward_the_breaker() -> None:
 
 
 @patch("auto_ontology.semantic.visit_enter.calculate_columns_profiling")
-@patch("auto_ontology.semantic.visit_enter._resolve_connector")
+@patch("auto_ontology.semantic.visit_enter._resolve_reader")
 @patch("auto_ontology.semantic.visit_enter.merge_column_attribute")
 @patch("auto_ontology.semantic.visit_enter.upsert_table_term")
 @patch("auto_ontology.semantic.visit_enter.suggest_potential_foreign_keys")
@@ -1287,11 +1297,11 @@ def test_a_tripped_breaker_stops_process_table_sampling(
 
 
 def test_the_breaker_key_matches_however_the_database_is_spelled() -> None:
-    """_resolve_connector matches case-insensitively, so the key must too.
+    """_resolve_reader matches case-insensitively, so the key must too.
 
-    A connector loaded from CONNECTION_STRINGS can spell its database
-    differently from the catalog name the run compiles under; a key that
-    disagreed with the reset would leave sampling off for every later run.
+    A reader can spell its database differently from the catalog name the
+    run compiles under; a key that disagreed with the reset would leave
+    sampling off for every later run.
     """
 
     class _Shouty(_CappedConnector):
@@ -1376,7 +1386,7 @@ def _process_keys_table(
     )
     with (
         patch(
-            "auto_ontology.semantic.visit_enter._resolve_connector",
+            "auto_ontology.semantic.visit_enter._resolve_reader",
             return_value=_mock_connector(),
         ),
         patch(

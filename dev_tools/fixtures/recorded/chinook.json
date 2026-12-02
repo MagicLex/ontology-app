@@ -91,10 +91,6 @@
    "columns": [["table_schema", "object"], ["table_name", "object"], ["view_definition", "object"]],
    "rows": []
   },
-  "queries": {
-   "columns": [["end_time", "object"], ["query_text", "object"]],
-   "rows": []
-  },
   "pks": {
    "columns": [["table_schema", "object"], ["table_name", "object"], ["column_name", "object"], ["ordinal_position", "int64"]],
    "rows": [

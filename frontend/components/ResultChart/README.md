@@ -24,6 +24,10 @@ import { ChartBlock, fenceBareSpecs } from '@/shared/components/ResultChart';
 <ChartBlock raw={codeContent} fallback={fallback} />;
 ```
 
+`dataToggle={false}` on `ChartBlock` (or `ResultChart`) leaves out the chart's
+own "Show data" table and keeps the CSV export, for a page that shows the rows
+another way: a dashboard tile, which has a Chart/Table switch of its own.
+
 `fenceBareSpecs(markdown)` also wraps any standalone chart-spec JSON line the
 agent forgot to fence, so it still renders instead of showing raw JSON. A
 malformed spec falls back to a normal code block, so nothing breaks.

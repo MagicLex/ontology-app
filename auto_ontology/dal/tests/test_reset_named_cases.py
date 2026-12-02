@@ -7,9 +7,8 @@
 Each test names one guarantee, and asserts what survives as well as what
 goes: a delete that removes too much passes any "is it gone?" assertion. The
 cascade that took a database's catalog, a reset scoped all-or-nothing, the
-statements it leaves and the ones it sweeps, the order of the graph and the
-vectors, batches that commit one by one outside a transaction and as one
-inside, and lookups that seek. They run in a job's binding on a new store of
+order of the graph and the vectors, batches that commit one by one outside a
+transaction and as one inside, and lookups that seek. They run in a job's binding on a new store of
 their own.
 """
 
@@ -22,9 +21,7 @@ from unittest import mock
 
 import pytest
 
-from auto_ontology.catalog.model import CatalogNode
-from auto_ontology.dal import custom_analyses, pql_analyses, reset
-from auto_ontology.catalog.store import queries
+from auto_ontology.dal import custom_analyses, reset
 from auto_ontology.dal.tests import support
 from auto_ontology.store import context, cypher, graph_schema
 from auto_ontology.store.context import graph, graph_transaction
@@ -129,70 +126,6 @@ def _world() -> dict[str, str]:
     return ids
 
 
-def _owner(
-    ids: dict[str, str], label: str, name: str, statements: dict[str, list[str]]
-) -> str:
-    """A SqlAttribute or a CustomAnalysis with *statements*, each reading the
-    tables named, as ``add_query`` writes them."""
-    owner = CatalogNode(
-        name=name,
-        label=label,
-        props={"name": name, "expression": "x", "source": "manual"},
-        match_props={"name": name},
-    )
-    for text, tables in statements.items():
-        sql = CatalogNode(
-            name="sql",
-            label="Sql",
-            props={"sql_full_query": text},
-            match_props={"sql_full_query": text},
-        )
-        edges: list[tuple] = [
-            (
-                sql,
-                CatalogNode(name="t", label="Table", props={}, existing_id=ids[table]),
-                {"sql_id": sql.get_id()},
-            )
-            for table in tables
-        ]
-        edges.append((owner, sql, {"analysis_id": owner.get_id()}))
-        queries.add_query(edges)
-    ids[name] = owner.get_id()
-    return owner.get_id()
-
-
-def _statement(ids: dict[str, str], text: str, tables: list[str]) -> str:
-    """A statement of the query history reading *tables*."""
-    sql = CatalogNode(
-        name="sql",
-        label="Sql",
-        props={"sql_full_query": text},
-        match_props={"sql_full_query": text},
-    )
-    queries.add_query(
-        [
-            (
-                sql,
-                CatalogNode(name="t", label="Table", props={}, existing_id=ids[table]),
-                {"sql_id": sql.get_id()},
-            )
-            for table in tables
-        ]
-    )
-    return queries.get_sql_by_full_query(text)
-
-
-def _sql_of(label: str, owner: str) -> list[str]:
-    return [
-        row["id"]
-        for row in graph().read(
-            f"MATCH (o:{label} {{id: $id}}) MATCH (o)-[:HAS_SQL]->(q:Sql) "
-            "RETURN q.id AS id",
-            {"id": owner},
-        )
-    ]
-
-
 # ---------------------------------------------------------------------------
 # What a scoped semantic reset takes
 # ---------------------------------------------------------------------------
@@ -217,55 +150,14 @@ def test_a_term_another_database_represents_survives_and_one_only_ours_goes(
     ), "the catalog's links stay: only semantic nodes went"
 
 
-def test_an_owner_reading_another_database_survives_and_a_local_one_goes(
-    job: Writer, vectors: _Vectors
-) -> None:
-    ids = _world()
-    for label in ("SqlAttribute", "CustomAnalysis"):
-        _owner(ids, label, f"{label} local", {f"SELECT 1 -- {label}": ["shop.orders"]})
-        _owner(
-            ids,
-            label,
-            f"{label} crossing",
-            {
-                f"SELECT 2 -- {label}": ["shop.orders"],
-                f"SELECT 3 -- {label}": ["warehouse.orders"],
-            },
-        )
+def test_a_scoped_reset_keeps_every_analysis(job: Writer, vectors: _Vectors) -> None:
+    """A CustomAnalysis reaches no table, so no database's reset takes it."""
+    _world()
+    analysis = custom_analyses.insert_suggestion("Q", None, {"database": "shop"})
 
     reset.delete_semantic_layer("shop")
 
-    for label in ("SqlAttribute", "CustomAnalysis"):
-        assert not _exists(label, ids[f"{label} local"]), label
-        assert _exists(label, ids[f"{label} crossing"]), label
-
-
-def test_a_reset_deletes_an_analysis_and_keeps_its_statement(
-    job: Writer, vectors: _Vectors
-) -> None:
-    """``delete_custom_analysis_node`` takes the statement; a reset does not:
-    the statement is the query history's too."""
-    ids = _world()
-    analysis = _owner(ids, "CustomAnalysis", "local", {"SELECT 1": ["shop.orders"]})
-    attribute = _owner(ids, "SqlAttribute", "local attr", {"SELECT 2": ["shop.orders"]})
-    statements = [
-        *_sql_of("CustomAnalysis", analysis),
-        *_sql_of("SqlAttribute", attribute),
-    ]
-
-    reset.delete_semantic_graph("shop")
-
-    assert not _exists("CustomAnalysis", analysis)
-    assert not _exists("SqlAttribute", attribute)
-    assert all(_exists("Sql", sql) for sql in statements)
-    assert (
-        graph().read(
-            "UNWIND $ids AS id MATCH (q:Sql {id: id})-[r:SQL]->(:Table) "
-            "RETURN count(r) AS n",
-            {"ids": statements},
-        )[0]["n"]
-        == 2
-    )
+    assert _exists("CustomAnalysis", analysis["id"])
 
 
 def test_a_column_attribute_goes_by_the_table_it_names(
@@ -310,27 +202,22 @@ def test_a_term_family_goes_with_its_databases_schema(
     assert _exists("TermFamily", ids["warehouse family"])
 
 
-def test_a_scoped_reset_misses_pql_analyses_an_unscoped_one_takes_them(
+def test_an_unscoped_reset_takes_every_semantic_node_and_leaves_the_acronyms(
     job: Writer, vectors: _Vectors
 ) -> None:
-    """Nothing connects a PqlAnalysis to a database. An Acronym is a setting:
-    no reset takes it."""
+    """An Acronym is a setting: no reset takes it."""
     from auto_ontology.dal import settings as acronyms
 
     _world()
-    pql_analyses.upsert_pql_analysis_node("p", "churn", None, "PREDICT x")
+    custom_analyses.insert_suggestion("Q", None, {"database": "shop"})
     acronym = acronyms.create_acronym("ARR")
 
-    reset.delete_semantic_layer("shop")
-    assert _exists("PqlAnalysis", "p")
-
     reset.delete_semantic_layer(None)
-    assert not _exists("PqlAnalysis", "p")
     assert _exists("Acronym", acronym["id"])
     assert (
         graph().read(
             "MATCH (n) WHERE n:Term OR n:ColumnAttribute OR n:TermFamily "
-            "OR n:SqlAttribute OR n:CustomAnalysis RETURN count(n) AS n"
+            "OR n:CustomAnalysis RETURN count(n) AS n"
         )[0]["n"]
         == 0
     )
@@ -363,32 +250,6 @@ def test_a_database_takes_its_catalog_and_leaves_the_semantic_nodes_unlinked(
         ), key
     assert _exists("Term", ids["shop Order"]), "a Term is nobody's to take"
     assert _exists("Column", ids["warehouse.orders.id"])
-
-
-def test_the_sweep_takes_only_statements_nothing_references(
-    job: Writer, vectors: _Vectors
-) -> None:
-    ids = _world()
-    attribute = _owner(ids, "SqlAttribute", "attr", {"SELECT a": ["shop.orders"]})
-    analysis = _owner(ids, "CustomAnalysis", "analysis", {"SELECT b": ["shop.orders"]})
-    history = _statement(ids, "SELECT c", ["shop.orders"])
-    shared = _statement(ids, "SELECT d", ["shop.orders", "warehouse.orders"])
-    theirs = _statement(ids, "SELECT e", ["warehouse.orders"])
-    stray = cypher.merge_node(graph_schema.node("Sql"), {"sql_full_query": "SELECT f"})
-
-    reset.delete_data_graph("shop")
-
-    assert _sql_of("SqlAttribute", attribute), "an attribute's statement stays"
-    assert _sql_of("CustomAnalysis", analysis), "an analysis's statement stays"
-    assert not _exists("Sql", history), "unreferenced once the catalog went"
-    assert _exists("Sql", shared), "still reads the warehouse"
-    assert _exists("Sql", theirs)
-    assert _exists("Sql", stray), "scoped: only what this reset unlinked"
-
-    reset.delete_data_graph(None)
-    assert not _exists("Sql", stray)
-    assert not _exists("Sql", theirs)
-    assert _sql_of("SqlAttribute", attribute)
 
 
 def test_a_database_that_does_not_exist_changes_nothing(
@@ -532,10 +393,7 @@ def test_a_reset_in_one_transaction_of_many_batches_still_deletes_everything(
 def test_a_scoped_reset_seeks_and_scans_no_label(
     job: Writer, vectors: _Vectors
 ) -> None:
-    ids = _world()
-    _owner(ids, "SqlAttribute", "attr", {"SELECT a": ["shop.orders"]})
-    _owner(ids, "CustomAnalysis", "analysis", {"SELECT b": ["shop.orders"]})
-    _statement(ids, "SELECT c", ["shop.orders"])
+    _world()
     support.index_foreign_lookups()
 
     found = {
@@ -547,16 +405,3 @@ def test_a_scoped_reset_seeks_and_scans_no_label(
         ),
     }
     assert {name: scans for name, scans in found.items() if scans} == {}
-
-
-def test_the_analyses_groups_delete_is_not_what_a_reset_calls(
-    job: Writer, vectors: _Vectors
-) -> None:
-    """The control for the statement kept above: the delete route takes it."""
-    ids = _world()
-    analysis = _owner(ids, "CustomAnalysis", "local", {"SELECT 1": ["shop.orders"]})
-    statements = _sql_of("CustomAnalysis", analysis)
-
-    custom_analyses.delete_custom_analysis_node(analysis)
-
-    assert not any(_exists("Sql", sql) for sql in statements)

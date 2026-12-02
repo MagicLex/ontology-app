@@ -167,7 +167,7 @@ def test_a_source_block_overrides_the_binding_innermost_first_and_in_carried_wor
         ThreadPoolExecutor(1) as pool,
     ):
         assert (cypher.stamp()["src"], cypher.stamp()["src_ref"]) == ("model", None)
-        with provenance.source(Source.IMPORT, "ontology.yaml"):
+        with provenance.source(Source.FEATURE_GROUP, "ontology.yaml"):
             with provenance.source(Source.RULE, "rule-9"):
                 ruled = cypher.merge_node(SHELF, {"name": "ruled"})
                 carried = context.carry(cypher.stamp)
@@ -179,7 +179,7 @@ def test_a_source_block_overrides_the_binding_innermost_first_and_in_carried_wor
             "rule-9",
         )
         assert _stamp(_node("Shelf", imported))["src_ref"] == "ontology.yaml"
-        assert _node("Shelf", imported)["src"] == "import"
+        assert _node("Shelf", imported)["src"] == "feature_group"
         assert _node("Shelf", defaulted)["src"] == "model"
         assert "src_ref" not in _node("Shelf", defaulted)
         # Work carried from inside a block keeps it, on another thread and

@@ -166,10 +166,10 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 	return (
 		<div
 			className={[
-				'flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-md border bg-white px-2 py-1.5 text-sm transition-colors dark:bg-zinc-900',
+				'flex min-h-8 flex-wrap items-center gap-1.5 rounded-lg border border-input bg-muted px-2 py-1 text-sm transition-colors dark:bg-input/30',
 				disabled
-					? 'cursor-not-allowed border-zinc-200 bg-zinc-50 opacity-70 dark:border-zinc-700 dark:bg-zinc-900/60'
-					: 'border-zinc-300 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30 dark:border-zinc-600',
+					? 'cursor-not-allowed opacity-50'
+					: 'focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50',
 			].join(' ')}
 			onClick={() => inputRef.current?.focus()}
 			role="group"
@@ -180,7 +180,7 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 					// Tags must allow duplicates conceptually, but we dedup. Use `tag-idx`
 					// as a stable-ish key while still tolerating repeated text content.
 					key={`${tag}-${idx}`}
-					className="inline-flex max-w-[min(24rem,100%)] items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent-deep dark:border-accent/40 dark:bg-accent/15 dark:text-accent-soft"
+					className="inline-flex h-6 max-w-[min(24rem,100%)] items-center gap-1 rounded-4xl bg-primary/10 px-2.5 text-xs font-medium text-primary-strong dark:bg-primary/20"
 				>
 					<Text text={tag} />
 					{!disabled && (
@@ -191,7 +191,7 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 								removeAt(idx);
 							}}
 							aria-label={`Remove ${tag}`}
-							className="-mr-1 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-accent-deep transition-colors hover:bg-accent/25 hover:text-accent-deep dark:text-accent-soft dark:hover:bg-accent/30"
+							className="-mr-1 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-primary-strong transition-colors hover:bg-primary/25 hover:text-primary-strong"
 						>
 							<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden>
 								<path
@@ -218,7 +218,7 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 				onBlur={handleBlur}
 				placeholder={value.length === 0 ? placeholder : ''}
 				aria-label={ariaLabel ?? 'Add tag'}
-				className="min-w-[6rem] flex-1 border-0 bg-transparent px-1 py-0.5 text-sm text-heading outline-none placeholder:text-secondary disabled:cursor-not-allowed dark:text-zinc-100"
+				className="min-w-[6rem] flex-1 border-0 bg-transparent px-1 py-0.5 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
 			/>
 		</div>
 	);

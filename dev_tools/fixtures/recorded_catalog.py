@@ -4,19 +4,14 @@
 
 """What ingest takes from the two fixture databases, recorded as text.
 
-The golden fixture's catalog is pagila and chinook as ingest reads them: six
+The golden fixture's catalog is pagila and chinook as ingest read them: five
 frames per database (:data:`FRAMES`), its name and its SQL dialect.
-``recorded/<database>.json`` holds them as the connectors returned them
-(``dev_tools/fixtures/record_catalog.py`` writes the files), and
-:func:`load` gives them back as equal frames: same columns, dtypes, row order
-and nulls. :class:`RecordedCatalog` replays one database to
-``auto_ontology.catalog.ingest_catalog`` in place of a connector, so the
-fixture is built without a source database.
-
-The query history is recorded without rows. It is what the server ran in the
-last day (for pagila, the sessions in ``pg_stat_activity``, the connector's
-own among them), not a property of the fixture database, and none of it is in
-the goldens.
+``recorded/<database>.json`` holds them as the source connectors returned
+them before plan revision 6 removed the connectors (D48), and :func:`load`
+gives them back as equal frames: same columns, dtypes, row order and nulls.
+:class:`RecordedCatalog` replays one database to
+``auto_ontology.catalog.ingest_catalog``, so the fixture is built without a
+source database.
 
 The format, one row per line so that a change of the catalog reads as a diff::
 
@@ -51,7 +46,6 @@ FRAMES: dict[str, tuple[str, ...]] = {
         "is_nullable",
     ),
     "views": ("table_schema", "table_name", "view_definition"),
-    "queries": ("end_time", "query_text"),
     "pks": ("table_schema", "table_name", "column_name", "ordinal_position"),
     "fks": (
         "table_schema",
@@ -62,9 +56,6 @@ FRAMES: dict[str, tuple[str, ...]] = {
         "referenced_column",
     ),
 }
-
-#: The frame whose rows are not recorded (see the module docstring).
-QUERY_HISTORY = "queries"
 
 #: The dtypes a recorded column may have, with the Python type of its cells.
 #: An ``object`` cell is text or ``None``.
@@ -78,10 +69,9 @@ class RecordingError(ValueError):
 
 @dataclass(frozen=True)
 class RecordedCatalog:
-    """One fixture database as ingest reads a source: the members of a
-    connector that ``catalog.extract.create_dataframe`` and
-    ``catalog.ingest.ingest_catalog`` use. Each getter returns a fresh frame,
-    as a connector does."""
+    """One fixture database as ingest reads a source
+    (:class:`~auto_ontology.catalog.extract.CatalogFrames`). Each getter
+    returns a fresh frame."""
 
     database_name: str
     dialect: str
@@ -96,17 +86,11 @@ class RecordedCatalog:
     def get_views(self) -> pd.DataFrame:
         return self.frames["views"].copy()
 
-    def get_queries(self) -> pd.DataFrame:
-        return self.frames["queries"].copy()
-
     def get_pks(self) -> pd.DataFrame:
         return self.frames["pks"].copy()
 
     def get_fks(self) -> pd.DataFrame:
         return self.frames["fks"].copy()
-
-    def close(self) -> None:
-        pass
 
 
 def path(database: str) -> Path:

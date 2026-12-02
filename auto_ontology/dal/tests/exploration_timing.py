@@ -2,8 +2,8 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The reads of exploration, connections and entity_columns at the reference
-size, against a threshold.
+"""The reads of exploration and entity_columns at the reference size, against
+a threshold.
 
 Not collected with the suite: run it by naming the file, with the suite's
 environment:
@@ -12,13 +12,10 @@ environment:
 
 The catalog is :mod:`.catalog_timing`'s: 3 databases of 500 tables of 23
 columns, 17,250 foreign keys, a Term on every fifth table with an attribute
-one of its columns has and a column of the next table references. On it
-:mod:`.analyses_timing` hangs 600 SQL attributes and 200 analyses, each with a
-statement reading two tables, 100 suggestions, and a zone over the second
-database. This adds
-what Exploration and the entity columns read besides: each statement reads
-``col_1`` of both its tables, each database is a source, and each Term has two
-``NAMES`` links, one certified and one proposed. Each read runs 20 times
+one of its columns has and a column of the next table references. This adds
+what Exploration and the entity columns read besides: a zone over the second
+database, and each Term has two ``NAMES`` links, one certified and one
+proposed. Each read runs 20 times
 after one run that is not counted; the table prints the median and the worst
 in milliseconds, and the test fails when a median is over its threshold in
 :data:`THRESHOLDS_MS` (:mod:`.catalog_timing`).
@@ -33,20 +30,18 @@ from typing import Any
 
 import pytest
 
-from auto_ontology.dal.tests import analyses_timing, catalog_timing, support
+from auto_ontology.dal.tests import catalog_timing, support
 from auto_ontology.dal.tests.catalog_timing import COLUMNS
-from auto_ontology.store import cypher
+from auto_ontology.store import cypher, graph_schema
 
 Catalog = dict[str, list[dict[str, Any]]]
 _AT = datetime(2026, 11, 30, tzinfo=UTC)
+_ZONE = "00000000-0000-4000-8000-0000000000a1"
 
 
-def _exploration(catalog: Catalog, extra: Catalog) -> Catalog:
+def _exploration(catalog: Catalog) -> Catalog:
     position = {table["id"]: index for index, table in enumerate(catalog["tables"])}
-    out: Catalog = {"sql_columns": [], "names": []}
-    for row in extra["sql_tables"]:
-        column = catalog["columns"][position[row["table"]] * COLUMNS + 1]
-        out["sql_columns"].append({"sql": row["sql"], "column": column["id"]})
+    out: Catalog = {"zone": [{"id": _ZONE, "name": "timing zone"}], "names": []}
     for link in catalog["represents"]:
         at = position[link["source"]]
         for offset, state in ((2, "certified"), (4, "proposed")):
@@ -66,11 +61,16 @@ def _exploration(catalog: Catalog, extra: Catalog) -> Catalog:
 
 
 def _load_relate(catalog: Catalog, more: Catalog) -> None:
+    zone = graph_schema.node("Zone")
     cypher.write_rows(
-        "UNWIND $rows AS row MATCH (a:Sql {id: row.sql})\n"
-        "MATCH (b:Column {id: row.column})\n"
-        "CREATE (a)-[r:SQL]->(b) SET r += $prov",
-        more["sql_columns"],
+        "UNWIND $rows AS row CREATE (z:Zone) SET z = row SET z += $prov",
+        [zone.created(row) for row in more["zone"]],
+    )
+    cypher.write(
+        "MATCH (z:Zone {id: $zone}) MATCH (d:Database {id: $database})\n"
+        "CREATE (z)-[r:ZONE_OF]->(d) SET r += $prov",
+        zone=_ZONE,
+        database=catalog["databases"][1]["id"],
     )
     cypher.write_rows(
         "UNWIND $rows AS row MATCH (c:Column {id: row.column})\n"
@@ -82,32 +82,14 @@ def _load_relate(catalog: Catalog, more: Catalog) -> None:
         "SET r += $prov",
         more["names"],
     )
-    cypher.write_rows(
-        "UNWIND $rows AS row MATCH (d:Database {id: row.id})\n"
-        "SET d.connection = row.connection",
-        _sources(catalog),
-    )
 
 
-def _sources(catalog: Catalog) -> list[dict[str, Any]]:
-    return [
-        {
-            "id": database["id"],
-            "connection": (
-                f'{{"data_source": "ds_{n}", "schemas": [], "table_regex": null}}'
-            ),
-        }
-        for n, database in enumerate(catalog["databases"])
-    ]
-
-
-def _reads(catalog: Catalog, extra: Catalog) -> list[tuple[str, Callable[[], Any]]]:
-    """``(name, call)`` for the reads of the three modules."""
-    from auto_ontology.dal import connections as c
+def _reads(catalog: Catalog) -> list[tuple[str, Callable[[], Any]]]:
+    """``(name, call)`` for the reads of the two modules."""
     from auto_ontology.dal import entity_columns as ec
     from auto_ontology.dal import exploration as e
 
-    zone = [extra["zone"][0]["id"]]
+    zone = [_ZONE]
     database = catalog["databases"][1]
     position = 775
     table = catalog["tables"][position]["id"]
@@ -116,10 +98,6 @@ def _reads(catalog: Catalog, extra: Catalog) -> list[tuple[str, Callable[[], Any
     term = next(r["target"] for r in catalog["represents"] if r["source"] == table)
     other = catalog["represents"][160]["target"]
     attribute = next(a["id"] for a in catalog["attributes"] if a["term_id"] == term)
-    sql_attribute = extra["attributes"][250]["id"]
-    sql = next(
-        r["sql"] for r in extra["attribute_sqls"] if r["attribute"] == sql_attribute
-    )
     named = catalog["columns"][position * COLUMNS + 2]["id"]
     return [
         ("fetch_data_exploration_edges", lambda: e.fetch_data_exploration_edges()),
@@ -168,14 +146,6 @@ def _reads(catalog: Catalog, extra: Catalog) -> list[tuple[str, Callable[[], Any
             lambda: e.fetch_column_attribute_exploration_details(attribute),
         ),
         (
-            "fetch_sql_attribute_exploration_details(zone)",
-            lambda: e.fetch_sql_attribute_exploration_details(sql_attribute, zone),
-        ),
-        (
-            "fetch_sql_exploration_details(zone)",
-            lambda: e.fetch_sql_exploration_details(sql, zone),
-        ),
-        (
             "related nodes(data)",
             lambda: e.fetch_exploration_related_nodes(table, "data", limit=20),
         ),
@@ -204,7 +174,6 @@ def _reads(catalog: Catalog, extra: Catalog) -> list[tuple[str, Callable[[], Any
             lambda: e.fetch_semantic_link_path(term, other),
         ),
         ("fetch_table_zones_map", lambda: e.fetch_table_zones_map()),
-        ("list_connections (3)", c.list_connections),
         ("get_link", lambda: ec.get_link(named, term)),
         ("list_by_term", lambda: ec.list_by_term(term)),
         ("list_for_table", lambda: ec.list_for_table(table)),
@@ -214,14 +183,13 @@ def _reads(catalog: Catalog, extra: Catalog) -> list[tuple[str, Callable[[], Any
 
 
 @pytest.fixture
-def catalog() -> tuple[Catalog, Catalog, Catalog]:
+def catalog() -> tuple[Catalog, Catalog]:
     from auto_ontology.infra.mysql import store_configured
 
     if not store_configured():
         pytest.skip("MYSQL_* not set")
     built = catalog_timing._catalog()
-    extra = analyses_timing._analyses(built)
-    return built, extra, _exploration(built, extra)
+    return built, _exploration(built)
 
 
 #: Milliseconds each read's median may take.
@@ -238,8 +206,6 @@ THRESHOLDS_MS: dict[str, float] = {
     "fetch_column_exploration_details(key)": 5.3,
     "fetch_column_exploration_details(attribute, zone)": 17,
     "fetch_column_attribute_exploration_details": 5.4,
-    "fetch_sql_attribute_exploration_details(zone)": 9.2,
-    "fetch_sql_exploration_details(zone)": 14,
     "related nodes(data)": 23,
     "related nodes(data, zone)": 36,
     "related nodes(semantic)": 9.3,
@@ -248,7 +214,6 @@ THRESHOLDS_MS: dict[str, float] = {
     "fetch_semantic_exploration_graph(database)": 340,
     "fetch_semantic_link_path (no path)": 14,
     "fetch_table_zones_map": 11,
-    "list_connections (3)": 5.0,
     "get_link": 5.0,
     "list_by_term": 5.0,
     "list_for_table": 5.0,
@@ -258,16 +223,15 @@ THRESHOLDS_MS: dict[str, float] = {
 
 
 def test_exploration_reads_within_their_thresholds(
-    catalog: tuple[Catalog, Catalog, Catalog], tmp_path: Path
+    catalog: tuple[Catalog, Catalog], tmp_path: Path
 ) -> None:
-    built, extra, more = catalog
+    built, more = catalog
     with support.graph_job(tmp_path) as job:
         catalog_timing._load_relate(built)
-        analyses_timing._load_relate(built, extra)
         _load_relate(built, more)
         support.settle(job)
         counts = support.graph_counts()
-        timings = catalog_timing._time(_reads(built, extra))
+        timings = catalog_timing._time(_reads(built))
 
     print(f"\nrelate store: {counts[0]} nodes, {counts[1]} relationships")
     over = support.over_thresholds("exploration reads", timings, THRESHOLDS_MS)

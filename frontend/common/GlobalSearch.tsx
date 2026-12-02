@@ -70,7 +70,7 @@ const GlobalSearchTabsBar = ({
 	if (!showTabs && !showSkeleton) return null;
 
 	return (
-		<div className="shrink-0 border-b border-zinc-100 dark:border-zinc-800">
+		<div className="shrink-0 border-b border-border">
 			{showTabs ? (
 				<GlobalSearchTabs counts={counts} selected={selected} onSelect={onSelect} />
 			) : (
@@ -81,7 +81,7 @@ const GlobalSearchTabsBar = ({
 };
 
 const GlobalSearchLimitBanner = () => (
-	<p className="shrink-0 px-3 py-2 text-sm text-secondary dark:text-zinc-400">
+	<p className="shrink-0 px-3 py-2 text-sm text-muted-foreground">
 		Viewing top {GLOBAL_SEARCH_LIST_LIMIT} results - Try filtering to get a more accurate search
 		results
 	</p>
@@ -307,15 +307,15 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 			open={open}
 			onClose={handleClose}
 			align="top"
-			overlayClassName="px-[200px] pb-4 pt-16"
-			className="flex h-[min(40rem,80vh)] w-full flex-col overflow-hidden"
+			overlayClassName="px-4 pb-4 pt-16"
+			className="h-[min(40rem,80vh)] w-full max-w-2xl overflow-hidden"
 		>
-			<div className="flex shrink-0 items-center gap-2 p-2">
+			<div className="flex shrink-0 items-center gap-2 border-b border-border p-2">
 				<div className="min-w-0 flex-1">
 					<SearchInput
 						value={query}
 						onChange={handleQueryChange}
-						placeholder="Search…"
+						placeholder="Search terms, analyses, tables and columns"
 						aria-label="Search Ontology"
 						autoFocus
 						className="h-9 w-full"
@@ -350,16 +350,19 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 			<button
 				type="button"
 				onClick={handleAdvancedSearch}
-				className="flex shrink-0 cursor-pointer items-center gap-2 border-t border-zinc-200 px-4 py-2.5 text-sm text-blue-600 transition-colors hover:bg-zinc-50 hover:text-blue-700 dark:border-zinc-800 dark:text-blue-400 dark:hover:bg-zinc-900/60 dark:hover:text-blue-300"
+				className="flex shrink-0 cursor-pointer items-center gap-2 border-t border-border px-4 py-2.5 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
 			>
-				<Icon name={IconName.Filter} className="h-4 w-4 shrink-0" />
-				Advanced Search
+				<Icon name={IconName.Filter} className="size-4 shrink-0 text-muted-foreground" />
+				Advanced search on the Discovery page
 			</button>
 		</Modal>
 	);
 };
 
-/** The top bar's search pill and the dialog it opens. */
+/**
+ * The top bar's search, drawn as the Hopsworks header's search field, and
+ * the dialog it opens; an icon button where the bar is narrow.
+ */
 export const GlobalSearch = () => {
 	const [open, setOpen] = useState(false);
 
@@ -369,21 +372,10 @@ export const GlobalSearch = () => {
 				type="button"
 				onClick={() => setOpen(true)}
 				aria-label="Search Ontology"
-				className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-full bg-blue-50 px-3 text-sm text-blue-700 transition-colors hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/40 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50"
+				className="flex size-8 shrink-0 items-center justify-center gap-2 rounded-md border border-input bg-muted text-sm text-muted-foreground transition-colors outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:h-9 md:w-56 md:justify-start md:px-2.5 lg:w-72 dark:bg-input/30 dark:hover:bg-input/50"
 			>
-				<svg
-					className="h-4 w-4 shrink-0"
-					viewBox="0 0 20 20"
-					fill="currentColor"
-					aria-hidden
-				>
-					<path
-						fillRule="evenodd"
-						d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z"
-						clipRule="evenodd"
-					/>
-				</svg>
-				Search Ontology
+				<Icon name={IconName.Search} className="size-4 shrink-0" />
+				<span className="hidden truncate md:inline">Search the ontology</span>
 			</button>
 			<GlobalSearchModal open={open} onClose={() => setOpen(false)} />
 		</>

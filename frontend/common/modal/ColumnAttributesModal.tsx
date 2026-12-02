@@ -94,11 +94,11 @@ export const ColumnAttributesModal = ({ term, onClose }: ColumnAttributesModalPr
 
 	return (
 		<Modal open={term != null} onClose={onClose} className="w-full max-w-2xl">
-			<header className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-700">
+			<header className="flex items-center justify-between gap-3 border-b border-border px-4 pt-4 pb-3">
 				<div className="flex min-w-0 items-center gap-2">
 					<Icon
 						name={IconName.Column}
-						className="h-5 w-5 shrink-0 text-body dark:text-zinc-300"
+						className="size-4 shrink-0 text-muted-foreground"
 					/>
 					<Text as="h2" variant={TextVariant.Heading}>
 						{term?.name} — Attribute Columns ({total})
@@ -121,14 +121,14 @@ export const ColumnAttributesModal = ({ term, onClose }: ColumnAttributesModalPr
 						<SkeletonTable columns={columns.length} rows={pageRowCount} />
 					</div>
 				) : error != null ? (
-					<p className="text-sm text-red-600 dark:text-red-300">{error}</p>
+					<p className="text-sm text-destructive-foreground">{error}</p>
 				) : (
 					<Table
 						columns={columns}
 						rows={attributes}
 						rowKey={(row) => row.id}
 						pagination={pagination}
-						containerClassName="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-700"
+						containerClassName="overflow-hidden rounded-lg border border-border"
 						emptyMessage="No Attribute Columns"
 					/>
 				)}

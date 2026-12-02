@@ -10,14 +10,14 @@ from typing import Any, NamedTuple
 
 from auto_ontology.catalog.constants import Labels
 from auto_ontology.dal import search as search_dal
-from auto_ontology.semantic.constants import LABEL_COLUMN_ATTRIBUTE, LABEL_SQL_ATTRIBUTE
+from auto_ontology.semantic.constants import LABEL_COLUMN_ATTRIBUTE
 from auto_ontology.server.search.constants import (
     MIN_SEARCH_LENGTH,
     TEXT_MATCH_CONTAINS,
     UNTAGGED_FILTER_VALUE,
 )
 
-_PARENT_FROM_LAST_CRUMB = {Labels.COLUMN, LABEL_COLUMN_ATTRIBUTE, LABEL_SQL_ATTRIBUTE}
+_PARENT_FROM_LAST_CRUMB = {Labels.COLUMN, LABEL_COLUMN_ATTRIBUTE}
 
 
 class SearchValidationError(ValueError):
@@ -175,6 +175,7 @@ def _normalize_item(
         "parent_id": parent_id,
         "breadcrumbs": crumbs,
         "synonyms": _matching_synonyms(row, synonym_tokens),
+        "glossary": row.get("glossary"),
     }
 
 

@@ -6,16 +6,28 @@
 
 Every member of the project can read every file of the copy, an Observer
 included, so it holds only what the reader role reads through the app's
-routes: 12 labels, 79 properties and 9 relationship types, and no property of
-a relationship. They are the 80 properties traced route by route in
+routes: 16 labels, 120 properties and 17 relationship types, with the
+properties of a relationship listed in :data:`_RELATIONSHIP_PROPERTIES`. The
+first 10 labels, 68 properties and 8 types are the 80 properties traced
+route by route in
 ``HWORKS-3744_graph_schema.md`` section 4.6 less the four of Zone, which is
-withheld, and the three that suggested analyses added to ``CustomAnalysis``
-since, which ``GET /api/custom-analyses`` returns to a reader. Everything else
-the graph stores is withheld here by name, with the reason, so that a label,
-a property or a relationship type a group adds is neither copied nor left out
-silently: a test fails until it is listed in one or the other. Of a label
-whose rows a reader sees only some of, the copy takes those (:data:`_ROWS`),
-by the condition the route reads them with.
+withheld, with the three that suggested analyses added to ``CustomAnalysis``,
+which ``GET /api/custom-analyses`` returns to a reader, and what
+``GET /api/terms/{id}/metrics`` returns (six of ``Metric``, its ``READS``, and
+``Column.dimension``), ``Schema.source``, which ``GET /api/sources`` returns,
+and without what plan revision 6 removed (``Sql``, ``SqlAttribute``,
+``PqlAnalysis``, ``SQL``, ``HAS_SQL``, ``Database.connection``). The rest are
+what documents give (HWORKS-3942 plan D10): the documents as nodes, their
+processes, steps, roles, systems, business rules, Terms and acronyms, how
+Terms relate, and what documents add to Terms, tables and columns, without
+the quotes and passages, which only the members who may search the passages
+read. Everything else the graph stores is withheld here by name, with the
+reason, so that a label, a property or a relationship type a group adds is
+neither copied nor left out silently: a test fails until it is listed in one
+or the other. Of a label or a relationship type whose rows a reader sees
+only some of, the copy takes those (:data:`_ROWS`,
+:data:`_RELATIONSHIP_ROWS`), by the condition the route reads them with: a
+statement a person rejected is kept only so that it is not taken again.
 """
 
 from __future__ import annotations
@@ -29,19 +41,20 @@ from auto_ontology.store.project_copy import Allowlist, Condition
 #: manifest: bump it with every change below, or to :data:`_ROWS`'
 #: conditions, so that the copies built before are replaced. Copies named
 #: without one were built under 1.
-POLICY_VERSION = 2
+POLICY_VERSION = 6
 
 _AUDIT = ("created", "modified", "created_by", "modified_by")
+#: What a reader sees of a statement's review (HWORKS-3942 plan D6).
+_REVIEW = ("state", "decided_by", "decided_at", "source_lost")
 
 #: Label to the properties a reader may see, each with the route that shows
 #: them.
 _ALLOWED: dict[str, tuple[str, ...]] = {
-    # /api/datasources/dbs; connection by /api/sources; description in a
-    # search hit.
-    "Database": ("id", "name", "owner_id", "connection", "description"),
-    # /api/schemas/{db}; description in a search hit.
-    "Schema": ("id", "name", "owner_id", "description"),
-    # /api/tables/{schema}
+    # /api/datasources/dbs; description in a search hit.
+    "Database": ("id", "name", "owner_id", "description"),
+    # /api/schemas/{db}; source by /api/sources; description in a search hit.
+    "Schema": ("id", "name", "owner_id", "source", "description"),
+    # /api/tables/{schema}; description_origin by /api/documents/items
     "Table": (
         "id",
         "name",
@@ -49,8 +62,10 @@ _ALLOWED: dict[str, tuple[str, ...]] = {
         "description_certified",
         "owner_id",
         "table_type",
+        "description_origin",
     ),
-    # /api/columns/{table}
+    # /api/columns/{table}; dimension by /api/terms/{id}/metrics;
+    # description_origin by /api/documents/items
     "Column": (
         "id",
         "name",
@@ -58,10 +73,10 @@ _ALLOWED: dict[str, tuple[str, ...]] = {
         "description_certified",
         "data_type",
         "ordinal_position",
+        "dimension",
+        "description_origin",
     ),
-    # /api/exploration/tables/{id}/details
-    "Sql": ("id", "sql_full_query"),
-    # /api/terms/{id}
+    # /api/terms/{id}; the rest by /api/documents/items
     "Term": (
         "id",
         "name",
@@ -71,6 +86,10 @@ _ALLOWED: dict[str, tuple[str, ...]] = {
         "description_certified",
         "owner_id",
         *_AUDIT,
+        *_REVIEW,
+        "description_origin",
+        "synonym_languages",
+        "codes",
     ),
     # /api/terms/{id}/column-attributes
     "ColumnAttribute": (
@@ -84,18 +103,6 @@ _ALLOWED: dict[str, tuple[str, ...]] = {
         "certified",
         *_AUDIT,
     ),
-    # /api/sql-attributes
-    "SqlAttribute": (
-        "id",
-        "name",
-        "description",
-        "description_suggestion",
-        "expression",
-        "source",
-        "certified",
-        "owner_id",
-        *_AUDIT,
-    ),
     # /api/custom-analyses; the ones it lists (_ROWS).
     "CustomAnalysis": (
         "id",
@@ -105,33 +112,76 @@ _ALLOWED: dict[str, tuple[str, ...]] = {
         "state",
         "structured_query",
     ),
-    # /api/pql-analyses
-    "PqlAnalysis": ("id", "name", "description", "pql"),
+    # /api/terms/{id}/metrics
+    "Metric": ("id", "name", "label", "description", "type", "origin"),
     # /api/tags
     "Tag": ("id", "name", *_AUDIT),
-    # /api/acronyms
-    "Acronym": ("id", "name", "description", "created_at", "updated_at"),
+    # /api/acronyms; the review by /api/documents/items
+    "Acronym": ("id", "name", "description", "created_at", "updated_at", *_REVIEW),
+    # /api/documents and /api/documents/items, from here on.
+    "Document": ("id", "path", "name", "kinds", "status"),
+    "Process": ("id", "name", "document_id", *_REVIEW),
+    "Step": ("id", "process_id", "position", "text", "document_id", *_REVIEW),
+    "Role": ("id", "name", *_REVIEW),
+    "System": ("id", "name", *_REVIEW),
+    "BusinessRule": ("id", "text", "document_id", *_REVIEW),
 }
 
-#: The 9 relationship types a reader's routes walk.
+#: The relationship types a reader's routes walk: 8, and 9 a document gives.
 _ALLOWED_RELATIONSHIPS = (
     "CONTAINS",
     "FOREIGN_KEY",
-    "SQL",
     "REPRESENTS",
     "PROPERTY_OF",
     "HAS_ATTRIBUTE",
     "SEMANTIC_FK",
-    "HAS_SQL",
+    "READS",
     "TAGGED",
+    "HAS_STEP",
+    "NEXT",
+    "PERFORMS",
+    "USES",
+    "ABOUT",
+    "SAME_AS",
+    "IS_A",
+    "PART_OF",
+    "RELATED_TO",
 )
+
+#: The statements of documents that are relationships, and what a reader
+#: sees of each: the review, and a named relationship's name and
+#: cardinality; never its quote, passage or document.
+_STATED = ("PERFORMS", "USES", "ABOUT", "SAME_AS", "IS_A", "PART_OF", "RELATED_TO")
+_RELATIONSHIP_PROPERTIES: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(_STATED, ("state", "source_lost")),
+    "RELATED_TO": ("state", "source_lost", "name", "cardinality"),
+}
+
+
+def _not_rejected(variable: str) -> str:
+    return f"coalesce({variable}.state, '') <> 'rejected'"
+
 
 #: Label to the condition a node needs to be copied: the analyses that
 #: ``GET /api/custom-analyses`` lists to a reader, so not a rejected
-#: suggestion, which is kept only so that it is never suggested again.
+#: suggestion, which is kept only so that it is never suggested again; and
+#: the same of what documents state.
 _ROWS: dict[str, Condition] = {
     "CustomAnalysis": listed,
+    **{
+        label: _not_rejected
+        for label in (
+            "Term",
+            "Acronym",
+            "Process",
+            "Step",
+            "Role",
+            "System",
+            "BusinessRule",
+        )
+    },
 }
+_RELATIONSHIP_ROWS: dict[str, Condition] = dict.fromkeys(_STATED, _not_rejected)
 
 ALLOWLIST = Allowlist(
     nodes=MappingProxyType(
@@ -140,9 +190,16 @@ ALLOWLIST = Allowlist(
     relationships=frozenset(_ALLOWED_RELATIONSHIPS),
     version=POLICY_VERSION,
     where=MappingProxyType(_ROWS),
+    relationship_properties=MappingProxyType(
+        {kind: frozenset(names) for kind, names in _RELATIONSHIP_PROPERTIES.items()}
+    ),
+    relationship_where=MappingProxyType(_RELATIONSHIP_ROWS),
 )
 
 _NO_ROUTE = "no route returns it to a reader"
+_REPLACED = "the description a document's replaced, kept to put back"
+_WRITTEN = "what compile last wrote to Hopsworks, to tell it from a person's text"
+_BOOKKEEPING = "the documents job's record of what it read and extracted"
 
 #: Every property of the allowed labels that the copy leaves out, with why.
 WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
@@ -151,7 +208,6 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
             label: MappingProxyType(reasons)
             for label, reasons in {
                 "Database": {
-                    "removal": "pending work of the jobs, not a fact of the catalog",
                     "dialect": _NO_ROUTE,
                     "description_certified": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
@@ -164,16 +220,26 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "imported_id": _NO_ROUTE,
                 },
                 "Table": {
+                    "replaced_description": _REPLACED,
+                    "written_description": _WRITTEN,
                     "schema_id": "the CONTAINS relationship carries it",
                     "pk": _NO_ROUTE,
                     "is_junction_table": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
                     "name_lower": "an index key, derived from name",
+                    "feature_group": _NO_ROUTE,
+                    "feature_group_version": _NO_ROUTE,
+                    "feature_group_id": _NO_ROUTE,
+                    "feature_store": _NO_ROUTE,
+                    "semantic_model": _NO_ROUTE,
                 },
                 "Column": {
+                    "replaced_description": _REPLACED,
+                    "written_description": _WRITTEN,
                     "table_id": "the CONTAINS relationship carries it",
                     "sample_values": "redacted from a reader on every route",
                     "distinct_values": "read only by compile, and holds values",
+                    "source_column": _NO_ROUTE,
                     "format": _NO_ROUTE,
                     "is_unique": _NO_ROUTE,
                     "distinct_ratio": _NO_ROUTE,
@@ -181,25 +247,13 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "pii_processed": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
                 },
-                "Sql": {
-                    name: _NO_ROUTE
-                    for name in (
-                        "query_count",
-                        "created",
-                        "last_seen",
-                        "total_counter",
-                        "last_query_timestamp",
-                        "nodes_count",
-                        "join_count",
-                        "union_count",
-                        "sql_hash",
-                    )
-                },
                 "Term": {
                     "source": _NO_ROUTE,
                     "generation_status": _NO_ROUTE,
                     "generation_note": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
+                    "replaced_description": _REPLACED,
+                    "document_synonyms": "synonyms holds them",
                 },
                 "ColumnAttribute": {
                     "source": _NO_ROUTE,
@@ -207,14 +261,24 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "pii_processed": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
                 },
-                "SqlAttribute": {
-                    "pii_processed": _NO_ROUTE,
-                    "imported_id": _NO_ROUTE,
-                },
                 "CustomAnalysis": {"imported_id": _NO_ROUTE},
-                "PqlAnalysis": {"imported_id": _NO_ROUTE},
+                "Metric": {
+                    "build_id": _NO_ROUTE,
+                    "fingerprint": "decides whether a certification still holds",
+                },
                 "Tag": {"name_key": "a uniqueness key, derived from name"},
                 "Acronym": {},
+                "Document": {
+                    "content_hash": _BOOKKEEPING,
+                    "extracted_hash": _BOOKKEEPING,
+                    "extraction_version": _BOOKKEEPING,
+                    "extracted_at": _BOOKKEEPING,
+                },
+                "Process": {},
+                "Step": {},
+                "Role": {},
+                "System": {},
+                "BusinessRule": {},
             }.items()
         }
     )
@@ -241,8 +305,6 @@ WITHHELD_LABELS: MappingProxyType[str, str] = MappingProxyType(
 #: Relationship types the copy leaves out, with why.
 WITHHELD_RELATIONSHIPS: MappingProxyType[str, str] = MappingProxyType(
     {
-        "JOIN": "no reader route walks the joins of columns or tables",
-        "UNION": "no reader route walks it",
         "APPLIES": "which tags a rule applies needs tag:manage",
         "HAS_MEMBER": "no route reads groups",
         "MEMBER_OF": "term families are read only by compile",
@@ -253,6 +315,10 @@ WITHHELD_RELATIONSHIPS: MappingProxyType[str, str] = MappingProxyType(
         "ZONE_OF": (
             "a reader sees the zones that cover a table, not what each zone "
             "was granted on"
+        ),
+        "CITES": (
+            "it holds the quote and the passage, which only the members who "
+            "may search the passages read (HWORKS-3942 plan D10)"
         ),
     }
 )

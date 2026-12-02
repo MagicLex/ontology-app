@@ -27,7 +27,6 @@ beside the ``CONTAINS`` relationship from the parent.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -41,10 +40,12 @@ from auto_ontology.store.context import graph
 from auto_ontology.store.errors import UnknownCheckpointError
 
 #: Version of the labels, relationship types and properties below. Revision 4's
-#: projection of the RonDB ontology, which the graph job published, was 1. A
+#: projection of the RonDB ontology, which the graph job published, was 1; 2
+#: still held the SQL world plan revision 6 removed (``Sql``, ``SqlAttribute``,
+#: ``PqlAnalysis``, the query history's joins, ``Database.connection``). A
 #: renamed or removed label, type or property bumps it; a new step alone does
 #: not.
-GRAPH_MODEL = 2
+GRAPH_MODEL = 3
 
 ONTOLOGY_ID = "ontology"
 
@@ -105,11 +106,6 @@ def _number(value: Any) -> Any:
 
 def _boolean(value: Any) -> Any:
     return None if value is None else bool(value)
-
-
-def md5_hex(text: str) -> str:
-    """The value MySQL's ``md5()`` gave for *text* stored as utf8mb4."""
-    return hashlib.md5(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -220,17 +216,24 @@ class Step:
 
 
 # ---------------------------------------------------------------------------
-# Catalog group: Database -> Schema -> Table -> Column, and Sql
+# Catalog group: Database -> Schema -> Table -> Column
 # ---------------------------------------------------------------------------
 
 DATABASE = "Database"
 SCHEMA = "Schema"
 TABLE = "Table"
 COLUMN = "Column"
-SQL = "Sql"
 
 _ID = Property("id", default=new_id)
 _CERTIFIED = Property("description_certified", encode=_boolean, default=False)
+#: Where a description came from when not from Hopsworks or a person:
+#: ``generated`` by compile, or ``document`` (HWORKS-3942 plan D5), and the
+#: description a document's replaced, which comes back when the document's
+#: goes.
+_DESCRIBED = (Property("description_origin"), Property("replaced_description"))
+#: The description compile last wrote to the feature group or feature, which
+#: tells its own text in Hopsworks from a person's.
+_WRITTEN = Property("written_description")
 
 _CATALOG_MODELS = (
     NodeModel(
@@ -238,7 +241,6 @@ _CATALOG_MODELS = (
         (
             _ID,
             Property("name"),
-            Property("connection", encode=_json(), decode=_from_json),
             Property("dialect"),
             Property("description"),
             _CERTIFIED,
@@ -248,9 +250,6 @@ _CATALOG_MODELS = (
             Property("pulled"),
         ),
         key=("name",),
-        # The operation that removed the database's source, while its catalog
-        # waits for the reset job (``connectors.sources.pending_removals``).
-        extra=(Property("removal"),),
     ),
     NodeModel(
         SCHEMA,
@@ -265,6 +264,10 @@ _CATALOG_MODELS = (
         ),
         key=("database_id", "name"),
         parent=(DATABASE, "database_id"),
+        # The entry of ontology.yaml's sources the schema holds the feature
+        # groups of, as JSON: a data source with its tables, or the feature
+        # groups picked by name (plan D33). The unit of reconciliation.
+        extra=(Property("source", encode=_json(), decode=_from_json),),
     ),
     NodeModel(
         TABLE,
@@ -282,6 +285,17 @@ _CATALOG_MODELS = (
         ),
         key=("schema_id", "name"),
         parent=(SCHEMA, "schema_id"),
+        # The feature group the table is (plan D33): one version per system.
+        extra=(
+            Property("feature_group"),
+            Property("feature_group_version", encode=_integer),
+            Property("feature_group_id", encode=_integer),
+            Property("feature_store"),
+            # The semantic model over it in the served build (plan D41).
+            Property("semantic_model"),
+            *_DESCRIBED,
+            _WRITTEN,
+        ),
         # The case-insensitive lookups by table name read an index on this.
         derived={"name_lower": ("name", str.lower)},
     ),
@@ -305,25 +319,20 @@ _CATALOG_MODELS = (
         ),
         key=("table_id", "name"),
         parent=(TABLE, "table_id"),
-        # Was the table ``catalog_column_values``, apart only for NDB's row size.
-        extra=(Property("distinct_values", encode=_json_text(3000)),),
-    ),
-    NodeModel(
-        SQL,
-        (
-            _ID,
-            Property("sql_full_query"),
-            Property("query_count", encode=_integer, default=0),
-            Property("created", default=utcnow),
-            Property("last_seen"),
-            Property("total_counter", encode=_integer, default=0),
-            Property("last_query_timestamp"),
-            Property("nodes_count", encode=_integer),
-            Property("join_count", encode=_integer, default=0),
-            Property("union_count", encode=_integer, default=0),
+        extra=(
+            # Was the table ``catalog_column_values``, apart only for NDB's
+            # row size.
+            Property("distinct_values", encode=_json_text(3000)),
+            # The column Trino addresses through the data source's catalog;
+            # the column's name is its feature's, which the semantic layer
+            # addresses (plan D33).
+            Property("source_column", encode=_text(512)),
+            # The group-by over it in the served build, such as
+            # ``order__status`` (plan D41).
+            Property("dimension"),
+            *_DESCRIBED,
+            _WRITTEN,
         ),
-        key=("sql_hash",),
-        derived={"sql_hash": ("sql_full_query", md5_hex)},
     ),
 )
 
@@ -332,13 +341,6 @@ _CATALOG_MODELS = (
 #: helpers write.
 CONTAINS = "CONTAINS"
 FOREIGN_KEY = "FOREIGN_KEY"
-
-#: ``refs`` of a column ``JOIN`` or ``UNION``: the newest references are kept
-#: when the list outgrows what the SQL column held.
-encode_refs = _string_list(3000, keep="last")
-#: ``join_columns`` of a table ``JOIN``, stored as JSON text.
-encode_join_columns = _json(3000)
-decode_join_columns = _from_json
 
 _CATALOG_OWNED: dict[str, tuple[tuple[str, str], ...]] = {
     DATABASE: ((CONTAINS, SCHEMA),),
@@ -380,8 +382,17 @@ _CATALOG_STEPS = (
             _index("table_name_lower", TABLE, "name_lower"),
             _unique("column_id", COLUMN, "id"),
             _node_key("column_key", COLUMN, "table_id", "name"),
-            _unique("sql_id", SQL, "id"),
-            _node_key("sql_key", SQL, "sql_hash"),
+        ),
+    ),
+    # A table is a feature group, found by its name or its id (plan D33):
+    # ``feature_group``, ``feature_group_version``, ``feature_group_id`` and
+    # ``feature_store`` on Table, ``source_column`` on Column, ``source`` on
+    # Schema.
+    Step(
+        "catalog-feature-groups-1",
+        (
+            _index("table_feature_group", TABLE, "feature_group"),
+            _index("table_feature_group_id", TABLE, "feature_group_id"),
         ),
     ),
 )
@@ -470,7 +481,7 @@ _ACCESS_STEPS = (
 # ---------------------------------------------------------------------------
 # Governance group: Tag and Rule
 #
-#   (Term|Table|Column|ColumnAttribute|SqlAttribute)-[:TAGGED]->(Tag)
+#   (Term|Table|Column|ColumnAttribute)-[:TAGGED]->(Tag)
 #       a label: ``tagged``, ``tagged_by``, and ``rule_id`` when a rule
 #       applied it
 #   (Rule)-[:APPLIES {position}]->(Tag)
@@ -611,6 +622,21 @@ _TERMS_MODELS = (
             Property("imported_id"),
         ),
         key=("name", "source"),
+        # From documents (HWORKS-3942 plan D5): the review state of a Term a
+        # document made, where its description came from, the synonyms
+        # documents added, the language of each synonym that is a
+        # translation, as JSON, and the codes that stand for the Term in a
+        # list of codes (HWORKS-3744).
+        extra=(
+            Property("state"),
+            Property("decided_by"),
+            Property("decided_at"),
+            _flag_property("source_lost"),
+            *_DESCRIBED,
+            Property("document_synonyms", encode=_string_list(None)),
+            Property("synonym_languages", encode=_json(), decode=_from_json),
+            Property("codes", encode=_string_list(None)),
+        ),
     ),
     NodeModel(
         COLUMN_ATTRIBUTE,
@@ -676,27 +702,14 @@ _TERMS_STEPS = (
 
 # region analyses
 # ---------------------------------------------------------------------------
-# Analyses group: SqlAttribute, CustomAnalysis, PqlAnalysis, Acronym
-#
-#   (:SqlAttribute)-[:PROPERTY_OF]->(:Term)     at most one per attribute
-#   (:SqlAttribute)-[:HAS_SQL]->(:Sql)
-#   (:CustomAnalysis)-[:HAS_SQL]->(:Sql)
-#
-# None of the four owns a node. A Sql is shared with the query history and
-# survives a SqlAttribute, a reset and an import; only the delete route of a
-# CustomAnalysis takes its Sql with it, by name
-# (``dal.custom_analyses.delete_custom_analysis_node``).
+# Analyses group: CustomAnalysis (the suggested questions), Acronym. Neither
+# owns a node or has a relationship.
 # ---------------------------------------------------------------------------
 
-SQL_ATTRIBUTE = "SqlAttribute"
 CUSTOM_ANALYSIS = "CustomAnalysis"
-PQL_ANALYSIS = "PqlAnalysis"
 ACRONYM = "Acronym"
 
-HAS_SQL = "HAS_SQL"
-
 #: The CHECK constraints' vocabularies.
-SQL_ATTRIBUTE_SOURCES = ("manual", "sql", "table", "bridgeTable")
 #: A person's analysis, or the suggestion step's question.
 ANALYSIS_ORIGINS = ("person", "suggested")
 ANALYSIS_STATES = ("suggested", "certified", "rejected")
@@ -713,23 +726,6 @@ def _one_of(allowed: tuple[str, ...]) -> Callable[[Any], Any]:
 
 _ANALYSES_MODELS = (
     NodeModel(
-        SQL_ATTRIBUTE,
-        (
-            _ID,
-            Property("name"),
-            Property("description"),
-            Property("expression"),
-            Property("source", encode=_one_of(SQL_ATTRIBUTE_SOURCES)),
-            _flag_property("certified"),
-            Property("owner_id"),
-            Property("description_suggestion"),
-            _flag_property("pii_processed"),
-            *_EDITED,
-            Property("imported_id"),
-        ),
-        key=("name",),
-    ),
-    NodeModel(
         CUSTOM_ANALYSIS,
         (
             _ID,
@@ -743,18 +739,6 @@ _ANALYSES_MODELS = (
         ),
         key=("name",),
     ),
-    # Upserted by id: two may share a name.
-    NodeModel(
-        PQL_ANALYSIS,
-        (
-            _ID,
-            Property("name"),
-            Property("description"),
-            Property("pql"),
-            Property("imported_id"),
-        ),
-        key=("id",),
-    ),
     NodeModel(
         ACRONYM,
         (
@@ -765,6 +749,13 @@ _ANALYSES_MODELS = (
             Property("updated_at", default=utcnow),
         ),
         key=("name",),
+        # The review state of an acronym a document stated (HWORKS-3942).
+        extra=(
+            Property("state"),
+            Property("decided_by"),
+            Property("decided_at"),
+            Property("source_lost", encode=_boolean),
+        ),
     ),
 )
 
@@ -774,28 +765,15 @@ _ANALYSES_STEPS = (
     Step(
         "analyses-1",
         (
-            _unique("sql_attribute_id", SQL_ATTRIBUTE, "id"),
-            _node_key("sql_attribute_key", SQL_ATTRIBUTE, "name"),
             _unique("custom_analysis_id", CUSTOM_ANALYSIS, "id"),
             _node_key("custom_analysis_key", CUSTOM_ANALYSIS, "name"),
             # The suggestions are read by origin.
             _index("custom_analysis_origin", CUSTOM_ANALYSIS, "origin"),
-            _node_key("pql_analysis_key", PQL_ANALYSIS, "id"),
-            # The conflict checks look a name or a PQL text up.
-            _index("pql_analysis_name", PQL_ANALYSIS, "name"),
-            _index("pql_analysis_pql", PQL_ANALYSIS, "pql"),
             _unique("acronym_id", ACRONYM, "id"),
             _node_key("acronym_key", ACRONYM, "name"),
-            # A model import matches its YAML ids against these, as RonDB's
-            # ix_sql_attribute_imported_id and ix_custom_analysis_imported_id.
-            _index("sql_attribute_imported_id", SQL_ATTRIBUTE, "imported_id"),
-            _index("custom_analysis_imported_id", CUSTOM_ANALYSIS, "imported_id"),
             # The NOT NULL columns.
-            _exists("sql_attribute_certified", SQL_ATTRIBUTE, "certified"),
-            _exists("sql_attribute_pii_processed", SQL_ATTRIBUTE, "pii_processed"),
             _exists("custom_analysis_origin_set", CUSTOM_ANALYSIS, "origin"),
             _exists("custom_analysis_state_set", CUSTOM_ANALYSIS, "state"),
-            _exists("pql_analysis_name_set", PQL_ANALYSIS, "name"),
             _exists("acronym_description", ACRONYM, "description"),
             _exists("acronym_created_at", ACRONYM, "created_at"),
             _exists("acronym_updated_at", ACRONYM, "updated_at"),
@@ -804,36 +782,17 @@ _ANALYSES_STEPS = (
 )
 # endregion
 
-# region reset and interchange
+# region reset
 # ---------------------------------------------------------------------------
-# Reset and model interchange group: no label of its own. A reset deletes
-# other groups' nodes through their OWNED entries; an import writes them.
-#
-# The lookups below are this group's, on other groups' labels: an import
-# matches its YAML ids against ``imported_id`` as well as ``id`` (two indexed
-# lookups, since an OR across them is planned as a scan), as RonDB's
-# ix_<table>_imported_id did; the analyses group indexes its two. A reset and
-# a replacing import find a database's ColumnAttributes by ``table_id``, a
-# plain property and not a relationship.
+# Reset group: no label of its own. A reset deletes other groups' nodes
+# through their OWNED entries, and finds a database's ColumnAttributes by
+# ``table_id``, a plain property and not a relationship.
 # ---------------------------------------------------------------------------
 
-_INTERCHANGE_STEPS = (
+_RESET_STEPS = (
     Step(
-        "interchange-1",
-        (
-            *(
-                _index(f"{name}_imported_id", label, "imported_id")
-                for name, label in (
-                    ("database", DATABASE),
-                    ("schema", SCHEMA),
-                    ("table", TABLE),
-                    ("column", COLUMN),
-                    ("term", TERM),
-                    ("column_attribute", COLUMN_ATTRIBUTE),
-                )
-            ),
-            _index("column_attribute_table_id", COLUMN_ATTRIBUTE, "table_id"),
-        ),
+        "reset-1",
+        (_index("column_attribute_table_id", COLUMN_ATTRIBUTE, "table_id"),),
     ),
 )
 # endregion
@@ -864,28 +823,200 @@ encode_names_proposer = _text(255)
 encode_names_reason = _text(500)
 # endregion
 
-# region sources
+# region metrics
 # ---------------------------------------------------------------------------
-# Whether the store ever had a source, on the Ontology node: every write that
-# stores a source sets it (``connectors.sources.store_source``), so the
-# sources of ``ontology.yaml`` seed only a store that never had one. The step
-# records it for a store that has a source already.
+# Metrics group: the served build of the system's semantic project, mirrored
+# by reference (plan D41, ``auto_ontology.dal.metrics``)
+#
+#   (:Metric)-[:READS]->(:Table)     each semantic model a metric reads
+#   (:Metric)-[:READS]->(:Column)    each column it reads
+#
+# ``Table.semantic_model`` and ``Column.dimension`` are the catalog's. A Metric
+# owns nothing; its READS go with it or with what it reads. What was mirrored
+# last is on the Ontology node, ``semantic_digest`` and ``semantic_build``.
 # ---------------------------------------------------------------------------
 
-SOURCES_SEEDED = "sources_seeded"
+METRIC = "Metric"
+READS = "READS"
+#: Where a metric's definition is: the generated file, a drafted one, or a
+#: file a person wrote.
+METRIC_ORIGINS = ("generated", "drafted", "authored")
+SEMANTIC_DIGEST = "semantic_digest"
+SEMANTIC_BUILD = "semantic_build"
 
-_SOURCES_STEPS = (
-    Step(
-        "sources-1",
+_METRICS_MODELS = (
+    NodeModel(
+        METRIC,
         (
-            "MATCH (d:Database) WHERE d.connection IS NOT NULL\n"
-            "WITH count(d) AS sources WHERE sources > 0\n"
-            f"MATCH (o:Ontology {{id: '{ONTOLOGY_ID}'}})\n"
-            f"SET o.{SOURCES_SEEDED} = true",
+            _ID,
+            Property("name"),
+            Property("label"),
+            Property("description"),
+            # simple, ratio, derived, cumulative or conversion.
+            Property("type"),
+            Property("origin", encode=_one_of(METRIC_ORIGINS)),
+            Property("build_id", encode=_integer),
+            # Changes when the definition does, which asks for a new
+            # certification of the metric (plan Q21).
+            Property("fingerprint"),
+        ),
+        key=("name",),
+    ),
+)
+
+_METRICS_STEPS = (
+    Step(
+        "metrics-1",
+        (
+            _unique("metric_id", METRIC, "id"),
+            _node_key("metric_key", METRIC, "name"),
+            _index("table_semantic_model", TABLE, "semantic_model"),
         ),
     ),
 )
 # endregion
+
+
+# region documents
+# ---------------------------------------------------------------------------
+# Documents group (HWORKS-3942 plan D5, D6): what the documents job takes out
+# of a system's documents (auto_ontology.dal.documents)
+#
+#   (:Document)                               a file of the system, by its id
+#   (n)-[:CITES {passage_id, quote}]->(:Document)
+#       where a node was stated: a Term, Acronym, Role or System per document
+#       that states it, a Process, Step or BusinessRule once. A Term's holds
+#       ``text``, the definition that document gives it, empty when the
+#       document only names it. On a node the
+#       document did not make (a Term of the semantic layer, a Table, a
+#       Column) it is what the document added to it, with an id and a state
+#       of its own: a definition and synonyms, or a description
+#   (:Process)-[:HAS_STEP]->(:Step)           its steps, ``position`` 1, 2...
+#   (:Step)-[:NEXT]->(:Step)                  the step that follows
+#   (:Role)-[:PERFORMS]->(:Step)
+#   (:Step)-[:USES]->(:System)
+#   (:BusinessRule)-[:ABOUT]->(:Term|:Table|:Column)
+#   (:System)-[:SAME_AS]->(:Schema)           a data source of the same name
+#   (:Term)-[:IS_A|PART_OF]->(:Term)          a kind of, a part of; no cycle
+#   (:Term)-[:RELATED_TO {name, cardinality}]->(:Term)
+#
+# What a document states carries ``state``: extracted, certified or rejected
+# (plan D6). A relationship carries its citation (``passage_id``,
+# ``quote``), its ``id`` and the ``document_id`` it was read from, so each
+# document states its own. A rejected one is kept, so the same statement is
+# not taken from its document again; a certified one outlives a new version
+# of its document, and one whose document is gone is marked
+# ``source_lost``. A Process owns its Steps.
+# ---------------------------------------------------------------------------
+
+DOCUMENT = "Document"
+PROCESS = "Process"
+#: ``Step`` would be the schema step class's name.
+PROCESS_STEP = "Step"
+ROLE = "Role"
+SYSTEM = "System"
+BUSINESS_RULE = "BusinessRule"
+
+CITES = "CITES"
+HAS_STEP = "HAS_STEP"
+NEXT = "NEXT"
+PERFORMS = "PERFORMS"
+USES = "USES"
+ABOUT = "ABOUT"
+SAME_AS = "SAME_AS"
+IS_A = "IS_A"
+PART_OF = "PART_OF"
+RELATED_TO = "RELATED_TO"
+
+#: ``source`` of a Term a document made.
+DOCUMENT_SOURCE = "document"
+#: The review states (plan D6).
+EXTRACTED_STATES = ("extracted", "certified", "rejected")
+check_extracted_state = _one_of(EXTRACTED_STATES)
+
+#: What every node a document states carries for its review.
+_REVIEWED = (
+    Property("state", encode=check_extracted_state),
+    Property("decided_by"),
+    Property("decided_at"),
+    _flag_property("source_lost"),
+)
+
+_DOCUMENTS_MODELS = (
+    NodeModel(
+        DOCUMENT,
+        (
+            _ID,
+            Property("path"),
+            Property("name"),
+            Property("kinds", encode=_string_list(None)),
+            Property("content_hash"),
+            Property("status"),
+            # The key of the passages and the prompt version its items were
+            # taken at.
+            Property("extracted_hash"),
+            Property("extraction_version", encode=_integer),
+            Property("extracted_at"),
+        ),
+        key=("id",),
+    ),
+    NodeModel(
+        PROCESS,
+        (_ID, Property("name"), Property("document_id"), *_REVIEWED),
+        key=("id",),
+    ),
+    NodeModel(
+        PROCESS_STEP,
+        (
+            _ID,
+            Property("process_id"),
+            Property("position", encode=_integer),
+            Property("text", encode=_text(2000)),
+            Property("document_id"),
+            *_REVIEWED,
+        ),
+        key=("id",),
+    ),
+    NodeModel(ROLE, (_ID, Property("name"), *_REVIEWED), key=("id",)),
+    NodeModel(SYSTEM, (_ID, Property("name"), *_REVIEWED), key=("id",)),
+    NodeModel(
+        BUSINESS_RULE,
+        (
+            _ID,
+            Property("text", encode=_text(2000)),
+            Property("document_id"),
+            *_REVIEWED,
+        ),
+        key=("id",),
+    ),
+)
+
+#: A Process takes its Steps when it goes.
+_DOCUMENTS_OWNED: dict[str, tuple[tuple[str, str], ...]] = {
+    PROCESS: ((HAS_STEP, PROCESS_STEP),),
+}
+
+_DOCUMENTS_STEPS = (
+    Step(
+        "documents-1",
+        (
+            _unique("document_id", DOCUMENT, "id"),
+            _unique("process_id", PROCESS, "id"),
+            _unique("process_step_id", PROCESS_STEP, "id"),
+            _unique("role_id", ROLE, "id"),
+            _unique("system_id", SYSTEM, "id"),
+            _unique("business_rule_id", BUSINESS_RULE, "id"),
+            # A document's own items are found by it when it changes.
+            _index("process_document", PROCESS, "document_id"),
+            _index("process_step_document", PROCESS_STEP, "document_id"),
+            _index("business_rule_document", BUSINESS_RULE, "document_id"),
+            _index("term_state", TERM, "state"),
+            _index("acronym_state", ACRONYM, "state"),
+        ),
+    ),
+)
+# endregion
+
 
 # ---------------------------------------------------------------------------
 # All groups
@@ -911,6 +1042,8 @@ MODELS: dict[str, NodeModel] = {
         *_GOVERNANCE_MODELS,
         *_TERMS_MODELS,
         *_ANALYSES_MODELS,
+        *_METRICS_MODELS,
+        *_DOCUMENTS_MODELS,
     )
 }
 
@@ -921,7 +1054,7 @@ MODELS: dict[str, NodeModel] = {
 #: not listed survives. A group whose nodes hang off another group's adds to
 #: that label's entry.
 OWNED: dict[str, tuple[tuple[str, str], ...]] = _owned(
-    _CATALOG_OWNED, _GOVERNANCE_OWNED, _TERMS_OWNED, _ANALYSES_OWNED
+    _CATALOG_OWNED, _GOVERNANCE_OWNED, _TERMS_OWNED, _ANALYSES_OWNED, _DOCUMENTS_OWNED
 )
 
 STEPS: tuple[Step, ...] = (
@@ -930,8 +1063,9 @@ STEPS: tuple[Step, ...] = (
     *_GOVERNANCE_STEPS,
     *_TERMS_STEPS,
     *_ANALYSES_STEPS,
-    *_INTERCHANGE_STEPS,
-    *_SOURCES_STEPS,
+    *_RESET_STEPS,
+    *_METRICS_STEPS,
+    *_DOCUMENTS_STEPS,
 )
 
 

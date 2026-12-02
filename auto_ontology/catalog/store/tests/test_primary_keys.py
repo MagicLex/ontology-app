@@ -6,13 +6,9 @@
 
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
-
 import pandas as pd
 
 from auto_ontology.catalog.write import populate_pks
-from auto_ontology.connectors.sqlite import SQLiteDatabase
 from auto_ontology.dal.datasources import fetch_table_by_id
 from auto_ontology.dal.tests.builders import Ontology
 
@@ -54,25 +50,6 @@ def test_a_key_listed_alphabetically_is_stored_in_key_order(ontology: Ontology) 
 
     assert _stored_pk(ids["LINEITEM"]) == ["L_ORDERKEY", "L_LINENUMBER"]
     assert _stored_pk(ids["PARTSUPP"]) == ["PS_PARTKEY", "PS_SUPPKEY"]
-
-
-def test_a_sqlite_key_declared_out_of_column_order_is_stored_in_key_order(
-    ontology: Ontology, tmp_path: Path
-) -> None:
-    """SQLite reports a table's key columns in the table's column order."""
-    path = tmp_path / "shop.sqlite"
-    conn = sqlite3.connect(path)
-    conn.execute(
-        "CREATE TABLE line (item_id INTEGER, order_id INTEGER, "
-        "PRIMARY KEY (order_id, item_id))"
-    )
-    conn.commit()
-    conn.close()
-    db_name, ids = _tables(ontology, "main", "line")
-
-    populate_pks(SQLiteDatabase(f"sqlite:///{path}").get_pks(), db_name)
-
-    assert _stored_pk(ids["line"]) == ["order_id", "item_id"]
 
 
 def test_rows_without_a_position_keep_the_order_they_arrived_in(

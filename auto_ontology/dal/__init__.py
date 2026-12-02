@@ -9,31 +9,29 @@ domain modules below reach through :mod:`auto_ontology.store.context` and
 :mod:`auto_ontology.store.cypher` only (``README.md`` says how to write one);
 RonDB keeps the operational tables. Each module is the single source of truth
 for a domain:
-  datasources       — Database / Schema / Table / Column catalog
-  terms             — Term CRUD and synonym reads (semantic compilation)
-  attributes        — ColumnAttribute, SEMANTIC_FK, join path traversal
-  custom_analyses   — CustomAnalysis and its SQL
-  pql_analyses      — PqlAnalysis, a question paired with a KumoRFM PQL query
-  sql_attributes    — SqlAttribute and its SQL
-  connections       — The ontology's sources: the Hopsworks data source each
-                      catalog database is read from, never its credentials
-  reset             — Deleting a database's catalog/semantic rows and embeddings
-  candidates        — Vector-hit enrichment at retrieval time
-  exploration       — The data- and semantic-layer Exploration graphs
-  model_interchange — Model YAML export and import
-  search            — Substring global search across catalog and semantic rows
-  settings          — Configuration flags, acronyms and custom prompts
-  users             — Zone-scope helpers. Accounts are Hopsworks project members.
-  groups            — User groups and their membership; a membership stores a
+  datasources       - Database / Schema / Table / Column catalog, and the
+                      sources of ontology.yaml it was ingested from
+  terms             - Term CRUD and synonym reads (semantic compilation)
+  attributes        - ColumnAttribute, SEMANTIC_FK, join path traversal
+  custom_analyses   - CustomAnalysis, the suggested questions
+  reset             - Deleting a database's catalog/semantic rows and embeddings
+  exploration       - The data- and semantic-layer Exploration graphs
+  metrics           - The served build of the semantic project, mirrored
+  metric_drafts     - Metrics chat drafted, waiting for their asker
+  dashboard         - The dashboard's tiles: chat answers saved to be refreshed
+  search            - Substring global search across catalog and semantic rows
+  settings          - Configuration flags, acronyms and custom prompts
+  users             - Zone-scope helpers. Accounts are Hopsworks project members.
+  groups            - User groups and their membership; a membership stores a
                       Hopsworks username with no foreign key.
 
-  entity_columns    — Which columns name entities of which Term (``NAMES``)
-  owners            — Which node an edit is about, and its owner id
-  pii               — The ``PII`` tag carried onto attributes, values withheld
-  rules             — Saved searches and the tags they apply
-  tags              — Tags and the objects they label
-  term_families     — Families of Terms, one per schema version
-  zones             — Named grants of databases, schemas and tables
+  entity_columns    - Which columns name entities of which Term (``NAMES``)
+  owners            - Which node an edit is about, and its owner id
+  pii               - The ``PII`` tag carried onto attributes, values withheld
+  rules             - Saved searches and the tags they apply
+  tags              - Tags and the objects they label
+  term_families     - Families of Terms, one per schema version
+  zones             - Named grants of databases, schemas and tables
 
 The operational tables are RonDB's: ``schema`` holds their SQLAlchemy Core
 metadata, ``session`` the pooled engine, ``ops`` the write idioms MySQL lacks

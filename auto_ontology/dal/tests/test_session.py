@@ -95,11 +95,7 @@ def test_rolls_back_on_exception() -> None:
 
 
 def test_nesting_reuses_the_outermost_transaction() -> None:
-    """A routine calling another transactional routine commits once.
-
-    ``model_interchange``'s import depends on this — its helpers each open a
-    scope, and the import as a whole has to be atomic.
-    """
+    """A routine calling another transactional routine commits once."""
     outer, inner = _unique("tx-test-outer"), _unique("tx-test-inner")
     with pytest.raises(RuntimeError):
         with pg_session.write_transaction():

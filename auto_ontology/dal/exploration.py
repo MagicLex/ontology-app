@@ -4,18 +4,15 @@
 
 """The data- and semantic-layer Exploration graphs on the relate store.
 
-Exploration owns no label: it reads the catalog's, the terms', the analyses'
-and the zones'. The semantic graph is almost entirely calls into
-:mod:`~auto_ontology.dal.terms` and
-:mod:`~auto_ontology.dal.sql_attributes`.
+Exploration owns no label: it reads the catalog's, the terms' and the
+zones'. The semantic graph is almost entirely calls into
+:mod:`~auto_ontology.dal.terms`.
 
 **One invariant runs through all of it:** a table's ``relationship_count`` in
 the graph payload equals the ``total`` its related-nodes page reports. The
 graph counts edges (:func:`fetch_data_exploration_edges`), the page counts
 neighbours (:func:`_neighbours`), so "related" means the same in both: a
-statement with text that reads both tables, or a foreign key in either
-direction between columns of two different tables. "With text" is what
-MySQL's ``TRIM``, which strips spaces only, left non-empty.
+foreign key in either direction between columns of two different tables.
 
 The counts are computed **before** truncation: ``limit`` can leave a neighbour
 out of the payload, and a node whose degree shrank because its neighbour was
@@ -35,7 +32,6 @@ from typing import Any
 
 from auto_ontology.catalog.constants import Edges, Labels
 from auto_ontology.dal.datasources import _TERM_DESCRIPTIONS, _table_description
-from auto_ontology.dal.sql_attributes import fetch_sql_attribute_counts
 from auto_ontology.dal.terms import (
     build_term_table_maps,
     fetch_all_terms,
@@ -44,6 +40,7 @@ from auto_ontology.dal.terms import (
     fetch_related_terms_counts,
     fetch_term_table_pairs,
     fetch_terms_by_ids,
+    glossary_ids,
     find_term_link_path,
     term_is_in_scope,
 )
@@ -93,29 +90,12 @@ _TABLE_REF = (
 )
 
 
-def _non_empty(text: str | None) -> bool:
-    """A statement with text makes a data-layer edge."""
-    return bool((text or "").strip(" "))
-
-
-#: :func:`_non_empty` of a bound statement ``q``, in Cypher, whose ``trim``
-#: strips every kind of whitespace.
-_HAS_TEXT = "replace(coalesce(q.sql_full_query, ''), ' ', '') <> ''"
-
-
 def _visible(resolved: dict[str, set[str]] | None) -> set[str] | None:
     return None if resolved is None else set(resolved["table_ids"])
 
 
 def _relationship_types(raw: Iterable[str | None]) -> list[str]:
     return sorted({value for value in raw if value})
-
-
-def _in_scope(tables: Iterable[str], visible: set[str] | None) -> bool:
-    """A statement is visible only when **every** table it reads is: one half
-    of whose tables are out of zone would leak the other half's names through
-    its own text. The same all-or-nothing rule as the SqlAttribute reads."""
-    return visible is None or set(tables) <= visible
 
 
 # ---------------------------------------------------------------------------
@@ -134,17 +114,6 @@ def _neighbours(table_ids: list[str], visible: set[str] | None) -> dict[str, set
     if not table_ids:
         return {}
     found: dict[str, set[str]] = {}
-    for row in cypher.read_rows(
-        "UNWIND $rows AS id\n"
-        "MATCH (t:Table) WHERE t.id = id\n"
-        "MATCH (q:Sql)-[:SQL]->(t)\n"
-        f"WHERE {_HAS_TEXT}\n"
-        "MATCH (q)-[:SQL]->(o:Table)\n"
-        "WHERE o.id <> id\n"
-        "RETURN DISTINCT id, o.id AS other",
-        table_ids,
-    ):
-        found.setdefault(row["id"], set()).add(row["other"])
     # A foreign key is stored one way round, and relatedness is not.
     for row in cypher.read_rows(
         "UNWIND $rows AS id\n"
@@ -174,14 +143,9 @@ def fetch_data_exploration_edges(
     zone_ids: list[str] | None = None,
     data_ids_by_zone: dict[str, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Table pairs connected by a shared statement or a foreign key.
-
-    A statement becomes an edge when it has text and reads at least two
-    visible tables; the edge carries the text of each such statement, in text
-    order. A foreign key between columns of two different tables also makes
-    an edge, flagged ``via_foreign_key``, and every edge carries a
-    ``foreign_keys`` list naming the column pairs that join it. A pair
-    connected both ways is one merged edge.
+    """Table pairs connected by a foreign key between columns of the two
+    tables, each edge with the ``foreign_keys`` list naming the column pairs
+    that join it.
 
     Edge keys are normalised to ``(min id, max id)``, and a foreign key that
     arrives reversed relative to that order has its column pair swapped with
@@ -197,32 +161,7 @@ def fetch_data_exploration_edges(
     def shown(table_id: str) -> bool:
         return visible is None or table_id in visible
 
-    queries: dict[tuple[str, str], set[str]] = {}
-    for row in cypher.read(
-        "MATCH (q:Sql)\n"
-        "MATCH (q)-[:SQL]->(x:Table)\n"
-        "WITH q, collect(DISTINCT x.id) AS tables\n"
-        "WHERE size(tables) > 1\n"
-        "RETURN q.sql_full_query AS sql, tables"
-    ):
-        if not _non_empty(row["sql"]):
-            continue
-        tables = sorted(table_id for table_id in row["tables"] if shown(table_id))
-        for position, source in enumerate(tables):
-            for target in tables[position + 1 :]:
-                queries.setdefault((source, target), set()).add(row["sql"])
-
-    edges: dict[tuple[str, str], dict[str, Any]] = {
-        key: {
-            "source": key[0],
-            "target": key[1],
-            "queries": sorted(texts),
-            "via_foreign_key": False,
-            "foreign_keys": [],
-            "relationship_types": [Edges.SQL],
-        }
-        for key, texts in queries.items()
-    }
+    edges: dict[tuple[str, str], dict[str, Any]] = {}
 
     keys = cypher.read(
         "MATCH (a:Column)-[:FOREIGN_KEY]->(b:Column)\n"
@@ -261,21 +200,16 @@ def fetch_data_exploration_edges(
                 row["source_sample_values" if flipped else "target_sample_values"]
             ),
         }
-        edge = edges.get(key)
-        if edge is None:
-            edge = {
+        edge = edges.setdefault(
+            key,
+            {
                 "source": key[0],
                 "target": key[1],
-                "queries": [],
                 "via_foreign_key": True,
                 "foreign_keys": [],
                 "relationship_types": [Edges.FOREIGN_KEY],
-            }
-            edges[key] = edge
-        else:
-            edge["via_foreign_key"] = True
-            if Edges.FOREIGN_KEY not in edge["relationship_types"]:
-                edge["relationship_types"].append(Edges.FOREIGN_KEY)
+            },
+        )
         if detail not in edge["foreign_keys"]:
             edge["foreign_keys"].append(detail)
 
@@ -289,31 +223,18 @@ def fetch_table_exploration_details(
     skip: int = 0,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    """The statements reading a table, by id, and one page of its Terms, by
-    name then id, with ``terms_total``.
+    """One page of a table's Terms, by name then id, with ``terms_total``.
 
     A Term is one :func:`~auto_ontology.dal.terms.fetch_term_table_pairs`
     links to the table: ``semantic``, reached by ``REPRESENTS`` or through a
     ``semantic`` attribute a column has or references. Each carries
     ``relationship_types``, the link types that reach it. The table's own
-    ColumnAttributes are left out: they are two hops away.
-
-    **The statement filter here is looser than the edge set's**, inherited:
-    only a statement with no text at all is dropped, so a whitespace-only one
-    is listed here and makes no edge. An empty page when the table is outside
-    *zone_ids*.
+    ColumnAttributes are left out: they are two hops away. An empty page
+    when the table is outside *zone_ids*.
     """
     resolved = resolve_accessible_catalog_ids(zone_ids)
     if resolved is not None and table_id not in resolved["table_ids"]:
-        return {"queries": [], "terms": [], "terms_total": 0}
-
-    queries = cypher.read(
-        "MATCH (t:Table {id: $id})\n"
-        "MATCH (q:Sql)-[:SQL]->(t)\n"
-        "RETURN DISTINCT q.id AS id, q.sql_full_query AS sql\n"
-        "ORDER BY id",
-        id=table_id,
-    )
+        return {"terms": [], "terms_total": 0}
 
     paths: dict[str, set[str]] = {}
     for row in fetch_term_table_pairs(table_ids=[table_id]):
@@ -331,11 +252,6 @@ def fetch_table_exploration_details(
         )
 
     return {
-        "queries": [
-            {"id": row["id"] or "", "sql": row["sql"] or ""}
-            for row in queries
-            if row["sql"]
-        ],
         "terms": [
             {**row, "relationship_types": _relationship_types(paths[row["id"]])}
             for row in terms
@@ -412,11 +328,7 @@ def fetch_column_exploration_details(
     ``referencing_columns``
         Every visible column whose foreign key points at this one, by table
         name, name and id, at most :data:`_MAX_REFERENCING_COLUMNS`.
-    ``sql_queries``
-        Every visible statement that read this column, by id. A statement is
-        visible when every table it reads is.
-
-    All four are empty when the column does not exist or its table is
+    All three are empty when the column does not exist or its table is
     outside *zone_ids*.
     """
     resolved = resolve_accessible_catalog_ids(zone_ids)
@@ -425,7 +337,6 @@ def fetch_column_exploration_details(
         "column_attribute": None,
         "foreign_key_column": None,
         "referencing_columns": [],
-        "sql_queries": [],
     }
     owner = cypher.read(
         "MATCH (c:Column {id: $id}) RETURN c.table_id AS table_id", id=column_id
@@ -458,14 +369,6 @@ def fetch_column_exploration_details(
         visible,
         id=column_id,
     )
-    statements = cypher.read(
-        "MATCH (c:Column {id: $id})\n"
-        "MATCH (q:Sql)-[:SQL]->(c)\n"
-        "RETURN DISTINCT q.id AS id, q.sql_full_query AS sql,\n"
-        "  [(q)-[:SQL]->(x:Table) | x.id] AS tables\n"
-        "ORDER BY id",
-        id=column_id,
-    )
     return {
         "column_attribute": (
             min(
@@ -480,11 +383,6 @@ def fetch_column_exploration_details(
         ),
         "foreign_key_column": targets[0] if targets else None,
         "referencing_columns": referencing[:_MAX_REFERENCING_COLUMNS],
-        "sql_queries": [
-            {"id": row["id"], "sql": row["sql"]}
-            for row in statements
-            if row["id"] and row["sql"] and _in_scope(row["tables"], visible)
-        ],
     }
 
 
@@ -545,122 +443,6 @@ def fetch_column_attribute_exploration_details(
             for row in columns
         ],
         "columns_total": len(paths),
-    }
-
-
-def _statements_of(anchor: str, **parameters: Any) -> list[dict[str, Any]]:
-    """``{id, sql, tables}`` of the statements *anchor* binds as ``q``."""
-    return cypher.read(
-        f"{anchor}RETURN DISTINCT q.id AS id, q.sql_full_query AS sql,\n"
-        "  [(q)-[:SQL]->(x:Table) | x.id] AS tables\n"
-        "ORDER BY id",
-        **parameters,
-    )
-
-
-def fetch_sql_attribute_exploration_details(
-    attr_id: str,
-    zone_ids: list[str] | None = None,
-) -> dict[str, Any]:
-    """The statement and owning Term behind a SqlAttribute.
-
-    ``sql`` is the lowest-id statement of the attribute that is visible, or
-    ``None`` when there is none: a statement is visible when every table it
-    reads is, even where the attribute and its Term are. ``term`` is the
-    owning Term, whatever the zones.
-    """
-    resolved = resolve_accessible_catalog_ids(zone_ids)
-    visible = _visible(resolved)
-    statements = [
-        {"id": row["id"], "sql": row["sql"]}
-        for row in _statements_of(
-            "MATCH (a:SqlAttribute {id: $id})\nMATCH (a)-[:HAS_SQL]->(q:Sql)\n",
-            id=attr_id,
-        )
-        if _in_scope(row["tables"], visible)
-    ]
-    owners = cypher.read(
-        "MATCH (a:SqlAttribute {id: $id})\n"
-        "MATCH (a)-[:PROPERTY_OF]->(t:Term)\n"
-        "RETURN t.id AS id, t.name AS name, t.description AS description\n"
-        "ORDER BY id LIMIT 1",
-        id=attr_id,
-    )
-    return {
-        "sql": statements[0] if statements else None,
-        "term": owners[0] if owners else None,
-    }
-
-
-def fetch_sql_exploration_details(
-    sql_id: str,
-    zone_ids: list[str] | None = None,
-) -> dict[str, Any]:
-    """The custom analyses, columns, tables and SqlAttributes hanging off a
-    statement.
-
-    A SqlAttribute's statement is identified by its text, so a custom analysis
-    saved from that same text shares the statement. The analyses, by name,
-    are listed only when every table the statement reads is visible; the
-    columns, by table name, name and id, and the tables, by name and id, each
-    when its own table is. The SqlAttributes, by name, carry their owning
-    Term's id and name, ``None`` without one; one whose Term falls outside
-    *zone_ids* is dropped.
-    """
-    resolved = resolve_accessible_catalog_ids(zone_ids)
-    visible = _visible(resolved)
-    anchor = "MATCH (q:Sql {id: $id})\n"
-
-    statement = cypher.read(
-        f"{anchor}RETURN [(q)-[:SQL]->(x:Table) | x.id] AS tables", id=sql_id
-    )
-    analyses: list[dict[str, Any]] = []
-    if statement and _in_scope(statement[0]["tables"], visible):
-        analyses = cypher.read(
-            f"{anchor}MATCH (ca:CustomAnalysis)-[:HAS_SQL]->(q)\n"
-            "RETURN DISTINCT ca.id AS id, ca.name AS name,\n"
-            "  ca.description AS description\n"
-            "ORDER BY name, id",
-            id=sql_id,
-        )
-    columns = _column_refs(
-        f"{anchor}MATCH (q)-[:SQL]->(c:Column)\n"
-        f"{_COLUMN_PARENTS}RETURN DISTINCT {_COLUMN_REF}\n"
-        "ORDER BY table_name, name, id",
-        visible,
-        id=sql_id,
-    )
-    tables = [
-        row
-        for row in cypher.read(
-            f"{anchor}MATCH (q)-[:SQL]->(x:Table)\n"
-            f"{_TABLE_PARENTS}RETURN DISTINCT {_TABLE_REF}\n"
-            "ORDER BY name, id",
-            id=sql_id,
-        )
-        if visible is None or row["id"] in visible
-    ]
-    attributes = cypher.read(
-        f"{anchor}MATCH (a:SqlAttribute)-[:HAS_SQL]->(q)\n"
-        "OPTIONAL MATCH (a)-[:PROPERTY_OF]->(t:Term)\n"
-        "RETURN DISTINCT a.id AS id, a.name AS name, a.description AS description,\n"
-        "  t.id AS term_id, t.name AS term_name\n"
-        "ORDER BY name, id, term_id",
-        id=sql_id,
-    )
-    return {
-        "custom_analyses": [row for row in analyses if row["id"]],
-        "columns": columns,
-        "tables": [row for row in tables if row["id"]],
-        "sql_attributes": [
-            row
-            for row in attributes
-            if row["id"]
-            and (
-                row["term_id"] is None
-                or term_is_in_scope(row["term_id"], zone_ids, resolved)
-            )
-        ],
     }
 
 
@@ -851,7 +633,6 @@ def fetch_data_exploration_graph(
             "  s.id AS schema_id, s.name AS schema_name,\n"
             "  t.description AS description,\n"
             "  COUNT { (t)-[:CONTAINS]->(:Column) } AS columns_count,\n"
-            "  COUNT { (:Sql)-[:SQL]->(t) } AS sql_count,\n"
             f"  {_TERM_DESCRIPTIONS} AS terms,\n"
             "  [(t)-[:CONTAINS]->(:Column)-[:HAS_ATTRIBUTE|SEMANTIC_FK]->"
             "(:ColumnAttribute)-[:PROPERTY_OF]->(m:Term) | m.id] AS attribute_terms",
@@ -865,7 +646,6 @@ def fetch_data_exploration_graph(
         reached = {term[0] for term in terms} | set(row.pop("attribute_terms"))
         row["description"] = _table_description(row["description"], terms)
         row["columns_count"] = int(row.pop("columns_count"))
-        row["sql_count"] = int(row.pop("sql_count"))
         row["terms_count"] = len(reached)
         nodes.append(row)
 
@@ -932,12 +712,6 @@ def fetch_semantic_exploration_graph(
             zone_ids=zone_ids, data_ids_by_zone=resolved
         )
     }
-    sql_counts = {
-        row["term_id"]: row["count"]
-        for row in fetch_sql_attribute_counts(
-            zone_ids=zone_ids, data_ids_by_zone=resolved
-        )
-    }
 
     pairs = fetch_term_table_pairs(zone_ids, data_ids_by_zone=resolved)
     term_tables, table_terms = build_term_table_maps(pairs)
@@ -963,6 +737,7 @@ def fetch_semantic_exploration_graph(
         terms = [term for term in terms if term["id"] in term_ids_in_db]
 
     visible = {term["id"] for term in terms}
+    glossary = glossary_ids(visible)
     degree: dict[str, int] = {}
     link_keys: set[tuple[str, str]] = set()
     link_types: dict[tuple[str, str], set[str]] = {}
@@ -994,7 +769,7 @@ def fetch_semantic_exploration_graph(
                 "zones": term.get("zones") or [],
                 "relationship_count": degree.get(term["id"], 0),
                 "column_attributes_count": column_counts.get(term["id"], 0),
-                "sql_attributes_count": sql_counts.get(term["id"], 0),
+                "glossary": term["id"] in glossary,
             }
             for term in terms
         ),
@@ -1100,8 +875,6 @@ __all__ = [
     "fetch_exploration_related_nodes",
     "fetch_semantic_exploration_graph",
     "fetch_semantic_link_path",
-    "fetch_sql_attribute_exploration_details",
-    "fetch_sql_exploration_details",
     "fetch_table_exploration_details",
     "fetch_table_zones_map",
     "fetch_term_exploration_details",

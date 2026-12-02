@@ -19,8 +19,9 @@ missing or read-only binding and did not let the error reach it fails: a
 thread started without ``carry()``, or an ``except`` that took the error for
 an empty result.
 
-``app_graph`` gives a test a running graph service of its own, and
-``chat_directory`` a directory for the chat files.
+``app_graph`` gives a test a running graph service of its own,
+``chat_directory`` a directory for the chat files and ``dashboard_directory``
+one for the results of the dashboard's tiles.
 """
 
 from __future__ import annotations
@@ -152,6 +153,21 @@ def chat_directory(tmp_path: Path) -> Iterator[Path]:
     chat_files.install(chat_files.DirectoryChatFiles(root))
     yield root
     chat_files.install(None)
+
+
+@pytest.fixture
+def dashboard_directory(tmp_path: Path) -> Iterator[Path]:
+    """The results of the dashboard's tiles in a directory of the test's own
+    (:mod:`auto_ontology.infra.dashboard_files`), which this returns: the one
+    ``chat_directory`` gives, as in the app. A test that reaches them without
+    it fails: nothing is installed.
+    """
+    from auto_ontology.infra import dashboard_files
+
+    root = tmp_path / "chat-files"
+    dashboard_files.install(dashboard_files.DashboardFiles(root))
+    yield root
+    dashboard_files.install(None)
 
 
 @pytest.fixture

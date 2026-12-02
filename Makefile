@@ -6,10 +6,7 @@
 # python-feature-pipeline environment; these targets cover local development only.
 
 NDB := docker compose -f dev_tools/ndb/docker-compose.yml
-PG := postgresql://auto_ontology:auto_ontology@127.0.0.1:55432
-TEST_ENV := MYSQL_HOST=127.0.0.1 MYSQL_PORT=33306 MYSQL_USER=root MYSQL_PASSWORD=ndbtest MYSQL_DB=ontology AUTO_ONTOLOGY_VDB=memory \
-	POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=55432 POSTGRES_USER=auto_ontology POSTGRES_PASSWORD=auto_ontology POSTGRES_DATABASE=auto_ontology \
-	CONNECTION_STRINGS=$(PG)/pagila,sqlite:///$(CURDIR)/dev_tools/fixtures/sql/chinook.sqlite
+TEST_ENV := MYSQL_HOST=127.0.0.1 MYSQL_PORT=33306 MYSQL_USER=root MYSQL_PASSWORD=ndbtest MYSQL_DB=ontology AUTO_ONTOLOGY_VDB=memory
 
 # The relate CLI at the version of the relate-db package in uv.lock, which
 # docker-images ships; the suite does not need it, vectors_timing.py compares
@@ -21,8 +18,8 @@ RELATE_BIN := dev_tools/bin/relate
 .DEFAULT_GOAL := help
 
 help:
-	@echo "make ndb-up     Start the local NDB cluster the DAL tests run on, and the pagila source"
-	@echo "make ndb-down   Stop both and delete their data"
+	@echo "make ndb-up     Start the local NDB cluster the DAL tests run on"
+	@echo "make ndb-down   Stop it and delete its data"
 	@echo "make lint       Ruff check and format check"
 	@echo "make relate-cli Download the relate CLI into dev_tools/bin"
 	@echo "make test       The whole Python suite against the local NDB cluster"
@@ -30,14 +27,9 @@ help:
 
 ndb-up:
 	$(NDB) up -d --wait
-	docker run -d --name ao-pagila -e POSTGRES_USER=auto_ontology -e POSTGRES_PASSWORD=auto_ontology \
-		-e POSTGRES_DB=auto_ontology -p 55432:5432 postgres:17 || docker start ao-pagila
-	until docker exec ao-pagila pg_isready -U auto_ontology -d auto_ontology; do sleep 1; done
-	$(TEST_ENV) uv run python -m dev_tools.fixtures.seed_fixtures
 
 ndb-down:
 	$(NDB) down -v
-	docker rm -f ao-pagila
 
 lint:
 	uv run ruff check auto_ontology dev_tools

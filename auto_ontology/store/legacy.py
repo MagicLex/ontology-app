@@ -22,8 +22,7 @@ from sqlalchemy import text
 LEGACY_STEP = "create:catalog_database"
 REBUILD = (
     "Delete the system and build it again: this version keeps the ontology in "
-    "a relate store, and an optional model export taken before the upgrade "
-    "can be imported into the new system."
+    "a relate store."
 )
 
 

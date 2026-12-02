@@ -2,46 +2,41 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-export type NodeType =
-	| 'term'
-	| 'table'
-	| 'schema'
-	| 'column'
-	| 'columnAttribute'
-	| 'sqlAttribute'
-	| 'sql'
-	| 'customAnalysis';
+export const NODE_TYPES = [
+	'term',
+	'table',
+	'schema',
+	'column',
+	'columnAttribute',
+	'role',
+	'system',
+	'businessRule',
+	'document',
+] as const;
 
-// Eight hues spread perfectly evenly around the color wheel (45° apart —
-// 0/35/95/135/185/230/275/320, roughly) rather than clustered by "family"
-// (e.g. every attribute-ish leaf node sharing one hue), so no two of these
-// eight ever read as "basically the same color" next to each other on the
-// canvas or in the legend. In particular, term/table used to sit only ~15°
-// apart (both a warm orange/gold) — they're now a full 45°+ apart, same
-// minimum gap as every other pair here.
-const SQL_OBJECT_ICON_COLOR = '#d43535'; // red
-const TABLE_OBJECT_ICON_COLOR = '#da932f'; // orange
-const TERM_OBJECT_ICON_COLOR = '#61a630'; // yellow-green
-const COLUMN_ATTRIBUTE_OBJECT_ICON_COLOR = '#3b9b53'; // green
-const CUSTOM_ANALYSIS_OBJECT_ICON_COLOR = '#2eacb8'; // teal
-const SQL_ATTRIBUTE_OBJECT_ICON_COLOR = '#4d62cb'; // indigo
-const COLUMN_OBJECT_ICON_COLOR = '#9559c0'; // violet
-const SCHEMA_OBJECT_ICON_COLOR = '#d65cad'; // pink
+export type NodeType = (typeof NODE_TYPES)[number];
 
 /**
- * Each type's own accent color — used on the canvas as a node's border (see
- * `NODE_TYPE_BORDER_COLOR`'s own former doc comment in `GraphCanvas.tsx`)
- * and, via this same map, as the swatch color for its entry in
- * `ExplorationView.tsx`'s "Viewing: ..." legend — one source of truth so the
- * two never drift apart.
+ * Each type's own colour, a token of the Hopsworks palette (`--node-*` in
+ * `styles/globals.css`, set for light and dark): a node's border on the canvas
+ * and its swatch in the legends, one source so the two never drift apart.
+ * CSS values: the DOM uses them as they are, the canvas resolves them
+ * (`canvasPalette.ts`).
  */
 export const NODE_TYPE_ACCENT_COLOR: Record<NodeType, string> = {
-	term: TERM_OBJECT_ICON_COLOR,
-	table: TABLE_OBJECT_ICON_COLOR,
-	schema: SCHEMA_OBJECT_ICON_COLOR,
-	column: COLUMN_OBJECT_ICON_COLOR,
-	columnAttribute: COLUMN_ATTRIBUTE_OBJECT_ICON_COLOR,
-	sqlAttribute: SQL_ATTRIBUTE_OBJECT_ICON_COLOR,
-	sql: SQL_OBJECT_ICON_COLOR,
-	customAnalysis: CUSTOM_ANALYSIS_OBJECT_ICON_COLOR,
+	term: 'var(--node-term)',
+	table: 'var(--node-table)',
+	schema: 'var(--node-schema)',
+	column: 'var(--node-column)',
+	columnAttribute: 'var(--node-column-attribute)',
+	role: 'var(--node-role)',
+	system: 'var(--node-system)',
+	businessRule: 'var(--node-business-rule)',
+	document: 'var(--node-document)',
 };
+
+/** The inner ring that marks a Term a document made, beside the Terms from data. */
+export const DOCUMENT_SOURCE_MARKER_COLOR = NODE_TYPE_ACCENT_COLOR.document;
+
+/** A colour's pale tint, the fill of a legend swatch. */
+export const nodeTint = (color: string): string => `color-mix(in oklab, ${color} 20%, transparent)`;

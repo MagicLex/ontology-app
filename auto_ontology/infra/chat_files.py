@@ -13,7 +13,8 @@ what was asked of the system, are files under one directory::
     analytics/<yyyy-mm>/<UTC microseconds>-<question id>.answered.json
 
 A message file holds what a message is: its id, conversation, role, content,
-SQL, result rows, creation time and the answer's sources. A question's first
+SQL, result rows, creation time, the answer's sources and the semantic query
+it asked. A question's first
 file holds its id, who asked, from where, the question and when; its second
 holds that again with the response, its SQL and when, so that a listing
 reads one file for a question, answered or not. The month is the UTC month
@@ -78,9 +79,11 @@ class ChatFiles(Protocol):
         sql_code: str | None = None,
         sql_response: str | None = None,
         sources: Any = None,
+        semantic_query: Any = None,
     ) -> dict[str, Any]:
         """Add a message to the conversation and return it, with its new
         ``id`` and ``created_at``. It is kept once this returns.
+        ``semantic_query`` is what an answer asked of the semantic layer.
 
         Raises ``ValueError`` for an id that is not a uuid.
         """
@@ -201,6 +204,7 @@ class DirectoryChatFiles:
         sql_code: str | None = None,
         sql_response: str | None = None,
         sources: Any = None,
+        semantic_query: Any = None,
     ) -> dict[str, Any]:
         directory = self._conversation(conversation_id)
         message = {
@@ -212,6 +216,7 @@ class DirectoryChatFiles:
             "sql_response": sql_response,
             "created_at": self._now(),
             "sources": sources,
+            "semantic_query": semantic_query,
         }
         stem = _stem(message["created_at"], message["id"])
         _write_once(

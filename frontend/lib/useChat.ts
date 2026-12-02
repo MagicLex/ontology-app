@@ -101,16 +101,28 @@ export const useChat = () => {
 	const appendAssistantMessage = useCallback(
 		(
 			content: string,
-			extras?: Pick<ChatMessage, 'sql' | 'sqlResponse' | 'thoughts' | 'sources'>,
+			extras?: Pick<
+				ChatMessage,
+				| 'persistedId'
+				| 'sql'
+				| 'sqlResponse'
+				| 'thoughts'
+				| 'sources'
+				| 'semanticQuery'
+				| 'draft'
+			>,
 		) => {
 			const assistantMsg: ChatMessage = {
 				id: uid(),
+				persistedId: extras?.persistedId,
 				role: 'assistant',
 				content,
 				sql: extras?.sql,
 				sqlResponse: extras?.sqlResponse,
 				thoughts: extras?.thoughts,
 				sources: extras?.sources,
+				semanticQuery: extras?.semanticQuery,
+				draft: extras?.draft,
 				timestamp: Date.now(),
 			};
 			setMessages((prev) => [...prev, assistantMsg]);
@@ -126,9 +138,12 @@ export const useChat = () => {
 			const msg = buildSqlAnswerMessage(event.answer);
 			if (msg) {
 				appendAssistantMessage(msg.content, {
+					persistedId: event.message_id,
 					sql: msg.sql,
 					thoughts: msg.thoughts,
 					sources: event.sources,
+					semanticQuery: msg.semanticQuery,
+					draft: msg.draft,
 				});
 			}
 		},
@@ -384,11 +399,7 @@ export const useChat = () => {
 	// refused before the stream started — the caller uses that to decide
 	// whether the typed text can be discarded.
 	const sendMessage = useCallback(
-		async (
-			text: string,
-			conversationId: string | null,
-			targetDb: string | null = null,
-		): Promise<boolean> => {
+		async (text: string, conversationId: string | null): Promise<boolean> => {
 			// A background resume may still be tailing this conversation (its
 			// `isLoading` only flips on the first step, so the input isn't locked).
 			// Drop it — this send supersedes it.
@@ -432,7 +443,7 @@ export const useChat = () => {
 			});
 
 			const controller = streamChat(
-				{ question: text, conversationId, target_db: targetDb },
+				{ question: text, conversationId },
 				{
 					onStart() {
 						settle(true);

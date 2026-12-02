@@ -102,7 +102,7 @@ export const RelationshipsModal = ({
 								? IconName.Terms
 								: catalogNodeInfo[row.nodeType].icon
 						}
-						className="h-4 w-4 text-body dark:text-zinc-300"
+						className="h-4 w-4 text-foreground"
 					/>
 					{row.layer === ExplorationLayer.Semantic
 						? 'Term'
@@ -132,7 +132,7 @@ export const RelationshipsModal = ({
 				if (href == null) {
 					return (
 						<span
-							className="flex h-6 w-6 items-center justify-center rounded text-disabled dark:text-zinc-600"
+							className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground/60"
 							title={`${row.name} has no catalog location to open`}
 						>
 							<Icon name={IconName.ExternalLink} className="h-3.5 w-3.5" />
@@ -142,7 +142,7 @@ export const RelationshipsModal = ({
 				return (
 					<Link
 						to={href}
-						className="flex h-6 w-6 items-center justify-center rounded text-secondary transition-colors hover:bg-zinc-100 hover:text-accent dark:hover:bg-zinc-700"
+						className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
 						aria-label={`Open ${row.name}`}
 						title={`Open ${row.name}`}
 					>
@@ -182,12 +182,9 @@ export const RelationshipsModal = ({
 
 	return (
 		<Modal open={node != null} onClose={onClose} className="w-full max-w-3xl">
-			<header className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-700">
+			<header className="flex items-center justify-between gap-3 border-b border-border px-4 pt-4 pb-3">
 				<div className="flex min-w-0 items-center gap-2">
-					<Icon
-						name={IconName.Link}
-						className="h-5 w-5 shrink-0 text-body dark:text-zinc-300"
-					/>
+					<Icon name={IconName.Link} className="size-4 shrink-0 text-muted-foreground" />
 					<Text as="h2" variant={TextVariant.Heading}>
 						{node?.name} — Related Entities ({total})
 					</Text>
@@ -209,14 +206,14 @@ export const RelationshipsModal = ({
 						<SkeletonTable columns={columns.length} rows={pageRowCount} />
 					</div>
 				) : error != null ? (
-					<p className="text-sm text-red-600 dark:text-red-300">{error}</p>
+					<p className="text-sm text-destructive-foreground">{error}</p>
 				) : (
 					<Table
 						columns={columns}
 						rows={rows}
 						rowKey={(row) => row.id}
 						pagination={pagination}
-						containerClassName="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-700"
+						containerClassName="overflow-hidden rounded-lg border border-border"
 						emptyMessage="No Related Entities"
 					/>
 				)}

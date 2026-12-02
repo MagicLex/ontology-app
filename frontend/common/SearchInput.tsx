@@ -23,10 +23,10 @@ export const SearchInput = ({
 	'aria-label': ariaLabel,
 }: SearchInputProps) => (
 	<div
-		className={`flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 ${className}`}
+		className={`flex h-8 min-w-0 items-center gap-2 rounded-lg border border-input bg-muted pr-1 pl-2.5 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30 ${className}`}
 	>
 		<svg
-			className="h-4 w-4 shrink-0 text-secondary dark:text-zinc-400"
+			className="h-4 w-4 shrink-0 text-muted-foreground"
 			viewBox="0 0 20 20"
 			fill="currentColor"
 			aria-hidden
@@ -44,7 +44,7 @@ export const SearchInput = ({
 			placeholder={placeholder}
 			autoFocus={autoFocus}
 			aria-label={ariaLabel ?? placeholder}
-			className="flex-1 bg-transparent text-sm text-body outline-none placeholder:text-secondary dark:text-zinc-300 dark:placeholder:text-zinc-500"
+			className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
 		/>
 		{value !== '' && (
 			<Button

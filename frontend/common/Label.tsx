@@ -8,11 +8,10 @@ import { Text } from '@/common/Text';
 // grow: one oversized value (a description that ended up in a name field, say)
 // would otherwise take over the whole chip list.
 const LABEL_BASE =
-	'inline-flex min-w-0 max-w-[min(24rem,100%)] items-center overflow-hidden rounded-full border px-3 py-1 text-xs font-medium';
-const LABEL_GREEN =
-	'border-accent/40 bg-accent/10 text-accent-deep dark:border-accent/30 dark:bg-accent/15 dark:text-accent-soft';
+	'inline-flex h-6 min-w-0 max-w-[min(24rem,100%)] items-center overflow-hidden rounded-4xl border border-transparent px-2.5 text-xs font-medium';
+const LABEL_GREEN = 'bg-primary/10 text-primary-strong dark:bg-primary/20';
 const LABEL_GREEN_HOVER =
-	'hover:border-accent/70 hover:bg-accent/20 hover:text-accent-deep dark:hover:border-accent/60 dark:hover:bg-accent/25 dark:hover:text-accent-soft';
+	'outline-none hover:bg-primary/20 focus-visible:ring-3 focus-visible:ring-ring/50 dark:hover:bg-primary/30';
 
 type LabelStyleProps = {
 	label: string;
@@ -68,7 +67,7 @@ export const Label = ({ label, onClick, onRemove }: LabelProps) => {
 					onClick={onRemove}
 					aria-label={`Remove ${label}`}
 					title={`Remove ${label}`}
-					className="-mr-1 ml-1.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/10 dark:hover:bg-white/15"
+					className="-mr-1 ml-1.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-foreground/10"
 				>
 					<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden>
 						<path

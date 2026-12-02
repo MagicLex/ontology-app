@@ -34,3 +34,21 @@ def feature_store(name: str | None = None) -> Any:
     """The named feature store, or the project's default when ``name`` is None."""
     project = login()
     return project.get_feature_store(name) if name else project.get_feature_store()
+
+
+def download(path: str) -> bytes:
+    """The bytes of the project-relative file ``path`` as HopsFS holds them
+    now, through the dataset API as the process's login: the request
+    ``DatasetApi.download`` sends, without its progress bar and its local
+    file. Raises the client's error for a file it cannot read."""
+    login()
+    from hopsworks_common import client
+
+    instance = client._get_instance()
+    with instance._send_request(
+        "GET",
+        ["project", instance._project_id, "dataset", "download", "with_auth", path],
+        query_params={"type": "DATASET"},
+        stream=True,
+    ) as response:
+        return response.content

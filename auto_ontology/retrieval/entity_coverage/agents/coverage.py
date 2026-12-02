@@ -13,13 +13,16 @@ from auto_ontology.dal.attributes import (
     fetch_attr_column_contexts,
     fetch_attr_sample_values,
 )
-from auto_ontology.dal.custom_analyses import fetch_custom_analyses_with_sql
-from auto_ontology.dal.sql_attributes import fetch_sql_attributes_with_sql
-from auto_ontology.retrieval.entity_coverage.state import DEFAULT_MAX_DISTANCE
-from auto_ontology.retrieval.text_to_sql.base import BaseAgent
-from auto_ontology.retrieval.text_to_sql.state import AgentState
-from auto_ontology.semantic.constants import LABEL_COLUMN_ATTRIBUTE, LABEL_SQL_ATTRIBUTE
+from auto_ontology.dal.custom_analyses import get_suggestion
+from auto_ontology.dal.metrics import fetch_metrics
+from auto_ontology.retrieval.entity_coverage.agents.base import BaseAgent
+from auto_ontology.retrieval.entity_coverage.state import (
+    DEFAULT_MAX_DISTANCE,
+    AgentState,
+)
+from auto_ontology.semantic.constants import LABEL_COLUMN_ATTRIBUTE
 from auto_ontology.catalog.constants import Labels
+from auto_ontology.store.graph_schema import METRIC
 
 logger = logging.getLogger(__name__)
 
@@ -143,22 +146,25 @@ def _enrich_column_attributes(
     return enriched
 
 
-def _enrich_sql_attributes(
+def _enrich_metrics(
     hits: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    attr_ids = [str(h["id"]) for h in hits if h.get("id")]
-    details = {d["id"]: d for d in fetch_sql_attributes_with_sql(attr_ids)}
+    wanted = {str(h["id"]) for h in hits if h.get("id")}
+    details = {m["id"]: m for m in fetch_metrics() if m["id"] in wanted}
     enriched: list[dict[str, Any]] = []
     for hit in hits:
-        aid = str(hit.get("id") or "")
-        detail = details.get(aid) or {}
+        mid = str(hit.get("id") or "")
+        detail = details.get(mid) or {}
         enriched.append(
             {
-                "id": aid,
-                "label": hit.get("label") or LABEL_SQL_ATTRIBUTE,
+                "id": mid,
+                "label": hit.get("label") or METRIC,
                 "score": hit.get("score"),
-                "name": detail.get("name") or hit.get("name") or "",
-                "term_name": detail.get("term_name") or "",
+                "name": detail.get("label")
+                or detail.get("name")
+                or hit.get("name")
+                or "",
+                "term_name": "",
             }
         )
     return enriched
@@ -167,8 +173,11 @@ def _enrich_sql_attributes(
 def _enrich_custom_analyses(
     hits: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    analysis_ids = [str(h["id"]) for h in hits if h.get("id")]
-    details = {d["id"]: d for d in fetch_custom_analyses_with_sql(analysis_ids)}
+    details = {
+        found["id"]: found
+        for found in (get_suggestion(str(h["id"])) for h in hits if h.get("id"))
+        if found is not None
+    }
     enriched: list[dict[str, Any]] = []
     for hit in hits:
         aid = str(hit.get("id") or "")
@@ -218,8 +227,8 @@ class CoverageGradeAgent(BaseAgent):
 
         retrieved_col_hits = list(path_state.get("retrieved_column_attributes") or [])
         col_hits = _filter_by_distance(retrieved_col_hits, max_distance)
-        sql_hits = _filter_by_distance(
-            list(path_state.get("retrieved_sql_attributes") or []),
+        metric_hits = _filter_by_distance(
+            list(path_state.get("retrieved_metrics") or []),
             max_distance,
         )
         custom_hits = _filter_by_distance(
@@ -239,7 +248,7 @@ class CoverageGradeAgent(BaseAgent):
                 col_hits,
                 database_name=path_state.get("target_db"),
             )
-            + _enrich_sql_attributes(sql_hits)
+            + _enrich_metrics(metric_hits)
             + _enrich_custom_analyses(custom_hits)
         )
         candidates = [_to_response_candidate(hit) for hit in ranked]

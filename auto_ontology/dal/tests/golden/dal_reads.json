@@ -2640,218 +2640,6 @@
         "table_name": "film"
       }
     ],
-    "connections.list_connections": [],
-    "custom_analyses.fetch_custom_analyses": [
-      {
-        "description": "Films ordered by rental count.\nSQL: SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC",
-        "name": "Top rented films"
-      },
-      {
-        "description": "Payment totals per staff member.\nSQL: SELECT staff_id, sum(amount) AS revenue FROM payment GROUP BY staff_id",
-        "name": "Revenue by staff"
-      }
-    ],
-    "custom_analyses.fetch_custom_analyses_with_sql": [
-      {
-        "description": "Films ordered by rental count.",
-        "id": "<analysis:Top rented films>",
-        "name": "Top rented films",
-        "sql": "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-      }
-    ],
-    "custom_analyses.fetch_tables_from_custom_analyses": [
-      {
-        "columns": [
-          {
-            "data_type": "integer",
-            "description": "Primary key of customer.",
-            "name": "customer_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "inventory_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "rental_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "staff_id"
-          },
-          {
-            "data_type": "timestamp with time zone",
-            "description": "When the rental started.",
-            "name": "rental_date"
-          },
-          {
-            "data_type": "timestamp with time zone",
-            "description": null,
-            "name": "last_update"
-          },
-          {
-            "data_type": "timestamp with time zone",
-            "description": null,
-            "name": "return_date"
-          }
-        ],
-        "database_name": "pagila",
-        "description": "",
-        "id": "<table:pagila.public.rental>",
-        "label": "Table",
-        "name": "rental",
-        "pk": [
-          "rental_id"
-        ],
-        "schema_name": "public"
-      },
-      {
-        "columns": [
-          {
-            "data_type": "integer",
-            "description": "Primary key of film.",
-            "name": "film_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "inventory_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "store_id"
-          },
-          {
-            "data_type": "timestamp with time zone",
-            "description": null,
-            "name": "last_update"
-          }
-        ],
-        "database_name": "pagila",
-        "description": "",
-        "id": "<table:pagila.public.inventory>",
-        "label": "Table",
-        "name": "inventory",
-        "pk": [
-          "inventory_id"
-        ],
-        "schema_name": "public"
-      },
-      {
-        "columns": [
-          {
-            "data_type": "integer",
-            "description": "Primary key of film.",
-            "name": "film_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "language_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "original_language_id"
-          },
-          {
-            "data_type": "mpaa_rating",
-            "description": "MPAA rating; an enum.",
-            "name": "rating"
-          },
-          {
-            "data_type": "numeric",
-            "description": null,
-            "name": "rental_rate"
-          },
-          {
-            "data_type": "numeric",
-            "description": null,
-            "name": "replacement_cost"
-          },
-          {
-            "data_type": "smallint",
-            "description": null,
-            "name": "length"
-          },
-          {
-            "data_type": "smallint",
-            "description": null,
-            "name": "rental_duration"
-          },
-          {
-            "data_type": "text",
-            "description": "The film's title.",
-            "name": "title"
-          },
-          {
-            "data_type": "text",
-            "description": null,
-            "name": "description"
-          },
-          {
-            "data_type": "text[]",
-            "description": null,
-            "name": "special_features"
-          },
-          {
-            "data_type": "timestamp with time zone",
-            "description": null,
-            "name": "last_update"
-          },
-          {
-            "data_type": "tsvector",
-            "description": null,
-            "name": "fulltext"
-          },
-          {
-            "data_type": "year",
-            "description": null,
-            "name": "release_year"
-          }
-        ],
-        "database_name": "pagila",
-        "description": "",
-        "id": "<table:pagila.public.film>",
-        "label": "Table",
-        "name": "film",
-        "pk": [
-          "film_id"
-        ],
-        "schema_name": "public"
-      }
-    ],
-    "custom_analyses.find_analysis_by_name": {
-      "id": "<analysis:Top rented films>",
-      "name": "Top rented films"
-    },
-    "custom_analyses.get_custom_analysis_by_id": "<analysis:Top rented films>",
-    "custom_analyses.list_custom_analyses[admin]": [
-      {
-        "description": "Films ordered by rental count.",
-        "id": "<analysis:Top rented films>",
-        "name": "Top rented films",
-        "origin": "person",
-        "sql": "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC",
-        "state": "certified",
-        "structured_query": null
-      },
-      {
-        "description": "Payment totals per staff member.",
-        "id": "<analysis:Revenue by staff>",
-        "name": "Revenue by staff",
-        "origin": "person",
-        "sql": "SELECT staff_id, sum(amount) AS revenue FROM payment GROUP BY staff_id",
-        "state": "certified",
-        "structured_query": null
-      }
-    ],
-    "custom_analyses.list_custom_analyses[none]": [],
-    "custom_analyses.list_custom_analyses[scoped]": [],
     "datasources.count_columns_for_table": 14,
     "datasources.fetch_all_schema_ids": [
       "<schema:chinook.main>",
@@ -3133,7 +2921,6 @@
         "schema_name": "public"
       }
     ],
-    "datasources.fetch_bridge_table_candidates": [],
     "datasources.fetch_col_table_contexts": {
       "<col:pagila.public.film.title>": {
         "database_id": "<db:pagila>",
@@ -3345,8 +3132,6 @@
       "schema_id": "<schema:pagila.public>",
       "table_type": "base table"
     },
-    "datasources.fetch_join_edges": [],
-    "datasources.fetch_join_neighbors": [],
     "datasources.fetch_node_properties_by_id": {
       "description": null,
       "description_certified": false,
@@ -3386,364 +3171,6 @@
       ],
       "schemas_count": 2
     },
-    "datasources.fetch_sorted_tables": [
-      {
-        "description": "",
-        "id": "<table:chinook.main.Album>",
-        "name": "Album",
-        "pk": [
-          "AlbumId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Artist>",
-        "name": "Artist",
-        "pk": [
-          "ArtistId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Customer>",
-        "name": "Customer",
-        "pk": [
-          "CustomerId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Employee>",
-        "name": "Employee",
-        "pk": [
-          "EmployeeId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Genre>",
-        "name": "Genre",
-        "pk": [
-          "GenreId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Invoice>",
-        "name": "Invoice",
-        "pk": [
-          "InvoiceId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.InvoiceLine>",
-        "name": "InvoiceLine",
-        "pk": [
-          "InvoiceLineId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.MediaType>",
-        "name": "MediaType",
-        "pk": [
-          "MediaTypeId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Playlist>",
-        "name": "Playlist",
-        "pk": [
-          "PlaylistId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.PlaylistTrack>",
-        "name": "PlaylistTrack",
-        "pk": [
-          "PlaylistId",
-          "TrackId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:chinook.main.Track>",
-        "name": "Track",
-        "pk": [
-          "TrackId"
-        ],
-        "query_count": 0,
-        "schema_name": "main"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.analytics.top_films>",
-        "name": "top_films",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "analytics"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.actor>",
-        "name": "actor",
-        "pk": [
-          "actor_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.actor_info>",
-        "name": "actor_info",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.address>",
-        "name": "address",
-        "pk": [
-          "address_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.category>",
-        "name": "category",
-        "pk": [
-          "category_id"
-        ],
-        "query_count": 1,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.city>",
-        "name": "city",
-        "pk": [
-          "city_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.country>",
-        "name": "country",
-        "pk": [
-          "country_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.customer>",
-        "name": "customer",
-        "pk": [
-          "customer_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.customer_list>",
-        "name": "customer_list",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.film>",
-        "name": "film",
-        "pk": [
-          "film_id"
-        ],
-        "query_count": 2,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.film_actor>",
-        "name": "film_actor",
-        "pk": [
-          "actor_id",
-          "film_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.film_category>",
-        "name": "film_category",
-        "pk": [
-          "category_id",
-          "film_id"
-        ],
-        "query_count": 1,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.film_list>",
-        "name": "film_list",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.inventory>",
-        "name": "inventory",
-        "pk": [
-          "inventory_id"
-        ],
-        "query_count": 1,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.language>",
-        "name": "language",
-        "pk": [
-          "language_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.nicer_but_slower_film_list>",
-        "name": "nicer_but_slower_film_list",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.payment>",
-        "name": "payment",
-        "pk": [
-          "payment_date",
-          "payment_id"
-        ],
-        "query_count": 3,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.rental>",
-        "name": "rental",
-        "pk": [
-          "rental_id"
-        ],
-        "query_count": 1,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.rental_by_category>",
-        "name": "rental_by_category",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.sales_by_film_category>",
-        "name": "sales_by_film_category",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.sales_by_store>",
-        "name": "sales_by_store",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.staff>",
-        "name": "staff",
-        "pk": [
-          "staff_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.staff_list>",
-        "name": "staff_list",
-        "pk": [],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "",
-        "id": "<table:pagila.public.store>",
-        "name": "store",
-        "pk": [
-          "store_id"
-        ],
-        "query_count": 0,
-        "schema_name": "public"
-      },
-      {
-        "description": "Hierarchical category rollup; parent_rollup_id is self-referencing.",
-        "id": "<table:pagila.analytics.category_rollup>",
-        "name": "category_rollup",
-        "pk": [
-          "category_rollup_id"
-        ],
-        "query_count": 0,
-        "schema_name": "analytics"
-      },
-      {
-        "description": "Per-film rental rollup. Cross-schema FK into public.film.",
-        "id": "<table:pagila.analytics.film_performance>",
-        "name": "film_performance",
-        "pk": [
-          "film_performance_id"
-        ],
-        "query_count": 0,
-        "schema_name": "analytics"
-      }
-    ],
     "datasources.fetch_table_by_id": {
       "description": null,
       "id": "<table:pagila.public.film>",
@@ -4183,7 +3610,6 @@
         "name": "customer",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 1
@@ -4197,7 +3623,6 @@
         "name": "staff",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4211,7 +3636,6 @@
         "name": "film",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 2,
         "table_type": "base table",
         "tags": [],
         "terms_count": 1
@@ -4225,7 +3649,6 @@
         "name": "rental_by_category",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "materialized view",
         "tags": [],
         "terms_count": 0
@@ -4239,7 +3662,6 @@
         "name": "sales_by_film_category",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
@@ -4253,7 +3675,6 @@
         "name": "category",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 1,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4267,7 +3688,6 @@
         "name": "country",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4281,7 +3701,6 @@
         "name": "film_actor",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4295,7 +3714,6 @@
         "name": "film_category",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 1,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4309,7 +3727,6 @@
         "name": "language",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4323,7 +3740,6 @@
         "name": "sales_by_store",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
@@ -4337,7 +3753,6 @@
         "name": "actor",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4351,7 +3766,6 @@
         "name": "actor_info",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
@@ -4365,7 +3779,6 @@
         "name": "city",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4379,7 +3792,6 @@
         "name": "inventory",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 1,
         "table_type": "base table",
         "tags": [],
         "terms_count": 1
@@ -4393,7 +3805,6 @@
         "name": "store",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4407,7 +3818,6 @@
         "name": "payment",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 3,
         "table_type": "base table",
         "tags": [],
         "terms_count": 2
@@ -4421,7 +3831,6 @@
         "name": "rental",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 1,
         "table_type": "base table",
         "tags": [],
         "terms_count": 2
@@ -4435,7 +3844,6 @@
         "name": "address",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "base table",
         "tags": [],
         "terms_count": 0
@@ -4449,7 +3857,6 @@
         "name": "film_list",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
@@ -4463,7 +3870,6 @@
         "name": "nicer_but_slower_film_list",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
@@ -4477,7 +3883,6 @@
         "name": "staff_list",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
@@ -4491,25 +3896,12 @@
         "name": "customer_list",
         "owner_id": null,
         "schema_name": "public",
-        "sql_count": 0,
         "table_type": "view",
         "tags": [],
         "terms_count": 0
       }
     ],
     "exploration.fetch_data_exploration_edges[admin]": [
-      {
-        "foreign_keys": [],
-        "queries": [
-          "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-        ],
-        "relationship_types": [
-          "SQL"
-        ],
-        "source": "<table:pagila.public.film>",
-        "target": "<table:pagila.public.rental>",
-        "via_foreign_key": false
-      },
       {
         "foreign_keys": [
           {
@@ -4519,7 +3911,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4536,7 +3927,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4553,7 +3943,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4570,7 +3959,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4587,7 +3975,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4604,7 +3991,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4621,7 +4007,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4638,7 +4023,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4655,7 +4039,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4672,7 +4055,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4689,7 +4071,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4706,7 +4087,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4723,7 +4103,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4740,7 +4119,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4757,15 +4135,11 @@
             "target_sample_values": null
           }
         ],
-        "queries": [
-          "SELECT c.name, count(fc.film_id) FROM film_category fc JOIN category c ON c.category_id = fc.category_id GROUP BY c.name"
-        ],
         "relationship_types": [
-          "FOREIGN_KEY",
-          "SQL"
+          "FOREIGN_KEY"
         ],
-        "source": "<table:pagila.public.category>",
-        "target": "<table:pagila.public.film_category>",
+        "source": "<table:pagila.analytics.category_rollup>",
+        "target": "<table:pagila.public.category>",
         "via_foreign_key": true
       },
       {
@@ -4777,12 +4151,11 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
-        "source": "<table:pagila.analytics.category_rollup>",
-        "target": "<table:pagila.public.category>",
+        "source": "<table:pagila.public.category>",
+        "target": "<table:pagila.public.film_category>",
         "via_foreign_key": true
       },
       {
@@ -4794,7 +4167,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4811,7 +4183,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4828,7 +4199,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4845,27 +4215,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [
-          "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-        ],
-        "relationship_types": [
-          "FOREIGN_KEY",
-          "SQL"
-        ],
-        "source": "<table:pagila.public.film>",
-        "target": "<table:pagila.public.inventory>",
-        "via_foreign_key": true
-      },
-      {
-        "foreign_keys": [
-          {
-            "source_column": "film_id",
-            "source_sample_values": null,
-            "target_column": "film_id",
-            "target_sample_values": null
-          }
-        ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4882,7 +4231,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4899,12 +4247,27 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
         "source": "<table:pagila.public.film>",
         "target": "<table:pagila.public.film_category>",
+        "via_foreign_key": true
+      },
+      {
+        "foreign_keys": [
+          {
+            "source_column": "film_id",
+            "source_sample_values": null,
+            "target_column": "film_id",
+            "target_sample_values": null
+          }
+        ],
+        "relationship_types": [
+          "FOREIGN_KEY"
+        ],
+        "source": "<table:pagila.public.film>",
+        "target": "<table:pagila.public.inventory>",
         "via_foreign_key": true
       },
       {
@@ -4916,12 +4279,8 @@
             "target_sample_values": null
           }
         ],
-        "queries": [
-          "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-        ],
         "relationship_types": [
-          "FOREIGN_KEY",
-          "SQL"
+          "FOREIGN_KEY"
         ],
         "source": "<table:pagila.public.inventory>",
         "target": "<table:pagila.public.rental>",
@@ -4942,7 +4301,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4959,7 +4317,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4976,7 +4333,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -4993,7 +4349,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -5010,7 +4365,6 @@
             "target_sample_values": null
           }
         ],
-        "queries": [],
         "relationship_types": [
           "FOREIGN_KEY"
         ],
@@ -5030,12 +4384,8 @@
             "target_sample_values": null
           }
         ],
-        "queries": [
-          "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-        ],
         "relationship_types": [
-          "FOREIGN_KEY",
-          "SQL"
+          "FOREIGN_KEY"
         ],
         "source": "<table:pagila.public.film>",
         "target": "<table:pagila.public.inventory>",
@@ -5045,18 +4395,6 @@
     "exploration.fetch_data_exploration_graph[admin]": {
       "links": [
         {
-          "foreign_keys": [],
-          "queries": [
-            "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-          ],
-          "relationship_types": [
-            "SQL"
-          ],
-          "source": "<table:pagila.public.film>",
-          "target": "<table:pagila.public.rental>",
-          "via_foreign_key": false
-        },
-        {
           "foreign_keys": [
             {
               "source_column": "AlbumId",
@@ -5065,7 +4403,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5082,7 +4419,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5099,7 +4435,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5116,7 +4451,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5133,7 +4467,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5150,7 +4483,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5167,7 +4499,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5184,7 +4515,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5201,7 +4531,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5218,7 +4547,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5235,7 +4563,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5252,7 +4579,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5269,7 +4595,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5286,7 +4611,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5303,15 +4627,11 @@
               "target_sample_values": null
             }
           ],
-          "queries": [
-            "SELECT c.name, count(fc.film_id) FROM film_category fc JOIN category c ON c.category_id = fc.category_id GROUP BY c.name"
-          ],
           "relationship_types": [
-            "FOREIGN_KEY",
-            "SQL"
+            "FOREIGN_KEY"
           ],
-          "source": "<table:pagila.public.category>",
-          "target": "<table:pagila.public.film_category>",
+          "source": "<table:pagila.analytics.category_rollup>",
+          "target": "<table:pagila.public.category>",
           "via_foreign_key": true
         },
         {
@@ -5323,12 +4643,11 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
-          "source": "<table:pagila.analytics.category_rollup>",
-          "target": "<table:pagila.public.category>",
+          "source": "<table:pagila.public.category>",
+          "target": "<table:pagila.public.film_category>",
           "via_foreign_key": true
         },
         {
@@ -5340,7 +4659,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5357,7 +4675,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5374,7 +4691,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5391,27 +4707,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [
-            "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-          ],
-          "relationship_types": [
-            "FOREIGN_KEY",
-            "SQL"
-          ],
-          "source": "<table:pagila.public.film>",
-          "target": "<table:pagila.public.inventory>",
-          "via_foreign_key": true
-        },
-        {
-          "foreign_keys": [
-            {
-              "source_column": "film_id",
-              "source_sample_values": null,
-              "target_column": "film_id",
-              "target_sample_values": null
-            }
-          ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5428,7 +4723,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5445,12 +4739,27 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
           "source": "<table:pagila.public.film>",
           "target": "<table:pagila.public.film_category>",
+          "via_foreign_key": true
+        },
+        {
+          "foreign_keys": [
+            {
+              "source_column": "film_id",
+              "source_sample_values": null,
+              "target_column": "film_id",
+              "target_sample_values": null
+            }
+          ],
+          "relationship_types": [
+            "FOREIGN_KEY"
+          ],
+          "source": "<table:pagila.public.film>",
+          "target": "<table:pagila.public.inventory>",
           "via_foreign_key": true
         },
         {
@@ -5462,12 +4771,8 @@
               "target_sample_values": null
             }
           ],
-          "queries": [
-            "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-          ],
           "relationship_types": [
-            "FOREIGN_KEY",
-            "SQL"
+            "FOREIGN_KEY"
           ],
           "source": "<table:pagila.public.inventory>",
           "target": "<table:pagila.public.rental>",
@@ -5488,7 +4793,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5505,7 +4809,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5522,7 +4825,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5539,7 +4841,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5556,7 +4857,6 @@
               "target_sample_values": null
             }
           ],
-          "queries": [],
           "relationship_types": [
             "FOREIGN_KEY"
           ],
@@ -5576,7 +4876,6 @@
           "relationship_count": 3,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 1,
           "zones": []
@@ -5591,7 +4890,6 @@
           "relationship_count": 3,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": [
@@ -5613,7 +4911,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5625,10 +4922,9 @@
           "description": "A motion picture available for rental.",
           "id": "<table:pagila.public.film>",
           "name": "film",
-          "relationship_count": 6,
+          "relationship_count": 5,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 2,
           "table_type": "base table",
           "terms_count": 1,
           "zones": [
@@ -5650,7 +4946,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5665,7 +4960,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5680,7 +4974,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5695,7 +4988,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5710,7 +5002,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5725,7 +5016,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5740,7 +5030,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "materialized view",
           "terms_count": 0,
           "zones": []
@@ -5755,7 +5044,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -5770,7 +5058,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5785,7 +5072,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 1,
           "table_type": "base table",
           "terms_count": 0,
           "zones": [
@@ -5807,7 +5093,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5822,7 +5107,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5837,7 +5121,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 1,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5852,7 +5135,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5867,7 +5149,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -5882,7 +5163,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.analytics>",
           "schema_name": "analytics",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": [
@@ -5904,7 +5184,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5919,7 +5198,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -5934,7 +5212,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5949,7 +5226,6 @@
           "relationship_count": 3,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 1,
           "table_type": "base table",
           "terms_count": 1,
           "zones": [
@@ -5971,7 +5247,6 @@
           "relationship_count": 4,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -5986,7 +5261,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -6001,7 +5275,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.analytics>",
           "schema_name": "analytics",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": [
@@ -6023,7 +5296,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.analytics>",
           "schema_name": "analytics",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": [
@@ -6045,7 +5317,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 3,
           "table_type": "base table",
           "terms_count": 2,
           "zones": []
@@ -6057,10 +5328,9 @@
           "description": "A single film rental transaction.",
           "id": "<table:pagila.public.rental>",
           "name": "rental",
-          "relationship_count": 4,
+          "relationship_count": 3,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 1,
           "table_type": "base table",
           "terms_count": 2,
           "zones": []
@@ -6075,7 +5345,6 @@
           "relationship_count": 4,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -6090,7 +5359,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -6105,7 +5373,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -6120,7 +5387,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -6135,7 +5401,6 @@
           "relationship_count": 5,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 1,
           "zones": [
@@ -6157,7 +5422,6 @@
           "relationship_count": 2,
           "schema_id": "<schema:chinook.main>",
           "schema_name": "main",
-          "sql_count": 0,
           "table_type": "base table",
           "terms_count": 0,
           "zones": []
@@ -6172,7 +5436,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 0,
           "table_type": "view",
           "terms_count": 0,
           "zones": []
@@ -6194,12 +5457,8 @@
               "target_sample_values": null
             }
           ],
-          "queries": [
-            "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-          ],
           "relationship_types": [
-            "FOREIGN_KEY",
-            "SQL"
+            "FOREIGN_KEY"
           ],
           "source": "<table:pagila.public.film>",
           "target": "<table:pagila.public.inventory>",
@@ -6217,7 +5476,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 2,
           "table_type": "base table",
           "terms_count": 1,
           "zones": [
@@ -6239,7 +5497,6 @@
           "relationship_count": 0,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 1,
           "table_type": "base table",
           "terms_count": 0,
           "zones": [
@@ -6261,7 +5518,6 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.public>",
           "schema_name": "public",
-          "sql_count": 1,
           "table_type": "base table",
           "terms_count": 1,
           "zones": [
@@ -6316,17 +5572,9 @@
           "relationship_count": 1,
           "schema_id": "<schema:pagila.public>",
           "table_type": "base table"
-        },
-        {
-          "database_id": "<db:pagila>",
-          "id": "<table:pagila.public.rental>",
-          "name": "rental",
-          "relationship_count": 4,
-          "schema_id": "<schema:pagila.public>",
-          "table_type": "base table"
         }
       ],
-      "total": 6
+      "total": 5
     },
     "exploration.fetch_exploration_related_nodes__semantic": {
       "nodes": [],
@@ -6360,7 +5608,6 @@
           "id": "<term:Rental>",
           "name": "Rental",
           "relationship_count": 1,
-          "sql_attributes_count": 0,
           "synonyms": [
             "hire",
             "loan"
@@ -6373,7 +5620,6 @@
           "id": "<term:Track>",
           "name": "Track",
           "relationship_count": 0,
-          "sql_attributes_count": 0,
           "synonyms": [
             "song"
           ],
@@ -6392,7 +5638,6 @@
           "id": "<term:Payment>",
           "name": "Payment",
           "relationship_count": 1,
-          "sql_attributes_count": 1,
           "synonyms": [
             "transaction"
           ],
@@ -6404,7 +5649,6 @@
           "id": "<term:Customer>",
           "name": "Customer",
           "relationship_count": 2,
-          "sql_attributes_count": 1,
           "synonyms": [
             "patron",
             "renter"
@@ -6417,7 +5661,6 @@
           "id": "<term:Film>",
           "name": "Film",
           "relationship_count": 0,
-          "sql_attributes_count": 2,
           "synonyms": [
             "movie",
             "picture",
@@ -6447,7 +5690,6 @@
           "id": "<term:Film>",
           "name": "Film",
           "relationship_count": 0,
-          "sql_attributes_count": 1,
           "synonyms": [
             "movie",
             "picture",
@@ -6465,16 +5707,6 @@
       ]
     },
     "exploration.fetch_table_exploration_details": {
-      "queries": [
-        {
-          "id": "<sql:SELECT count(film_id) FROM film>",
-          "sql": "SELECT count(film_id) FROM film"
-        },
-        {
-          "id": "<sql:SELECT f.title, count(r.rental_id) AS rentals FROM rental r >",
-          "sql": "SELECT f.title, count(r.rental_id) AS rentals FROM rental r JOIN inventory i ON i.inventory_id = r.inventory_id JOIN film f ON f.film_id = i.film_id GROUP BY f.title ORDER BY rentals DESC"
-        }
-      ],
       "terms": [
         {
           "description": "A motion picture available for rental.",
@@ -6581,238 +5813,6 @@
         }
       ]
     },
-    "pql_analyses.fetch_pql_analyses_by_ids": {
-      "<pql:Customer churn>": {
-        "description": "Predict which customers stop renting.",
-        "id": "<pql:Customer churn>",
-        "name": "Customer churn",
-        "pql": "PREDICT COUNT(rental.*, 30, days) = 0 FOR EACH customer.customer_id"
-      }
-    },
-    "pql_analyses.find_pql_analysis_by_name": {
-      "id": "<pql:Customer churn>",
-      "name": "Customer churn"
-    },
-    "pql_analyses.get_pql_analysis_by_id": "<pql:Customer churn>",
-    "pql_analyses.list_pql_analyses": [
-      {
-        "description": "Predict which customers stop renting.",
-        "id": "<pql:Customer churn>",
-        "name": "Customer churn",
-        "pql": "PREDICT COUNT(rental.*, 30, days) = 0 FOR EACH customer.customer_id"
-      }
-    ],
-    "sql_attributes.count_sql_attributes_by_term_id": 2,
-    "sql_attributes.fetch_sql_attribute_counts[admin]": [
-      {
-        "count": 1,
-        "term_id": "<term:Customer>"
-      },
-      {
-        "count": 1,
-        "term_id": "<term:Payment>"
-      },
-      {
-        "count": 2,
-        "term_id": "<term:Film>"
-      }
-    ],
-    "sql_attributes.fetch_sql_attribute_counts[none]": [],
-    "sql_attributes.fetch_sql_attribute_counts[scoped]": [
-      {
-        "count": 1,
-        "term_id": "<term:Film>"
-      }
-    ],
-    "sql_attributes.fetch_sql_attributes_by_term_id": [
-      {
-        "certified": false,
-        "created": "<redacted>",
-        "created_by": null,
-        "description": "Film count grouped by category, via the bridge table.",
-        "description_suggestion": null,
-        "expression": "SELECT c.name, count(fc.film_id) FROM film_category fc JOIN category c ON c.category_id = fc.category_id GROUP BY c.name",
-        "id": "<sqlattr:films per category>",
-        "modified": null,
-        "modified_by": null,
-        "name": "films per category",
-        "owner_id": null,
-        "source": "bridgeTable",
-        "sql": "SELECT c.name, count(fc.film_id) FROM film_category fc JOIN category c ON c.category_id = fc.category_id GROUP BY c.name",
-        "tags": [],
-        "term_id": "<term:Film>",
-        "term_name": "Film"
-      },
-      {
-        "certified": false,
-        "created": "<redacted>",
-        "created_by": null,
-        "description": "Number of films in the catalog.",
-        "description_suggestion": null,
-        "expression": "SELECT count(film_id) FROM film",
-        "id": "<sqlattr:film count>",
-        "modified": null,
-        "modified_by": null,
-        "name": "film count",
-        "owner_id": null,
-        "source": "sql",
-        "sql": "SELECT count(film_id) FROM film",
-        "tags": [],
-        "term_id": "<term:Film>",
-        "term_name": "Film"
-      }
-    ],
-    "sql_attributes.fetch_sql_attributes_with_sql": [
-      {
-        "description": "Sum of all payment amounts.",
-        "expression": "SELECT sum(amount) FROM payment",
-        "id": "<sqlattr:total revenue>",
-        "name": "total revenue",
-        "sql": "SELECT sum(amount) FROM payment",
-        "term_name": "Payment"
-      }
-    ],
-    "sql_attributes.fetch_tables_from_sql_attributes": [
-      {
-        "columns": [
-          {
-            "data_type": "integer",
-            "description": "Primary key of customer.",
-            "name": "customer_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "payment_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "rental_id"
-          },
-          {
-            "data_type": "integer",
-            "description": null,
-            "name": "staff_id"
-          },
-          {
-            "data_type": "numeric",
-            "description": "Amount paid.",
-            "name": "amount"
-          },
-          {
-            "data_type": "timestamp with time zone",
-            "description": null,
-            "name": "payment_date"
-          }
-        ],
-        "database_name": "pagila",
-        "description": "",
-        "id": "<table:pagila.public.payment>",
-        "label": "Table",
-        "name": "payment",
-        "pk": [
-          "payment_date",
-          "payment_id"
-        ],
-        "schema_name": "public"
-      }
-    ],
-    "sql_attributes.find_attr_by_name": {
-      "id": "<sqlattr:total revenue>",
-      "name": "total revenue"
-    },
-    "sql_attributes.find_attr_by_name__absent": null,
-    "sql_attributes.get_full_sql_attribute_by_id": {
-      "certified": false,
-      "created": "<redacted>",
-      "created_by": null,
-      "description": "Sum of all payment amounts.",
-      "description_suggestion": null,
-      "expression": "SELECT sum(amount) FROM payment",
-      "id": "<sqlattr:total revenue>",
-      "modified": null,
-      "modified_by": null,
-      "name": "total revenue",
-      "owner_id": null,
-      "source": "manual",
-      "sql": "SELECT sum(amount) FROM payment",
-      "tags": [],
-      "term_id": "<term:Payment>",
-      "term_name": "Payment",
-      "zones": []
-    },
-    "sql_attributes.get_sql_attribute_by_id": "<sqlattr:total revenue>",
-    "sql_attributes.list_sql_attributes": [
-      {
-        "certified": false,
-        "created": "<redacted>",
-        "created_by": null,
-        "description": "Film count grouped by category, via the bridge table.",
-        "description_suggestion": null,
-        "expression": "SELECT c.name, count(fc.film_id) FROM film_category fc JOIN category c ON c.category_id = fc.category_id GROUP BY c.name",
-        "id": "<sqlattr:films per category>",
-        "modified": null,
-        "modified_by": null,
-        "name": "films per category",
-        "owner_id": null,
-        "source": "bridgeTable",
-        "sql": "SELECT c.name, count(fc.film_id) FROM film_category fc JOIN category c ON c.category_id = fc.category_id GROUP BY c.name",
-        "term_id": "<term:Film>",
-        "term_name": "Film"
-      },
-      {
-        "certified": false,
-        "created": "<redacted>",
-        "created_by": null,
-        "description": "Number of films in the catalog.",
-        "description_suggestion": null,
-        "expression": "SELECT count(film_id) FROM film",
-        "id": "<sqlattr:film count>",
-        "modified": null,
-        "modified_by": null,
-        "name": "film count",
-        "owner_id": null,
-        "source": "sql",
-        "sql": "SELECT count(film_id) FROM film",
-        "term_id": "<term:Film>",
-        "term_name": "Film"
-      },
-      {
-        "certified": false,
-        "created": "<redacted>",
-        "created_by": null,
-        "description": "Sum of all payment amounts.",
-        "description_suggestion": null,
-        "expression": "SELECT sum(amount) FROM payment",
-        "id": "<sqlattr:total revenue>",
-        "modified": null,
-        "modified_by": null,
-        "name": "total revenue",
-        "owner_id": null,
-        "source": "manual",
-        "sql": "SELECT sum(amount) FROM payment",
-        "term_id": "<term:Payment>",
-        "term_name": "Payment"
-      },
-      {
-        "certified": false,
-        "created": "<redacted>",
-        "created_by": null,
-        "description": "Total paid by each customer.",
-        "description_suggestion": null,
-        "expression": "SELECT customer_id, sum(amount) FROM payment GROUP BY customer_id",
-        "id": "<sqlattr:customer lifetime value>",
-        "modified": null,
-        "modified_by": null,
-        "name": "customer lifetime value",
-        "owner_id": null,
-        "source": "table",
-        "sql": "SELECT customer_id, sum(amount) FROM payment GROUP BY customer_id",
-        "term_id": "<term:Customer>",
-        "term_name": "Customer"
-      }
-    ],
     "terms.count_column_attributes_by_term_id": 3,
     "terms.count_terms[admin]": 5,
     "terms.count_terms[none]": 0,
@@ -7442,34 +6442,6 @@
         "term_id": "<term:Film>"
       }
     ],
-    "terms.fetch_table_schema_map": {
-      "actor": "public",
-      "actor_info": "public",
-      "address": "public",
-      "category": "public",
-      "category_rollup": "analytics",
-      "city": "public",
-      "country": "public",
-      "customer": "public",
-      "customer_list": "public",
-      "film": "public",
-      "film_actor": "public",
-      "film_category": "public",
-      "film_list": "public",
-      "film_performance": "analytics",
-      "inventory": "public",
-      "language": "public",
-      "nicer_but_slower_film_list": "public",
-      "payment": "public",
-      "rental": "public",
-      "rental_by_category": "public",
-      "sales_by_film_category": "public",
-      "sales_by_store": "public",
-      "staff": "public",
-      "staff_list": "public",
-      "store": "public",
-      "top_films": "analytics"
-    },
     "terms.fetch_term_synonyms": {
       "Film": [
         "movie",
@@ -7664,7 +6636,6 @@
         "name": "Customer"
       }
     ],
-    "terms.fetch_terms_with_sqls": [],
     "terms.find_column_attribute_by_column_id": "<attr:Film/film id/film_id>",
     "terms.get_full_term_by_id": {
       "certification": "partial",

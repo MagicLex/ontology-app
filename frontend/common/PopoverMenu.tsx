@@ -35,14 +35,12 @@ export const PopoverMenu = ({ items, trigger, header, className = '' }: PopoverM
 	<Popover
 		trigger={trigger}
 		className={className}
-		panelClassName="w-max min-w-32 whitespace-nowrap py-1"
+		panelClassName="w-max min-w-32 whitespace-nowrap p-1"
 	>
 		{({ close }) => (
 			<>
 				{header != null && (
-					<div className="mb-1 border-b border-zinc-100 pb-1 dark:border-zinc-800">
-						{header}
-					</div>
+					<div className="-mx-1 mb-1 border-b border-border px-1 pb-1">{header}</div>
 				)}
 				{items.map((item) => (
 					<SelectButton

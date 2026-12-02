@@ -6,8 +6,8 @@
 where the port differs from it, and the provenance its writes stamp.
 
 Each test runs in an ingest job's binding on a new store holding the
-scenario's seed (:mod:`.governance_seed`): ``gov_shop`` with its terms,
-attributes and statements.
+scenario's seed (:mod:`.governance_seed`): ``gov_shop`` with its terms and
+attributes.
 """
 
 from __future__ import annotations
@@ -246,7 +246,6 @@ def test_a_target_lists_its_path_and_ancestors_by_kind(job: Writer, ids: Ids) ->
     for kind, name in (
         ("column", "archive.customers.email"),
         ("column_attribute", "gov customer email"),
-        ("sql_attribute", "gov email domain"),
         ("term", "gov Customer"),
     ):
         tags.insert_labels(kind, [tag], [ids[name]])
@@ -255,7 +254,6 @@ def test_a_target_lists_its_path_and_ancestors_by_kind(job: Writer, ids: Ids) ->
     assert column["path"] == "gov_shop.archive.customers"
     assert column["table_id"] == ids["archive.customers"]
     assert rows["column_attribute"]["path"] == "gov Customer"
-    assert rows["sql_attribute"]["term_id"] == ids["gov Customer"]
     assert rows["term"]["path"] is None and rows["term"]["rule"] is None
 
 
@@ -426,7 +424,7 @@ def test_a_failed_block_rolls_back_the_rule_and_its_labels(
 # ---------------------------------------------------------------------------
 
 
-def test_pii_reaches_attributes_of_a_term_through_has_attribute_and_sql_only(
+def test_pii_reaches_attributes_of_a_term_through_has_attribute_only(
     job: Writer, ids: Ids
 ) -> None:
     pii_tag = tags.get_or_create_tag(name=tags.PII_TAG_NAME)["id"]
@@ -439,21 +437,20 @@ def test_pii_reaches_attributes_of_a_term_through_has_attribute_and_sql_only(
         [pii_tag],
         [ids["public.orders.customer_id"], ids["public.orders.note"]],
     )
-    assert pii.tag_attributes_of_tagged_columns(pii_tag) == (0, 1)
+    assert pii.tag_attributes_of_tagged_columns(pii_tag) == 0
     assert tags.fetch_tags_map("column_attribute", [ids["gov customer email"]]) == {}
     # The loose note attribute has no Term, so it is left unprocessed.
     assert _props("ColumnAttribute", ids["gov loose note"])["pii_processed"] is False
-    assert _props("SqlAttribute", ids["gov note digest"])["pii_processed"] is True
 
 
 def test_a_pii_label_a_person_removed_does_not_come_back(job: Writer, ids: Ids) -> None:
     pii_tag = tags.get_or_create_tag(name=tags.PII_TAG_NAME)["id"]
     tags.insert_labels("column", [pii_tag], [ids["public.customers.email"]])
-    assert pii.tag_attributes_of_tagged_columns(pii_tag) == (1, 1)
+    assert pii.tag_attributes_of_tagged_columns(pii_tag) == 1
     tags.detach_tag(
         tag_id=pii_tag, kind="column_attribute", item_id=ids["gov customer email"]
     )
-    assert pii.tag_attributes_of_tagged_columns(pii_tag) == (0, 0)
+    assert pii.tag_attributes_of_tagged_columns(pii_tag) == 0
 
 
 def test_clearing_values_removes_every_profile_property(job: Writer, ids: Ids) -> None:
@@ -478,7 +475,6 @@ def test_without_a_pii_tag_the_pii_reads_are_empty(job: Writer, ids: Ids) -> Non
     assert pii.clear_values_of_pii_columns() == 0
     assert pii.fetch_attributes_of_pii_columns() == []
     pii.untag_attributes_of_columns_being_deleted([column])
-    assert pii.realign_sql_attribute_pii(ids["gov email domain"], None)
 
 
 # ---------------------------------------------------------------------------
@@ -567,7 +563,6 @@ def _labelled(ids: Ids) -> dict[str, str]:
         ("table", "public.orders"),
         ("column", "public.orders.total"),
         ("column_attribute", "gov customer email"),
-        ("sql_attribute", "gov email domain"),
     ):
         tags.insert_labels(kind, [tag], [ids[name]])
     tags.insert_labels(
@@ -614,9 +609,6 @@ def test_a_read_or_write_by_id_name_or_key_scans_no_label(
         "mark_columns_pii_processed": lambda: pii.mark_columns_pii_processed([email]),
         "tag_attributes_of_tagged_columns": lambda: (
             pii.tag_attributes_of_tagged_columns(pii_tag)
-        ),
-        "realign_sql_attribute_pii": lambda: pii.realign_sql_attribute_pii(
-            ids["gov email domain"], pii_tag
         ),
         "untag_attributes_of_columns_being_deleted": lambda: (
             pii.untag_attributes_of_columns_being_deleted([note])

@@ -15,6 +15,27 @@ pd.options.mode.chained_assignment = None
 
 logger = logging.getLogger(__name__)
 
+#: What a table read from a feature group carries beyond a source table's
+#: columns (plan D33), and what a column read from a feature carries.
+FEATURE_GROUP_COLUMNS = (
+    "feature_group",
+    "feature_group_version",
+    "feature_group_id",
+    "feature_store",
+)
+FEATURE_COLUMNS = ("source_column",)
+
+
+def _present(row: pd.Series, names: tuple[str, ...]) -> dict:
+    """The values of ``names`` that ``row`` holds and are not missing. A
+    frame from a source database has none of them."""
+    found = {}
+    for name in names:
+        if name in row.index and not pd.isna(row[name]):
+            value = row[name]
+            found[name] = value.item() if hasattr(value, "item") else value
+    return found
+
 
 class Schema:
     def __init__(
@@ -113,6 +134,7 @@ class Schema:
                 "created": None if pd.isna(x["created"]) else x["created"],
                 "description": None if pd.isna(x["description"]) else x["description"],
                 "id": x.id,
+                **_present(x, FEATURE_GROUP_COLUMNS),
             },
             axis=1,
         )
@@ -143,6 +165,7 @@ class Schema:
                 ),
                 "description": None if pd.isna(x["description"]) else x["description"],
                 "id": x.id,
+                **_present(x, FEATURE_COLUMNS),
             },
             axis=1,
         )

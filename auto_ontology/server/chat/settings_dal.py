@@ -4,8 +4,8 @@
 
 """Read user-configured acronyms and custom prompts for the chat agent.
 
-The chat router pulls them on every request and injects them into the
-text-to-SQL agent payload, so the client does not ship them on the wire.
+The chat worker reads them for every question and gives them to the
+semantic chat with it, so the client does not ship them on the wire.
 """
 
 from __future__ import annotations
@@ -19,9 +19,9 @@ logger = logging.getLogger(__name__)
 
 
 def fetch_acronyms() -> list[dict[str, str]]:
-    """Return acronyms as ``[{"name": ..., "description": ...}, ...]``.
+    """Return acronyms as ``[{"id": ..., "name": ..., "description": ...}]``.
 
-    Shape matches the ``acronyms`` field of the text-to-SQL payload. Empty
+    Empty
     when the store cannot be read; raises
     :class:`~auto_ontology.store.context.GraphContextError` when no graph is
     bound to the caller, a programming error that must not become an answer
@@ -29,7 +29,7 @@ def fetch_acronyms() -> list[dict[str, str]]:
     """
     try:
         return [
-            {"name": row["name"], "description": row["description"]}
+            {"id": row["id"], "name": row["name"], "description": row["description"]}
             for row in settings.list_acronyms()
         ]
     except GraphContextError:
@@ -56,8 +56,8 @@ def is_visualization_enabled() -> bool:
 def fetch_custom_prompts() -> str:
     """Return all stored prompts joined into one string (blank if none).
 
-    The agent embeds this verbatim into the system prompt
-    (see ``auto_ontology.retrieval.text_to_sql.main._build_state``).
+    The chat gives it verbatim with the question
+    (:func:`auto_ontology.retrieval.semantic_chat.plan.instructions`).
     """
     try:
         rows = settings.list_prompts()

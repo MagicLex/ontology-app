@@ -9,7 +9,7 @@ of :func:`support.seed_shop`, with what the renderers chose where an object
 has several links (plan D17, "As built, part 1"): a Term no table represents
 and an attribute with no column still get a vector, a Term on several
 databases takes the lowest-id one, Table text lists its columns by position,
-and a SQL attribute's database comes from the graph.
+and a suggested analysis's database is that of its semantic-layer query.
 """
 
 from __future__ import annotations
@@ -133,33 +133,20 @@ def test_tables_list_their_columns_by_position_and_columns_keep_five_samples(
 
 def test_analyses(shop: dict[str, str]) -> None:
     analysis = {"database_name": "shop"}
-    assert _rendered(shop, render.SQL_ATTRIBUTE) == {
-        "order count": (
-            "sql_attribute: order count, description: How many orders., "
-            "term: Order, sql: SELECT count(*) FROM orders",
-            analysis
-            | {"label": "SqlAttribute", "name": "order count", "source": "manual"},
-        )
-    }
     assert _rendered(shop, render.CUSTOM_ANALYSIS) == {
         "orders by month": (
             "custom_analysis: orders by month, description: Monthly orders., "
             "semantic_query: metrics order_count by month",
             analysis | {"label": "CustomAnalysis", "name": "orders by month"},
         ),
-        "top customers": (
-            "custom_analysis: top customers, sql: SELECT name FROM customers LIMIT 10",
-            analysis | {"label": "CustomAnalysis", "name": "top customers"},
-        ),
     }
-    assert _rendered(shop, render.PQL_ANALYSIS) == {
-        "churn": (
-            "Which customers churn?: Customers without an order in 30 days.",
-            {
-                "database_name": None,
-                "label": "PqlAnalysis",
-                "name": "Which customers churn?",
-            },
+
+
+def test_metrics_name_what_they_read(shop: dict[str, str]) -> None:
+    assert _rendered(shop, render.METRIC) == {
+        "order_count": (
+            "Metric: Orders (order_count). Distinct orders. Reads orders: id.",
+            {"database_name": "shop", "label": "Metric", "name": "order_count"},
         )
     }
 
@@ -185,8 +172,6 @@ def test_the_objects_of_a_database_and_what_an_edit_reaches(
             shop["Customer id"],
             shop["Customer name"],
         },
-        render.SQL_ATTRIBUTE: {shop["order count"]},
-        render.CUSTOM_ANALYSIS: {shop["top customers"]},
     }
     assert render.database_ids("crm") == {
         kind: set() for kind in render.database_ids("crm")
@@ -227,8 +212,8 @@ def test_a_renderer_reads_the_objects_asked_for_and_leaves_out_the_gone(
     shop: dict[str, str],
 ) -> None:
     found = render.documents(
-        [render.COLUMN_ATTRIBUTE, render.PQL_ANALYSIS],
-        {render.COLUMN_ATTRIBUTE: [shop["Order id"], "gone"], render.PQL_ANALYSIS: []},
+        [render.COLUMN_ATTRIBUTE, render.METRIC],
+        {render.COLUMN_ATTRIBUTE: [shop["Order id"], "gone"], render.METRIC: []},
     )
 
     assert [(made.id, made.kind) for made in found] == [

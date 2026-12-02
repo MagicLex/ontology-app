@@ -1,0 +1,419 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+#
+# What a correct extraction finds in the wwi example documents, written by
+# dev_tools/wwi_documents.py with them: the labelled set HWORKS-3942 P2 and
+# HWORKS-3744 measure extraction against, and HWORKS-3949's. `system` names
+# the Terms the labelled system has. A document's `terms` are the Terms a
+# correct extraction keeps: its own vocabulary, and a generic word only as
+# the Term of the system it `matches`; `not_terms` are what it must not make
+# a Term of, with the reason; `relationships` the statements of how terms
+# relate it keeps and `refused_relationships` those with an end that is no
+# Term or that no document defines. Each item's quote occurs in a passage of
+# its document once white
+# space is normalised, on the page, sheet or under the heading `where` names;
+# an item whose origin is scan is on a page without a text layer and occurs
+# only in what a vision model reads.
+language: sv
+system:
+  terms:
+  - name: Sales Order
+    description: 'One row per sales order: who ordered, when, who sold it and its status.'
+    synonyms:
+    - Order
+  - name: Sales Order Line
+    description: One row per product on a sales order.
+  - name: Customer
+    description: One row per customer.
+  - name: Product
+    description: One row per product the company sells.
+    synonyms:
+    - Stock item
+documents:
+  wwi_ordlista.pdf:
+    kinds:
+    - glossary
+    pages: 4
+    pages_without_text: []
+    terms:
+    - name: Kund
+      definition: Ett företag som köper produkter av Wide World Importers, till exempel en
+        presentbutik eller en stormarknad.
+      synonyms:
+      - köpare
+      english:
+      - customer
+      quote: Ett företag som köper produkter av Wide World Importers, till exempel en presentbutik
+        eller en stormarknad.
+      where:
+        page: 1
+      generic: true
+      matches: Customer
+    - name: Försäljningsorder
+      definition: En kunds beställning av en eller flera produkter på ett datum, tagen av
+        en säljare.
+      synonyms:
+      - order
+      english:
+      - sales order
+      quote: En kunds beställning av en eller flera produkter på ett datum, tagen av en säljare.
+      where:
+        page: 1
+      generic: true
+      matches: Sales Order
+    - name: Orderrad
+      definition: En produkt på en försäljningsorder, med antal och styckpris.
+      synonyms: []
+      english:
+      - order line
+      quote: En produkt på en försäljningsorder, med antal och styckpris.
+      where:
+        page: 1
+      generic: true
+      matches: Sales Order Line
+    - name: Inköpsgrupp
+      definition: En grupp kunder, till exempel Tailspin Toys eller Wingtip Toys, som har
+        en gemensam prislista för alla sina medlemmar.
+      synonyms: []
+      english:
+      - buying group
+      quote: En grupp kunder, till exempel Tailspin Toys eller Wingtip Toys, som har en gemensam
+        prislista för alla sina medlemmar.
+      where:
+        page: 1
+      generic: false
+    - name: Kylvara
+      definition: En produkt som måste förvaras mellan 3 och 4 grader, till exempel chokladgrodorna;
+        en plocklista tar kylvarorna sist.
+      synonyms: []
+      english:
+      - chiller stock
+      quote: En produkt som måste förvaras mellan 3 och 4 grader, till exempel chokladgrodorna;
+        en plocklista tar kylvarorna sist.
+      where:
+        page: 1
+      generic: false
+    - name: Kundkredittid
+      definition: det genomsnittliga antalet dagar mellan en faktura och dess betalning, under
+        de senaste 90 dagarna.
+      synonyms:
+      - DSO
+      english:
+      - days sales outstanding
+      quote: 'Kundkredittid: det genomsnittliga antalet dagar mellan en faktura och dess betalning,
+        under de senaste 90 dagarna.'
+      where:
+        page: 3
+      generic: false
+    - name: Produkt
+      definition: En vara som Wide World Importers säljer, till exempel en mugg eller en leksak.
+      synonyms: []
+      english:
+      - product
+      quote: En vara som Wide World Importers säljer, till exempel en mugg eller en leksak.
+      where:
+        page: 3
+      generic: true
+      matches: Product
+    - name: Plockvåg
+      definition: En grupp försäljningsorder som lagret plockar tillsammans; en ny våg startar
+        varannan timme.
+      synonyms: []
+      english:
+      - pick wave
+      quote: En grupp försäljningsorder som lagret plockar tillsammans; en ny våg startar
+        varannan timme.
+      where:
+        page: 3
+      generic: false
+    - name: Grodpall
+      definition: En grodpall är en pall som bara bär kylvaror och lastas sist.
+      synonyms: []
+      quote: En grodpall är en pall som bara bär kylvaror och lastas sist.
+      where:
+        page: 4
+      generic: false
+    not_terms:
+    - name: Kreditgräns
+      reason: generic word
+      quote: Det högsta belopp en kund får vara skyldig Wide World Importers vid ett tillfälle,
+        i amerikanska dollar.
+      where:
+        page: 1
+    - name: DSO
+      reason: abbreviation
+      quote: 'Kundkredittid: det genomsnittliga antalet dagar mellan en faktura och dess betalning,
+        under de senaste 90 dagarna.'
+      where:
+        page: 3
+    - name: EAN
+      reason: abbreviation
+      quote: Europeiskt artikelnummer.
+      where:
+        page: 3
+    - name: Användare
+      reason: generic word
+      quote: En person som loggar in i ordersystemet.
+      where:
+        page: 3
+    - name: SALES_CUSTOMERS
+      reason: identifier
+      quote: Tabellen med en rad per kund.
+      where:
+        page: 3
+    - name: Orderdatum
+      reason: generic word
+      quote: Den dag en kund lägger en försäljningsorder.
+      where:
+        page: 4
+    - name: Restorder
+      reason: no definition
+      quote: Backorder.
+      where:
+        page: 4
+      definition: Backorder.
+      english:
+      - backorder
+    - name: Kylstyrd
+      reason: listed value
+      quote: En plockvåg kan vara kylstyrd, tullstoppad eller kajdelad.
+      where:
+        page: 4
+    - name: Tullstoppad
+      reason: listed value
+      quote: En plockvåg kan vara kylstyrd, tullstoppad eller kajdelad.
+      where:
+        page: 4
+    - name: Kajdelad
+      reason: listed value
+      quote: En plockvåg kan vara kylstyrd, tullstoppad eller kajdelad.
+      where:
+        page: 4
+    - name: sales_orders
+      reason: identifier
+      quote: Försäljningstabellerna heter sales_orders, sales_order_lines, sales_customers
+        och sales_products.
+      where:
+        page: 3
+    - name: sales_order_lines
+      reason: identifier
+      quote: Försäljningstabellerna heter sales_orders, sales_order_lines, sales_customers
+        och sales_products.
+      where:
+        page: 3
+    - name: sales_customers
+      reason: identifier
+      quote: Försäljningstabellerna heter sales_orders, sales_order_lines, sales_customers
+        och sales_products.
+      where:
+        page: 3
+    - name: sales_products
+      reason: identifier
+      quote: Försäljningstabellerna heter sales_orders, sales_order_lines, sales_customers
+        och sales_products.
+      where:
+        page: 3
+    acronyms:
+    - name: WWI
+      expansion: Wide World Importers
+      quote: 'WWI: Wide World Importers.'
+      where:
+        page: 2
+    - name: DSO
+      expansion: Kundkredittid
+      quote: 'DSO: Kundkredittid.'
+      where:
+        page: 2
+    - name: EAN
+      expansion: Europeiskt artikelnummer
+      quote: 'EAN: Europeiskt artikelnummer.'
+      where:
+        page: 2
+    - name: MOMS
+      expansion: Mervärdesskatt
+      quote: 'MOMS: Mervärdesskatt.'
+      where:
+        page: 2
+    - name: ETA
+      expansion: Beräknad ankomsttid
+      quote: 'ETA: Beräknad ankomsttid.'
+      where:
+        page: 2
+    relationships:
+    - type: IS_A
+      from: Kylvara
+      to: Produkt
+      generic_ends:
+      - Produkt
+      quote: En kylvara är en sorts produkt.
+      where:
+        page: 2
+    - type: PART_OF
+      from: Orderrad
+      to: Försäljningsorder
+      generic_ends:
+      - Orderrad
+      - Försäljningsorder
+      quote: En orderrad är en del av en försäljningsorder.
+      where:
+        page: 2
+    - type: PART_OF
+      from: Kund
+      to: Inköpsgrupp
+      generic_ends:
+      - Kund
+      quote: En kund är en del av en inköpsgrupp.
+      where:
+        page: 2
+    - type: RELATED_TO
+      from: Kund
+      to: Försäljningsorder
+      name: lägger
+      cardinality: one to many
+      generic_ends:
+      - Kund
+      - Försäljningsorder
+      quote: 'En kund lägger försäljningsorder: en kund lägger många försäljningsorder.'
+      where:
+        page: 2
+    refused_relationships:
+    - type: IS_A
+      from: Företagskund
+      to: Kund
+      generic_ends:
+      - Företagskund
+      - Kund
+      quote: En företagskund är en sorts kund.
+      where:
+        page: 2
+      reason: generic word
+    - type: PART_OF
+      from: Stad
+      to: Län
+      generic_ends:
+      - Stad
+      - Län
+      quote: En stad är en del av ett län.
+      where:
+        page: 2
+      reason: generic word
+    - type: PART_OF
+      from: Plockvåg
+      to: Lastkajstid
+      generic_ends: []
+      quote: En plockvåg är en del av en lastkajstid.
+      where:
+        page: 2
+      reason: a term no document defines
+  wwi_orderguide.docx:
+    kinds:
+    - guide
+    processes:
+    - name: Ta emot en försäljningsorder
+      steps:
+      - order: 1
+        text: Säljaren registrerar ordern i ordersystemet med kunden och orderdatumet.
+        role: Säljare
+        system: Ordersystemet
+        quote: Säljaren registrerar ordern i ordersystemet med kunden och orderdatumet.
+      - order: 2
+        text: Ordersystemet kontrollerar kundens kreditgräns; en order över den återstående
+          krediten väntar tills kreditkontrollanten godkänner den.
+        role: Kreditkontrollant
+        system: Ordersystemet
+        quote: Ordersystemet kontrollerar kundens kreditgräns; en order över den återstående
+          krediten väntar tills kreditkontrollanten godkänner den.
+      - order: 3
+        text: Säljaren lägger till en orderrad per produkt med antal och styckpris från prislistan.
+        role: Säljare
+        system: Ordersystemet
+        quote: Säljaren lägger till en orderrad per produkt med antal och styckpris från prislistan.
+      - order: 4
+        text: Lagerplockaren plockar varorna och orderns status blir Skickad när de lämnar
+          lagret.
+        role: Lagerplockare
+        system: Lagersystemet
+        quote: Lagerplockaren plockar varorna och orderns status blir Skickad när de lämnar
+          lagret.
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Ta emot en försäljningsorder
+    - name: Hantera en retur
+      steps:
+      - order: 1
+        text: Kundtjänstmedarbetaren registrerar returen i CRM med ordernumret.
+        role: Kundtjänstmedarbetare
+        system: CRM
+        quote: Kundtjänstmedarbetaren registrerar returen i CRM med ordernumret.
+      - order: 2
+        text: Ekonomiassistenten utfärdar en kreditnota i ekonomisystemet.
+        role: Ekonomiassistent
+        system: Ekonomisystemet
+        quote: Ekonomiassistenten utfärdar en kreditnota i ekonomisystemet.
+      - order: 3
+        text: Kundtjänstmedarbetaren sätter orderns status till Avbruten när alla dess rader
+          är returnerade.
+        role: Kundtjänstmedarbetare
+        system: Ordersystemet
+        quote: Kundtjänstmedarbetaren sätter orderns status till Avbruten när alla dess rader
+          är returnerade.
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Hantera en retur
+    roles:
+    - Ekonomiassistent
+    - Kreditkontrollant
+    - Kundtjänstmedarbetare
+    - Lagerplockare
+    - Säljare
+    systems:
+    - CRM
+    - Ekonomisystemet
+    - Lagersystemet
+    - Ordersystemet
+    business_rules:
+    - text: En order med status Avbruten räknas inte in i intäkten.
+      quote: En order med status Avbruten räknas inte in i intäkten.
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Affärsregler
+    - text: Intäkten räknas på orderdatumet, inte på leveransdatumet.
+      quote: Intäkten räknas på orderdatumet, inte på leveransdatumet.
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Affärsregler
+    - text: Styckpriser lagras i amerikanska cent och visas i dollar.
+      quote: Styckpriser lagras i amerikanska cent och visas i dollar.
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Affärsregler
+    relationships:
+    - type: RELATED_TO
+      from: Plockvåg
+      to: Kylvara
+      name: rymmer
+      cardinality: one to many
+      generic_ends: []
+      quote: 'En plockvåg rymmer kylvaror: en plockvåg rymmer många kylvaror.'
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Order, fakturor och plockvågor
+    refused_relationships:
+    - type: IS_A
+      from: Kreditnota
+      to: Faktura
+      generic_ends:
+      - Kreditnota
+      - Faktura
+      quote: En kreditnota är en sorts faktura.
+      where:
+        heading:
+        - 'Wide World Importers: guide från order till leverans'
+        - Order, fakturor och plockvågor
+      reason: generic word

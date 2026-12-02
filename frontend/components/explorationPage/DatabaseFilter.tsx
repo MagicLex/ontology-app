@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo, useState } from 'react';
+import { CHECKBOX_CLASS } from '@/common/fieldClasses';
 
 import { datasources } from '@/api/datasources';
 import { Button, SelectButton } from '@/common/Button';
@@ -80,19 +81,19 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 						<span className="flex min-w-0 items-center gap-2">
 							<Icon
 								name={IconName.Database}
-								className="h-4 w-4 shrink-0 text-secondary dark:text-zinc-400"
+								className="h-4 w-4 shrink-0 text-muted-foreground"
 							/>
 							<span className="truncate">{summary}</span>
 							{selected !== null && (
 								<span
-									className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+									className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
 									aria-hidden
 								/>
 							)}
 						</span>
 						<Icon
 							name={IconName.ChevronRight}
-							className="h-4 w-4 shrink-0 rotate-90 text-secondary dark:text-zinc-400"
+							className="h-4 w-4 shrink-0 rotate-90 text-muted-foreground"
 						/>
 					</SelectButton>
 				</div>
@@ -101,9 +102,7 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 			{({ close }) => (
 				<div className="flex flex-col">
 					<div className="flex items-center justify-between gap-2 px-2 py-1">
-						<span className="text-xs font-medium text-secondary dark:text-zinc-400">
-							Filter By
-						</span>
+						<span className="text-xs font-medium text-muted-foreground">Filter By</span>
 						<Button
 							theme={ButtonTheme.Minimal}
 							size={Size.SMALL}
@@ -118,12 +117,12 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 						</Button>
 					</div>
 					{emptyMessage !== null ? (
-						<p className="px-2 py-3 text-center text-xs text-secondary dark:text-zinc-400">
+						<p className="px-2 py-3 text-center text-xs text-muted-foreground">
 							{emptyMessage}
 						</p>
 					) : (
 						<>
-							<label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-heading hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/70">
+							<label className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-foreground hover:bg-muted/90">
 								<span className="inline-flex w-4 shrink-0" />
 								<input
 									type="radio"
@@ -133,12 +132,12 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 										onChange(null);
 										close();
 									}}
-									className="h-4 w-4 cursor-pointer border-zinc-300 text-accent focus:ring-accent/40 dark:border-zinc-600"
+									className={CHECKBOX_CLASS}
 								/>
 								<span className="inline-flex shrink-0" aria-hidden>
 									<Icon
 										name={IconName.Database}
-										className="h-4 w-4 text-zinc-500 dark:text-zinc-400"
+										className="h-4 w-4 text-muted-foreground"
 									/>
 								</span>
 								All databases

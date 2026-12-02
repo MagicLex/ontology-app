@@ -24,7 +24,7 @@ export const SuggestionBadge = ({ state }: { state: AnalysisState }) =>
 	) : (
 		<span
 			title="Suggested by the ontology and not yet certified"
-			className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/60 bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300"
+			className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-warning/40 bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning-foreground"
 		>
 			<Icon name={IconName.Lightning} className="h-3.5 w-3.5" />
 			Suggested
@@ -36,8 +36,8 @@ const describeOrder = (name: string) =>
 
 const Row = ({ label, value }: { label: string; value: string }) => (
 	<div className="flex gap-2">
-		<dt className="w-24 shrink-0 text-secondary dark:text-zinc-400">{label}</dt>
-		<dd className="min-w-0 break-words font-mono text-heading dark:text-zinc-200">{value}</dd>
+		<dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
+		<dd className="min-w-0 break-words font-mono text-foreground">{value}</dd>
 	</div>
 );
 
@@ -49,10 +49,8 @@ export const SuggestionQuery = ({
 	query: StructuredQuery;
 	className?: string;
 }) => (
-	<div
-		className={`rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs dark:border-zinc-700 dark:bg-zinc-900/60 ${className}`}
-	>
-		<div className="mb-1.5 font-medium text-secondary dark:text-zinc-400">
+	<div className={`rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs ${className}`}>
+		<div className="mb-1.5 font-medium text-muted-foreground">
 			Semantic layer query <span className="font-mono">{query.name}</span> of {query.database}
 		</div>
 		<dl className="flex flex-col gap-1">
@@ -66,7 +64,7 @@ export const SuggestionQuery = ({
 			)}
 			{query.limit != null && <Row label="Limit" value={String(query.limit)} />}
 		</dl>
-		<p className="mt-1.5 text-secondary dark:text-zinc-400">
+		<p className="mt-1.5 text-muted-foreground">
 			{query.source === 'query_history'
 				? 'From the questions members asked the semantic layer most.'
 				: `Suggested by ${query.model ?? 'the model'}.`}

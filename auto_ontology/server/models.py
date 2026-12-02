@@ -38,15 +38,22 @@ __all__ = [
     "ColumnRef",
     "ColumnSummary",
     "CustomAnalysis",
+    "Dashboard",
+    "DashboardLimits",
+    "DashboardRefreshError",
+    "DashboardTile",
+    "DashboardTileResult",
+    "DashboardTileSource",
+    "MetricDraft",
+    "MetricDraftAnswer",
+    "MetricDraftState",
     "SavedQueryRows",
-    "SourceAnalysis",
     "SourceEntityResolution",
     "SourceEntitySpelling",
-    "SourceFeatureGroup",
     "SourceModels",
+    "SourcePassage",
+    "SourcePassageItem",
     "SourceSemanticQuery",
-    "SourceStatement",
-    "SourceTable",
     "SuggestionDecision",
     "DataExplorationGraph",
     "DataGraphNode",
@@ -64,8 +71,6 @@ __all__ = [
     "GraphLink",
     "IdRef",
     "NodeUpdateResult",
-    "PqlAnalysis",
-    "PublicConnection",
     "ResolvedEntity",
     "Rule",
     "RuleFilters",
@@ -73,14 +78,9 @@ __all__ = [
     "SemanticCompilationRun",
     "SemanticExplorationGraph",
     "SemanticGraphNode",
-    "SqlAttribute",
-    "SqlExpressionValidationResult",
-    "SqlValidationResult",
-    "SsoFederationState",
     "TableColumns",
     "TableExplorationDetails",
     "TableExplorationTerm",
-    "TableSqlQuery",
     "TableSummary",
     "Tag",
     "TagChip",
@@ -183,6 +183,8 @@ class GlobalSearchItem(ApiModel):
     parent_id: str | None = None
     breadcrumbs: list[GlobalSearchBreadcrumb] = Field(default_factory=list)
     synonyms: list[str] = Field(default_factory=list)
+    #: A Term's: in the organisation's glossary, or from data only.
+    glossary: bool | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -321,7 +323,7 @@ class DatabaseSummary(ApiModel):
 
 
 class TableSummary(ApiModel):
-    """One table of a schema, with its column / SQL / Term counts."""
+    """One table of a schema, with its column and Term counts."""
 
     id: str
     name: str | None = None
@@ -331,7 +333,6 @@ class TableSummary(ApiModel):
     description: str | None = None
     description_certified: bool | None = None
     columns_count: int | None = None
-    sql_count: int | None = None
     terms_count: int | None = None
     owner_id: str | None = None
     #: The catalog has no table detail read -- a table's page is built from the
@@ -405,16 +406,16 @@ class Tag(ApiModel):
 
 
 class TagTargetType(StrEnum):
-    """Which of the five things a tag points at.
+    """Which of the four things a tag points at.
 
     Used on both sides of tagging: it is the ``type`` of a :class:`TagItem` a
     tag's page reads, and the ``type`` the attach and detach routes validate
     against — which is what makes an unknown kind a 422 from FastAPI's own
-    validation, listing the five it does accept.
+    validation, listing the four it does accept.
 
-    The five strings are also the keys ``auto_ontology.dal.tags`` resolves to a
+    The four strings are also the keys ``auto_ontology.dal.tags`` resolves to a
     ``tag_target`` column, and they are spelled out here rather than imported
-    from it: this module is the shape of the API, and pulling a five-string
+    from it: this module is the shape of the API, and pulling a four-string
     vocabulary out of the DAL made every importer of it load SQLAlchemy and the
     whole table metadata too. ``auto_ontology/server/tests/test_tag_target_type.py`` is
     what keeps the two spellings identical, since a kind the DAL has no column
@@ -425,7 +426,6 @@ class TagTargetType(StrEnum):
     TABLE = "table"
     COLUMN = "column"
     COLUMN_ATTRIBUTE = "column_attribute"
-    SQL_ATTRIBUTE = "sql_attribute"
 
 
 class TagItemRule(ApiModel):
@@ -440,9 +440,9 @@ class TagItemRule(ApiModel):
 
 
 class TagItem(ApiModel):
-    """One object carrying a tag, whichever of the five kinds it is.
+    """One object carrying a tag, whichever of the four kinds it is.
 
-    ``type`` is what tells them apart, as :class:`TagTargetType` spells the five.
+    ``type`` is what tells them apart, as :class:`TagTargetType` spells the four.
 
     ``path`` says where the object sits — ``database.schema`` for a Table,
     ``database.schema.table`` for a Column, and the owning Term for either kind
@@ -607,6 +607,9 @@ class TermListItem(Term):
 
     schema_names: list[str] | None = None
     tags: list[TagChip] = Field(default_factory=list)
+    #: In the organisation's glossary: a document made or defines it, or a
+    #: person edited or certified it; otherwise it only stands for a table.
+    glossary: bool | None = None
 
 
 class TermCountEntry(ApiModel):
@@ -614,6 +617,37 @@ class TermCountEntry(ApiModel):
 
     term_id: str
     count: int
+
+
+class TermMetric(ApiModel):
+    """A metric of the served build that reads a Term's tables (plan D41).
+    ``type`` is simple, ratio, derived, cumulative or conversion; ``origin``
+    generated, drafted or authored."""
+
+    id: str
+    name: str
+    label: str | None = None
+    description: str | None = None
+    type: str | None = None
+    origin: str | None = None
+
+
+class TermDimension(ApiModel):
+    """A column of a Term's tables and the served build's group-by over it,
+    such as ``order__status``."""
+
+    column_id: str
+    column_name: str
+    table_id: str
+    table_name: str
+    dimension: str
+
+
+class TermMetrics(ApiModel):
+    """What the semantic project serves over a Term's tables."""
+
+    metrics: list[TermMetric]
+    dimensions: list[TermDimension]
 
 
 class ColumnRef(ApiModel):
@@ -654,58 +688,21 @@ class ColumnAttribute(ApiModel):
     modified_by: str | None = None
 
 
-class SqlAttribute(ApiModel):
-    """A SqlAttribute with its owning Term and the SQL text behind it.
-
-    ``zones`` is resolved only by the single-attribute read; ``sql_id`` and
-    ``database_name`` only by the create/update writes.
-    """
-
-    id: str
-    name: str | None = None
-    description: str | None = None
-    description_suggestion: str | None = None
-    expression: str | None = None
-    source: str | None = None
-    sql: str | None = None
-    sql_id: str | None = None
-    certified: bool | None = None
-    term_id: str | None = None
-    term_name: str | None = None
-    database_name: str | None = None
-    owner_id: str | None = None
-    zones: list[ZoneChip] | None = None
-    tags: list[TagChip] | None = None
-    created: datetime | None = None
-    modified: datetime | None = None
-    created_by: str | None = None
-    modified_by: str | None = None
-
-
-class SqlExpressionValidationResult(ApiModel):
-    """``/sql-attributes/validate`` — a parse failure is a 422, not ``valid: false``."""
-
-    valid: bool
-    expression: str
-
-
 # ---------------------------------------------------------------------------
 # Analyses
 # ---------------------------------------------------------------------------
 
 
 class CustomAnalysis(ApiModel):
-    """A verified SQL example, joined with the text of its ``Sql`` node, or a
-    question the ontology suggested, which has a semantic-layer query and no
-    SQL."""
+    """A question the ontology suggested, with the semantic-layer query that
+    answers it."""
 
     id: str
     name: str | None = None
     description: str | None = None
-    sql: str | None = None
-    #: ``person`` or ``suggested``.
+    #: ``suggested``.
     origin: str | None = None
-    #: ``suggested``, ``certified`` or ``rejected``; a person's is certified.
+    #: ``suggested``, ``certified`` or ``rejected``.
     state: str | None = None
     #: A suggestion's query: ``database``, ``name`` (its saved query),
     #: ``question``, ``metrics``, ``group_by``, ``where``, ``order_by``,
@@ -728,71 +725,52 @@ class SuggestionDecision(ApiModel):
 # ---------------------------------------------------------------------------
 
 
-class SourceFeatureGroup(ApiModel):
-    """The feature group a source table is mounted as."""
-
-    name: str
-    version: int
-
-
-class SourceTable(ApiModel):
-    """A table a statement read.
-
-    ``read`` is ``live``: the rows are the source's as they were at
-    ``read_at``, a time no commit names, whether or not the table is mounted
-    as a feature group. ``mount`` is ``mounted`` with ``feature_group`` set,
-    ``not_mounted``, or ``unknown`` when it could not be looked up.
-    """
-
-    database: str | None = None
-    schema_name: str | None = None
-    name: str
-    read: Literal["live"] = "live"
-    read_at: datetime
-    mount: Literal["mounted", "not_mounted", "unknown"] = "unknown"
-    feature_group: SourceFeatureGroup | None = None
-
-
-class SourceStatement(ApiModel):
-    """One SQL statement the answer sent to a database, as it ran.
-
-    ``role`` is ``answer`` for the query whose rows are the answer and
-    ``exploration`` for any other: a draft, a look at stored values, a row
-    count, a check of an empty result's filters. ``connection`` is the
-    Hopsworks data source ``database`` is read through, and ``engine`` its SQL
-    dialect. ``rows`` is null and ``error`` set when the statement failed.
-    """
-
-    sql: str
-    role: Literal["answer", "exploration"]
-    database: str | None = None
-    connection: str | None = None
-    engine: str | None = None
-    started_at: datetime
-    finished_at: datetime | None = None
-    rows: int | None = None
-    error: str | None = None
-    tables: list[SourceTable] = Field(default_factory=list)
-
-
 class SourceSemanticQuery(ApiModel):
-    """A saved query the semantic layer ran; ``build`` is the build that was
-    serving the project, null when it could not be read."""
+    """What an answer asked of the system's semantic project: a saved query,
+    or the query chat wrote. ``build`` is the build that answered, null when
+    it could not be read.
+
+    For chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no metric
+    fits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no
+    dimension or join for this; ``missing`` says what), ``information`` (an
+    answer from the ontology itself), ``document`` (an answer from the
+    system's documents alone, HWORKS-3942) or ``refused``; ``request`` the query
+    (metrics, group-bys, filters, time range); ``sql`` what the gateway
+    planned, the statement Trino ran; ``rows`` how many it returned, ``cut``
+    whether the answer keeps fewer, ``truncated`` whether the gateway's cap
+    cut them, ``cache`` ``hit``, ``miss`` or ``bypass``, ``served_from``
+    an export the rows were read from, and ``draft`` the drafted metric of a
+    ``draft``.
+    """
 
     project: str
-    saved_query: str
+    saved_query: str | None = None
     build: int | None = None
-
-
-class SourceAnalysis(ApiModel):
-    """A saved custom analysis the answer was shown, with how far it can be
-    shown to have been used: ``retrieved``, ``reference`` or ``executed``
-    (``auto_ontology.retrieval.text_to_sql.react.provenance``)."""
-
-    id: str
-    name: str = ""
-    fingerprint: str
-    stage: str
+    kind: str | None = None
+    request: dict[str, Any] | None = None
+    sql: str | None = None
+    rows: int | None = None
+    cut: bool | None = None
+    truncated: bool | None = None
+    cache: str | None = None
+    served_from: str | None = None
+    stale: bool | None = None
+    missing: str | None = None
+    explanation: str | None = None
+    #: The metric drafted for the question, as chat offered it.
+    draft: dict[str, Any] | None = None
+    #: Whether the query's answer also says what the documents state; null
+    #: for a system without documents.
+    with_documents: bool | None = None
+    #: The statements of documents that decided the query: ``kind``, ``id``,
+    #: ``name``, ``state``.
+    document_items: list[dict[str, Any]] | None = None
+    #: Why the answer was given without what the documents state, when its
+    #: citations did not check out after the repairs.
+    documents_left_out: str | None = None
+    #: What the refusal of the question's data half said, when the answer
+    #: says what the documents state beside why the data could not answer.
+    refusal: str | None = None
 
 
 class SourceModels(ApiModel):
@@ -837,6 +815,59 @@ class SourceEntityResolution(ApiModel):
     omitted: int = 0
 
 
+class SourcePassageItem(ApiModel):
+    """A statement of a document an answer rests on: ``used_for`` is
+    ``answer`` when the answer's text names it, ``query`` when the query was
+    planned with it; ``state`` its review state."""
+
+    kind: str
+    id: str
+    name: str | None = None
+    state: str
+    used_for: Literal["answer", "query"]
+
+
+class SourcePassage(ApiModel):
+    """A passage of a document an answer rests on (HWORKS-3942 plan D8).
+
+    ``number`` is the citation's number in the answer's text, null for a
+    passage only the query was planned with. ``quote`` is what the answer
+    rests on, at most 300 characters, always the passage's own words as
+    stored (with personal identifiers replaced), whatever the language of
+    the answer: the sentences of the passage the answer points at, or else
+    the sentence or two that share the most words with its statement; a
+    turn stored before quotes were bounded has the passage's whole text. ``page`` is a PDF's 1-based page,
+    ``sheet`` and ``cell_range`` a workbook's; ``origin`` ``text`` or
+    ``scan`` (read by a vision model from a page without text).
+    ``distance`` is the search's distance to the question for a passage
+    found by meaning (``found_by`` ``meaning``): 0 for the question's own
+    text and the larger the farther; null for one a statement of a document
+    brought (``statement``).
+    ``folder`` and ``name`` are the file's project-relative folder and name,
+    and ``link`` the Hopsworks file browser's address of the file at its
+    page (``/p/<project_id>/settings/fb/path/<folder>?file=<name>&page=<n>``),
+    null when the project is not known.
+    """
+
+    number: int | None = None
+    passage_id: str
+    document_id: str
+    name: str
+    path: str
+    folder: str
+    page: int | None = None
+    heading: str | None = None
+    sheet: str | None = None
+    cell_range: str | None = None
+    quote: str
+    distance: float | None = None
+    origin: str
+    found_by: str
+    items: list[SourcePassageItem] = Field(default_factory=list)
+    project_id: int | None = None
+    link: str | None = None
+
+
 class AnswerSources(ApiModel):
     """Where one answer came from and when.
 
@@ -847,17 +878,19 @@ class AnswerSources(ApiModel):
     ``entity_resolutions`` are the names in the question resolved to entities
     before the agent ran; ``entity_resolution_skipped`` says why that lookup,
     or its part by embedding, did not run, null when it ran or had nothing to
-    look up.
+    look up. ``passages`` are the passages of the system's documents the
+    answer cites, in the order of their numbers, then those the query was
+    planned with; empty for an answer that rests on no document and for a
+    turn stored before documents were cited.
     """
 
     question: str
     ontology_generation: str | None = None
-    statements: list[SourceStatement] = Field(default_factory=list)
     semantic_query: SourceSemanticQuery | None = None
-    analyses_used: list[SourceAnalysis] = Field(default_factory=list)
     models: SourceModels = Field(default_factory=SourceModels)
     entity_resolutions: list[SourceEntityResolution] = Field(default_factory=list)
     entity_resolution_skipped: str | None = None
+    passages: list[SourcePassage] = Field(default_factory=list)
     started_at: datetime
     finished_at: datetime
 
@@ -865,6 +898,184 @@ class AnswerSources(ApiModel):
 # ---------------------------------------------------------------------------
 # Entity resolution
 # ---------------------------------------------------------------------------
+
+
+class DocumentItemEnd(ApiModel):
+    """A node a statement of a document is about: its label, id and name or
+    text."""
+
+    kind: str | None = None
+    id: str | None = None
+    name: str | None = None
+
+
+class DocumentCitation(ApiModel):
+    """Where a document states something: the document, the passage and the
+    words of the passage that state it. ``page`` (a PDF's, 1-based),
+    ``heading``, ``sheet``, ``cell_range`` and ``origin`` (``text`` or
+    ``scan``) are the passage's, null when the passages feature group
+    cannot give it; ``link`` opens the file in the Hopsworks file browser,
+    at the page when it is known, as :class:`SourcePassage`'s does. For a
+    caller whose role may not read the passages feature group (an
+    Observer), ``passage_id``, ``quote`` and the passage's place are null
+    and ``link`` opens the file."""
+
+    document_id: str
+    path: str | None = None
+    passage_id: str | None = None
+    quote: str | None = None
+    page: int | None = None
+    heading: str | None = None
+    sheet: str | None = None
+    cell_range: str | None = None
+    origin: str | None = None
+    link: str | None = None
+
+
+class DocumentItem(ApiModel):
+    """A statement a document made (HWORKS-3942): a node (``Term``,
+    ``Acronym``, ``Role``, ``System``, ``Process``, ``Step``,
+    ``BusinessRule``), a relationship (``IS_A``, ``PART_OF``,
+    ``RELATED_TO``, ``PERFORMS``, ``USES``, ``ABOUT``, ``SAME_AS``) from
+    ``source`` to ``target``, or an ``addition``: a definition and synonyms
+    for a Term of the semantic layer, or a description for a table or a
+    column, the ``target``. ``state`` is ``extracted`` until a person
+    certifies or rejects it; ``source_lost`` says its document is gone.
+    ``text`` is a Term's or acronym's description, an addition's text, or a
+    relationship's cardinality. ``languages`` gives the language of each
+    synonym that is a translation; ``codes`` the values that stand for a
+    Term in a list of codes (``D`` for Delivered)."""
+
+    kind: str
+    id: str
+    name: str | None = None
+    state: Literal["extracted", "certified", "rejected"]
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    source_lost: bool = False
+    source: DocumentItemEnd | None = None
+    target: DocumentItemEnd | None = None
+    text: str | None = None
+    synonyms: list[str] = Field(default_factory=list)
+    languages: dict[str, str] = Field(default_factory=dict)
+    codes: list[str] = Field(default_factory=list)
+    documents: list[str] = Field(default_factory=list)
+    citations: list[DocumentCitation] = Field(default_factory=list)
+
+
+class DocumentGraphNode(ApiModel):
+    """A node of what documents state (HWORKS-3942 plan D13): a
+    ``Document``; a ``Term``, ``Role``, ``System`` or ``BusinessRule`` a
+    document states; or a ``Term``, ``Table``, ``Column`` or ``Schema`` a
+    statement adds to or ends at. ``source`` is a Term's, ``document`` when
+    a document made it and ``semantic`` otherwise; ``state`` is that of the
+    statement that made the node, null for one no document made; ``text`` a
+    Term's definition, a rule's statement or a document's path; ``items``
+    the statements about it, its own and what documents add to it."""
+
+    id: str
+    kind: str | None = None
+    name: str
+    text: str | None = None
+    source: str | None = None
+    #: A Term's: in the organisation's glossary (see :class:`TermListItem`).
+    glossary: bool | None = None
+    state: Literal["extracted", "certified", "rejected"] | None = None
+    items: list[DocumentItem] = Field(default_factory=list)
+
+
+class DocumentGraphLink(ApiModel):
+    """A stated ``IS_A``, ``PART_OF``, ``RELATED_TO`` (with its ``name`` and
+    ``cardinality`` when the document gives them), ``ABOUT`` or
+    ``SAME_AS``, its statement as ``item``; or a ``CITES`` from a node to a
+    document stating it or adding to it, ``item`` null."""
+
+    id: str
+    kind: str
+    source: str
+    target: str
+    name: str | None = None
+    cardinality: str | None = None
+    state: Literal["extracted", "certified", "rejected"] | None = None
+    item: DocumentItem | None = None
+
+
+class DocumentGraph(ApiModel):
+    """What documents state as a graph; empty without documents."""
+
+    nodes: list[DocumentGraphNode] = Field(default_factory=list)
+    links: list[DocumentGraphLink] = Field(default_factory=list)
+
+
+class DocumentProcessActor(ApiModel):
+    """A role that performs a step, or a system a step uses: its ``state``
+    and the ``PERFORMS`` or ``USES`` statement that says so, ``via``."""
+
+    id: str
+    name: str | None = None
+    state: Literal["extracted", "certified", "rejected"]
+    via: DocumentItem
+
+
+class DocumentProcessStep(ApiModel):
+    """A step of a process, at its 1-based ``position``."""
+
+    id: str
+    position: int
+    text: str | None = None
+    state: Literal["extracted", "certified", "rejected"]
+    item: DocumentItem
+    roles: list[DocumentProcessActor] = Field(default_factory=list)
+    systems: list[DocumentProcessActor] = Field(default_factory=list)
+
+
+class DocumentProcess(ApiModel):
+    """A process a document states, and its steps in order."""
+
+    id: str
+    name: str | None = None
+    state: Literal["extracted", "certified", "rejected"]
+    documents: list[str] = Field(default_factory=list)
+    item: DocumentItem
+    steps: list[DocumentProcessStep] = Field(default_factory=list)
+
+
+class DocumentSummary(ApiModel):
+    """A document of the system: one the documents job read, or one the
+    graph holds statements of (HWORKS-3942).
+
+    ``kinds`` are what the next run reads it as: an owner's
+    (``kinds_set_by`` names who), or its ``documents`` entry's as
+    ``ontology.yaml`` has it now, or, when no entry covers it any more, what
+    the last run read it as. ``status`` is ``read`` or
+    ``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other
+    formats), of which ``pages_with_text`` have a text layer and the rest
+    are ``pages_scanned``, ``pages_failed`` (a scan that failed) or
+    ``pages_skipped``; the page counts, ``passages`` and ``read_at`` are
+    null when the documents feature group cannot be read or the job has
+    not read the document. ``scan_requested`` says a scan was asked for
+    that the next run does. ``items`` counts its statements by state.
+    """
+
+    id: str
+    path: str
+    name: str | None = None
+    kinds: list[str] = Field(default_factory=list)
+    kinds_set_by: str | None = None
+    status: str | None = None
+    error: str | None = None
+    format: str | None = None
+    pages: int | None = None
+    pages_with_text: int | None = None
+    pages_scanned: int | None = None
+    pages_skipped: int | None = None
+    pages_failed: int | None = None
+    passages: int | None = None
+    read_at: datetime | None = None
+    scan_requested: bool = False
+    scan_requested_by: str | None = None
+    scan_requested_at: datetime | None = None
+    items: dict[str, int] = Field(default_factory=dict)
 
 
 class EntityColumn(ApiModel):
@@ -952,20 +1163,131 @@ class SavedQueryRows(ApiModel):
     sources: AnswerSources
 
 
-class SqlValidationResult(ApiModel):
-    """``/custom-analyses/validate`` — a parse failure is a 422, not ``valid: false``."""
+class MetricDraft(ApiModel):
+    """A metric drafted in chat for a question no metric answered (plan D43),
+    as its asker sees it.
 
-    valid: bool
-    sql: str
-
-
-class PqlAnalysis(ApiModel):
-    """A verified PQL few-shot. The PQL text is a property, not a child node."""
+    ``state`` is ``pending_confirmation`` until the asker confirms with
+    ``hash``, ``confirming`` while the definition is saved and compiled,
+    then ``completed`` (served, the question answered), ``pending_promotion``
+    (valid in a ``PINNED`` project, for a Data owner to promote) or
+    ``failed`` with the semantic layer's ``message``. ``definition`` is the
+    file ``models/drafted/<name>.yml`` holds once confirmed, ``words`` the
+    same in a sentence.
+    """
 
     id: str
-    name: str | None = None
-    description: str | None = None
-    pql: str | None = None
+    name: str
+    label: str
+    hash: str
+    words: str
+    definition: str
+    state: str
+    message: str | None = None
+    build_id: int | None = None
+
+
+class MetricDraftAnswer(ApiModel):
+    """A question answered through the semantic layer, as chat answers it:
+    ``response`` in words, ``sql_code`` the SQL the gateway planned, the rows
+    as one JSON text in ``sql_response_from_db``, and ``semantic_query``;
+    ``error`` instead when the question did not run."""
+
+    response: str | None = None
+    sql_code: str | None = None
+    sql_columns: list[str] = Field(default_factory=list)
+    sql_response_from_db: list[str] | None = None
+    semantic_query: SourceSemanticQuery | None = None
+    error: str | None = None
+
+
+class MetricDraftState(ApiModel):
+    """A drafted metric and, once it is served, the answer to its
+    question."""
+
+    draft: MetricDraft
+    answer: MetricDraftAnswer | None = None
+
+
+# ---------------------------------------------------------------------------
+# The dashboard
+# ---------------------------------------------------------------------------
+
+
+class DashboardTileSource(ApiModel):
+    """The chat answer a tile was saved from. ``available`` is true for the
+    member who can still open the conversation: the one who owns it, while
+    it exists. Only that member is given its ids; they are null to anyone
+    else."""
+
+    conversation_id: str | None = None
+    message_id: str | None = None
+    available: bool
+
+
+class DashboardRefreshError(ApiModel):
+    """Why a tile's last refresh left its result as it was, and when."""
+
+    message: str
+    at: datetime
+
+
+class DashboardTileResult(ApiModel):
+    """What a tile's query returned when it last ran: when, on which build
+    of the semantic project, the rows (the first 1000 at most), their chart
+    as a chat answer carries one (a chart or KPI spec of
+    ``frontend/components/ResultChart``; null for a table), and the semantic
+    query with the SQL the semantic layer planned and what it said of the
+    run."""
+
+    refreshed_at: datetime
+    build: int | None = None
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    chart: dict[str, Any] | None = None
+    semantic_query: SourceSemanticQuery
+
+
+class DashboardTile(ApiModel):
+    """A chat answer saved on the system's dashboard.
+
+    ``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a
+    refresh runs again (``QueryRequest.record()``); ``charted`` says whether
+    its rows are drawn as the answer's chart was. ``result`` is null when
+    none is kept, while it is withheld, in a listing asked for without
+    results, and in the answer to a rename. ``refresh_error`` is set while
+    the result is not current: the last refresh was refused by the served
+    build, or failed. ``withheld`` says why a result that is kept is not
+    given: it could not be checked against what reads personal data now.
+    """
+
+    id: str
+    title: str
+    kind: str
+    request: dict[str, Any]
+    charted: bool
+    created_by: str
+    created_at: datetime
+    source: DashboardTileSource | None = None
+    result: DashboardTileResult | None = None
+    refresh_error: DashboardRefreshError | None = None
+    withheld: str | None = None
+
+
+class DashboardLimits(ApiModel):
+    """The most tiles the dashboard holds, the most rows a tile keeps, and
+    how many of the dashboard's queries the app runs at once."""
+
+    tiles: int
+    rows: int
+    refreshes: int
+
+
+class Dashboard(ApiModel):
+    """The system's one dashboard, its tiles oldest first."""
+
+    tiles: list[DashboardTile]
+    limits: DashboardLimits
 
 
 # ---------------------------------------------------------------------------
@@ -989,17 +1311,13 @@ class ForeignKeyRef(ApiModel):
 
 
 class ExplorationEdge(ApiModel):
-    """Two tables connected by a shared SQL query and/or a foreign key.
-
-    ``queries`` is empty for an edge that exists only because of a foreign
-    key; ``foreign_keys`` is empty for a SQL-only edge. ``relationship_types``
-    names the relationship kind(s) behind the edge (``SQL`` and/or
-    ``FOREIGN_KEY``), for labeling the connection in the graph.
+    """Two tables connected by a foreign key. ``relationship_types`` names
+    the relationship kind behind the edge (``FOREIGN_KEY``), for labeling
+    the connection in the graph.
     """
 
     source: str
     target: str
-    queries: list[str] = Field(default_factory=list)
     via_foreign_key: bool = False
     foreign_keys: list[ForeignKeyRef] = Field(default_factory=list)
     relationship_types: list[str] = Field(default_factory=list)
@@ -1021,7 +1339,6 @@ class DataGraphNode(ApiModel):
     schema_name: str | None = None
     description: str | None = None
     columns_count: int | None = None
-    sql_count: int | None = None
     terms_count: int | None = None
     zones: list[ZoneChip] = Field(default_factory=list)
     relationship_count: int | None = None
@@ -1057,7 +1374,8 @@ class SemanticGraphNode(ApiModel):
     zones: list[ZoneChip] = Field(default_factory=list)
     relationship_count: int | None = None
     column_attributes_count: int | None = None
-    sql_attributes_count: int | None = None
+    #: In the organisation's glossary (see :class:`TermListItem`).
+    glossary: bool | None = None
 
 
 class SemanticExplorationGraph(ApiModel):
@@ -1065,19 +1383,6 @@ class SemanticExplorationGraph(ApiModel):
 
     nodes: list[SemanticGraphNode] = Field(default_factory=list)
     links: list[GraphLink] = Field(default_factory=list)
-
-
-class TableSqlQuery(ApiModel):
-    """A stored SQL query that references the table.
-
-    ``sql`` is nullable: unlike the other Sql reads in ``auto_ontology/dal/exploration``
-    this query has no ``_NON_EMPTY_SQL`` filter, so a Sql node with a null or
-    blank ``sql_full_query`` reaches the response. Declaring it required would
-    turn that row into a 500 for the whole table-detail modal.
-    """
-
-    id: str
-    sql: str | None = None
 
 
 class TableExplorationTerm(TermSummary):
@@ -1094,9 +1399,8 @@ class TableExplorationTerm(TermSummary):
 
 
 class TableExplorationDetails(ApiModel):
-    """The table-detail modal: its SQL queries and one page of its Terms."""
+    """The table-detail modal: one page of its Terms."""
 
-    queries: list[TableSqlQuery] = Field(default_factory=list)
     terms: list[TableExplorationTerm] = Field(default_factory=list)
     terms_total: int | None = None
 
@@ -1166,15 +1470,13 @@ class ColumnExplorationForeignKeyColumn(ApiModel):
 
 
 class ColumnExplorationDetails(ApiModel):
-    """A Column's own ColumnAttribute, outgoing FOREIGN_KEY target Column,
-    incoming FOREIGN_KEY source Columns, and referencing Sql queries, for
-    expanding it on the graph.
+    """A Column's own ColumnAttribute, outgoing FOREIGN_KEY target Column
+    and incoming FOREIGN_KEY source Columns, for expanding it on the graph.
 
     `column_attribute`/`foreign_key_column` are `None` for a column with no
     ColumnAttribute/no outgoing FK; `referencing_columns` is empty when no
     other Column's own FK points at this one (the reverse of
-    `foreign_key_column`); `sql_queries` is empty for a column no stored
-    query ever referenced directly — see `fetch_column_exploration_details`.
+    `foreign_key_column`); see `fetch_column_exploration_details`.
     """
 
     column_attribute: ColumnExplorationAttribute | None = None
@@ -1182,7 +1484,6 @@ class ColumnExplorationDetails(ApiModel):
     referencing_columns: list[ColumnExplorationForeignKeyColumn] = Field(
         default_factory=list
     )
-    sql_queries: list[TableSqlQuery] = Field(default_factory=list)
 
 
 class ColumnAttributeExplorationColumn(ApiModel):
@@ -1224,104 +1525,6 @@ class ColumnAttributeExplorationDetails(ApiModel):
     term: TermSummary | None = None
     columns: list[ColumnAttributeExplorationColumn] = Field(default_factory=list)
     columns_total: int = 0
-
-
-class SqlAttributeExplorationSql(ApiModel):
-    """The Sql query node HAS_SQL-linked to a SqlAttribute."""
-
-    id: str
-    sql: str | None = None
-
-
-class SqlAttributeExplorationDetails(ApiModel):
-    """A SqlAttribute's own Sql query and owning Term, for expanding it on the graph.
-
-    Both are `None` only when the attribute itself doesn't exist (or is out
-    of scope) — see `fetch_sql_attribute_exploration_details`. `sql` alone
-    can be `None` when the attribute's SQL touches a table outside the
-    caller's zones even though the attribute/term are visible.
-    """
-
-    sql: SqlAttributeExplorationSql | None = None
-    term: TermSummary | None = None
-
-
-class SqlExplorationCustomAnalysis(ApiModel):
-    """A CustomAnalysis HAS_SQL-linked to the same Sql node as a SqlAttribute."""
-
-    id: str
-    name: str | None = None
-    description: str | None = None
-
-
-class SqlExplorationColumn(ApiModel):
-    """One Column the Sql node's own `SQL` edge connects to directly.
-
-    Same shape as `ColumnAttributeExplorationColumn` — enough for a client
-    to graft it on as a fully expandable Column node.
-    """
-
-    id: str
-    name: str | None = None
-    description: str | None = None
-    data_type: str | None = None
-    table_id: str | None = None
-    table_name: str | None = None
-    database_id: str | None = None
-    database_name: str | None = None
-    schema_id: str | None = None
-    schema_name: str | None = None
-
-
-class SqlExplorationTable(ApiModel):
-    """One Table the Sql node's own `SQL` edge connects to directly.
-
-    One hop out from the statement along its own `SQL` edge — enough for a
-    client to graft it on as a fully expandable Table node, same shape as
-    `SqlExplorationColumn` minus the column-only fields.
-    """
-
-    id: str
-    name: str | None = None
-    table_type: str | None = None
-    database_id: str | None = None
-    database_name: str | None = None
-    schema_id: str | None = None
-    schema_name: str | None = None
-
-
-class SqlExplorationSqlAttribute(ApiModel):
-    """A SqlAttribute HAS_SQL-linked to the Sql node, with its owning Term.
-
-    `term_id`/`term_name` are `None` only when the SqlAttribute has no
-    owning Term at all — an out-of-scope owning Term instead drops the
-    whole row, same as `fetch_sql_attribute_exploration_details`'s own
-    `term`.
-    """
-
-    id: str
-    name: str | None = None
-    description: str | None = None
-    term_id: str | None = None
-    term_name: str | None = None
-
-
-class SqlExplorationDetails(ApiModel):
-    """The CustomAnalysis, Column, Table and SqlAttribute nodes hanging off a Sql node.
-
-    `custom_analyses` is empty for the common case of a Sql node with no
-    CustomAnalysis sharing it; `columns` is every visible Column the Sql
-    node's own `SQL` edges reach directly; `tables` is every visible Table
-    the Sql node's own `SQL` edges reach directly; `sql_attributes` is every
-    visible SqlAttribute this same Sql node backs (the reverse of
-    `SqlAttributeExplorationDetails.sql`) — see
-    `fetch_sql_exploration_details`.
-    """
-
-    custom_analyses: list[SqlExplorationCustomAnalysis] = Field(default_factory=list)
-    columns: list[SqlExplorationColumn] = Field(default_factory=list)
-    tables: list[SqlExplorationTable] = Field(default_factory=list)
-    sql_attributes: list[SqlExplorationSqlAttribute] = Field(default_factory=list)
 
 
 class ExplorationLinkPathNode(ApiModel):
@@ -1392,34 +1595,6 @@ class ExplorationRelatedNodes(ApiModel):
 
 
 # ---------------------------------------------------------------------------
-# Connections
-# ---------------------------------------------------------------------------
-
-
-class PublicConnection(ApiModel):
-    """A UI-managed connection with its credentials stripped.
-
-    ``connection`` is absent from the delete response, which echoes only the
-    database name it tore down; the list and create reads carry the full
-    credential-free config.
-    """
-
-    database_name: str
-    connection: dict[str, Any] | None = None
-
-
-class SsoFederationState(ApiModel):
-    """The one flag ``PATCH /connections/{database_name}/sso-federation`` sets.
-
-    The route deliberately echoes just the flag rather than the connection, so
-    a caller never has to re-send credentials to toggle it.
-    """
-
-    database_name: str
-    sso_federation: bool
-
-
-# ---------------------------------------------------------------------------
 # Entity coverage
 # ---------------------------------------------------------------------------
 
@@ -1464,3 +1639,16 @@ class SemanticCompilationRun(ApiModel):
     tables_total: int | None = None
     outcome: Literal["succeeded", "failed"] | None = None
     finished_at: str | None = None
+
+
+class SystemFileState(ApiModel):
+    """How the app reads a file of the system directory that is replaced
+    while it runs, ``ontology.yaml`` or ``system.yaml``, through the dataset
+    API. ``current`` is false when the latest read failed or did not parse,
+    ``error`` says why, and the app goes on with the version it read at
+    ``read_at``, null for the one it read when it started."""
+
+    path: str
+    current: bool
+    read_at: datetime | None = None
+    error: str | None = None

@@ -486,9 +486,7 @@ def test_resolution_logs_candidate_progress(caplog: pytest.LogCaptureFixture) ->
             "auto_ontology.semantic.semantic_fk.fetch_table_families",
             return_value={},
         ),
-        patch(
-            "auto_ontology.semantic.semantic_fk._resolve_connector", return_value=None
-        ),
+        patch("auto_ontology.semantic.semantic_fk._resolve_reader", return_value=None),
         patch("auto_ontology.semantic.semantic_fk._resolve_via_vdb", return_value=None),
         patch(
             "auto_ontology.semantic.semantic_fk.fetch_semantic_fk_join_groups",
@@ -679,7 +677,7 @@ def _run_inferred_resolution(
             return_value=prevented,
         ),
         patch(
-            "auto_ontology.semantic.semantic_fk._resolve_connector",
+            "auto_ontology.semantic.semantic_fk._resolve_reader",
             return_value=MagicMock(),
         ) as resolve_connector,
         patch(

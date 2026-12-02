@@ -36,6 +36,8 @@ pytestmark = [
 
 KEY = "app-secret"
 OWNER, OTHER = "owner_member", "other_member"
+ADMIN, READER = "admin_member", "reader_member"
+ROLES = {OWNER: "editor", OTHER: "editor", ADMIN: "admin", READER: "reader"}
 
 CONVERSATION_FIELDS = ["id", "user_id", "title", "created_at", "updated_at"]
 MESSAGE_FIELDS = [
@@ -47,6 +49,7 @@ MESSAGE_FIELDS = [
     "sql_response",
     "created_at",
     "sources",
+    "semantic_query",
 ]
 #: A UTC instant as the routes answer it.
 INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
@@ -68,7 +71,7 @@ def _signed(username: str) -> dict[str, str]:
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
-    monkeypatch.setattr(identity.member_roles, "role", lambda _user: "admin")
+    monkeypatch.setattr(identity.member_roles, "role", ROLES.__getitem__)
     app = FastAPI(dependencies=[Depends(authz.authorize)])
     app.add_middleware(authz.IdentityMiddleware)
     app.include_router(conversations.router, prefix="/api")
@@ -124,6 +127,31 @@ def test_a_conversation_is_created_listed_renamed_and_deleted(
     assert client.delete(path, headers=_signed(OWNER)).status_code == 404
     remaining = client.get("/api/conversations", headers=_signed(OWNER)).json()
     assert [row["id"] for row in remaining] == [untitled["id"]]
+
+
+def test_a_member_deletes_their_own_conversations_and_an_admin_anyone_s(
+    client: TestClient,
+) -> None:
+    first, second = _create(client, "Revenue"), _create(client, "Margin")
+    path = f"/api/conversations/{first['id']}"
+
+    assert client.delete(path, headers=_signed(OTHER)).status_code == 404
+    assert client.delete(path, headers=_signed(READER)).status_code == 403
+    assert client.get(path, headers=_signed(OWNER)).status_code == 200
+    assert client.delete(path, headers=_signed(OWNER)).status_code == 204
+    assert client.get(path, headers=_signed(OWNER)).status_code == 404
+
+    theirs = f"/api/conversations/{second['id']}"
+    deleted = client.delete(theirs, headers=_signed(ADMIN))
+    assert (deleted.status_code, deleted.content) == (204, b"")
+    assert client.get(theirs, headers=_signed(OWNER)).status_code == 404
+    listed = client.get("/api/conversations", headers=_signed(OWNER)).json()
+    assert not {first["id"], second["id"]} & {row["id"] for row in listed}
+    unknown = f"/api/conversations/{uuid.uuid4()}"
+    assert client.delete(unknown, headers=_signed(ADMIN)).status_code == 404
+    assert authz.route_permissions()["DELETE /api/conversations/{}"] == {
+        "conversation:write"
+    }
 
 
 def test_messages_are_appended_and_read_back_oldest_first(client: TestClient) -> None:
@@ -202,6 +230,42 @@ def test_a_message_for_a_conversation_the_caller_does_not_own_is_refused(
         f"/api/conversations/{conversation['id']}", headers=_signed(OTHER)
     )
     assert read.json()["messages"] == []
+
+
+def test_a_turns_cited_passages_are_read_back_by_its_owner_alone(
+    client: TestClient,
+) -> None:
+    """An answer's quotes are read back by the member who asked alone:
+    another member's read is a 404, and a reader, who may not read the
+    passages, may not read conversations at all."""
+    from auto_ontology.server.chat import conversation_dal as dal
+
+    conversation_id = uuid.uuid4()
+    prepared = dal.prepare_conversation(
+        conversation_id=conversation_id,
+        user_id=OWNER,
+        question="What is a backorder?",
+        source="app",
+    )
+    quote = "A backorder is an order line that waits for stock."
+    dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=OWNER,
+        analytics_id=prepared.analytics_id,
+        response="An order line that waits for stock [1].",
+        sql_code=None,
+        sources={"question": "What is a backorder?", "passages": [{"quote": quote}]},
+    )
+    path = f"/api/conversations/{conversation_id}"
+
+    read = client.get(path, headers=_signed(OWNER))
+    assert read.status_code == 200
+    (passage,) = read.json()["messages"][-1]["sources"]["passages"]
+    assert passage["quote"] == quote
+    assert client.get(path, headers=_signed(OTHER)).status_code == 404
+    assert client.get(path, headers=_signed(ADMIN)).status_code == 404
+    assert client.get(path, headers=_signed(READER)).status_code == 403
+    assert client.get("/api/conversations", headers=_signed(READER)).status_code == 403
 
 
 def test_a_deleted_conversation_s_messages_are_gone(client: TestClient) -> None:

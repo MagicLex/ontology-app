@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from auto_ontology.hopsworks import config, ontology_store
-from auto_ontology.infra import chat_files
+from auto_ontology.infra import chat_files, dashboard_files
 from auto_ontology.server import __main__ as main
 
 
@@ -50,10 +50,14 @@ def test_the_app_installs_its_chat_files_at_start_and_removes_them_at_stop(
         installed = chat_files.files()
         assert isinstance(installed, chat_files.DirectoryChatFiles)
         assert installed.root == tmp_path
+        # The dashboard's results hold data too, and are kept beside them.
+        assert dashboard_files.files().root == tmp_path
 
     assert started == ["schema", ("graph", tmp_path)]
     with pytest.raises(chat_files.ChatFilesNotInstalledError):
         chat_files.files()
+    with pytest.raises(dashboard_files.DashboardFilesNotInstalledError):
+        dashboard_files.files()
 
 
 def test_an_app_whose_system_directory_every_member_reads_does_not_start(

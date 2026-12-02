@@ -15,11 +15,13 @@ type FormattedContentProps = {
 	className?: string;
 };
 
+const CODE_CLASS =
+	'my-2 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-xs leading-relaxed text-foreground';
+
+const LINK_CLASS = 'text-primary-strong underline underline-offset-2 hover:text-foreground';
+
 const renderCodeFallback = (text: string, key: number) => (
-	<pre
-		key={key}
-		className="my-2 overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs leading-relaxed text-accent dark:bg-zinc-950"
-	>
+	<pre key={key} className={CODE_CLASS}>
 		<code>{text}</code>
 	</pre>
 );
@@ -43,7 +45,7 @@ const renderSegment = (segment: ContentSegment, key: number) => {
 					href={segment.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="text-accent underline hover:text-accent-strong"
+					className={LINK_CLASS}
 				>
 					{segment.text}
 				</a>
@@ -56,7 +58,7 @@ const renderSegment = (segment: ContentSegment, key: number) => {
 					href={segment.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="font-semibold text-accent underline hover:text-accent-strong"
+					className={`font-semibold ${LINK_CLASS}`}
 				>
 					{segment.text}
 				</a>
@@ -65,11 +67,11 @@ const renderSegment = (segment: ContentSegment, key: number) => {
 		case MessageType.CHART:
 		case MessageType.CHART_CAROUSEL:
 			return (
-				<div key={key} className="my-3">
+				<div key={key} className="my-2 rounded-md border border-border bg-card p-3">
 					<ChartBlock
 						raw={segment.text}
 						fallback={
-							<pre className="my-2 overflow-x-auto rounded-lg bg-zinc-900 p-3 text-xs leading-relaxed text-accent dark:bg-zinc-950">
+							<pre className={CODE_CLASS}>
 								<code>{segment.text}</code>
 							</pre>
 						}

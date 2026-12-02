@@ -11,6 +11,7 @@ response shapes are the same, so the UI is unchanged. Permissions come from
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -23,16 +24,15 @@ from auto_ontology.ingestion_service.config import SEMANTIC_COMPILATION_ENABLED_
 from auto_ontology.infra.feature_flags import (
     DISTINCT_VALUE_PROBING_ENABLED_KEY,
     ENTITY_RESOLUTION_PII_KEY,
-    MAX_SQL_QUERY_TIMEOUT_SECONDS,
-    MIN_SQL_QUERY_TIMEOUT_SECONDS,
     PII_DETECTION_ENABLED_KEY,
-    SQL_QUERY_TIMEOUT_SECONDS_KEY,
-    get_sql_query_timeout_seconds,
     is_distinct_value_probing_enabled,
     is_entity_resolution_pii_enabled,
     is_pii_detection_enabled,
     read_configuration_flag,
 )
+from auto_ontology.store.context import after_commit
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -42,12 +42,6 @@ ANALYTICS_DAYS = 30
 
 class Toggle(BaseModel):
     enabled: StrictBool
-
-
-class Timeout(BaseModel):
-    seconds: int = Field(
-        ge=MIN_SQL_QUERY_TIMEOUT_SECONDS, le=MAX_SQL_QUERY_TIMEOUT_SECONDS
-    )
 
 
 class AcronymCreate(BaseModel):
@@ -137,18 +131,6 @@ def put_semantic_compilation(body: Toggle) -> dict[str, bool]:
     return result
 
 
-@router.get("/configurations/sql-query-timeout")
-def get_sql_query_timeout() -> dict[str, int]:
-    """Seconds one agent-issued SQL statement may run."""
-    return {"seconds": get_sql_query_timeout_seconds()}
-
-
-@router.put("/configurations/sql-query-timeout")
-def put_sql_query_timeout(body: Timeout) -> dict[str, int]:
-    dal.set_configuration(SQL_QUERY_TIMEOUT_SECONDS_KEY, str(body.seconds))
-    return {"seconds": body.seconds}
-
-
 @router.get("/acronyms")
 def list_acronyms(name: str | None = None) -> Any:
     """Every acronym, newest first; with ``name``, whether that acronym exists."""
@@ -157,13 +139,32 @@ def list_acronyms(name: str | None = None) -> Any:
     return dal.list_acronyms(newest_first=True)
 
 
+def _refresh_acronym(acronym_id: str) -> None:
+    """Once the edit is accepted, refresh the acronym's vector, by which chat
+    selects the acronyms of a question (HWORKS-3942 plan D9)."""
+    from auto_ontology.vectors import bound as bound_vectors
+    from auto_ontology.vectors import render
+
+    def refresh() -> None:
+        try:
+            bound_vectors.refresh({render.ACRONYM: [acronym_id]})
+        except Exception:
+            # The edit stands without its vector: chat only finds the acronym
+            # by name until the next reconciliation.
+            logger.exception("Could not update the vector of acronym %s", acronym_id)
+
+    after_commit(refresh)
+
+
 @router.post("/acronyms", status_code=201)
 def create_acronym(body: AcronymCreate) -> dict[str, Any]:
     if dal.find_acronym(body.name) is not None:
         raise HTTPException(
             status_code=409, detail=f"Acronym {body.name!r} already exists"
         )
-    return dal.create_acronym(body.name, body.description)
+    acronym = dal.create_acronym(body.name, body.description)
+    _refresh_acronym(acronym["id"])
+    return acronym
 
 
 @router.patch("/acronyms/{acronym_id}")
@@ -172,6 +173,7 @@ def update_acronym(acronym_id: str, body: AcronymUpdate) -> dict[str, Any]:
     acronym = dal.update_acronym(acronym_id, **values) if values else None
     if acronym is None:
         raise HTTPException(status_code=404, detail="Acronym not found")
+    _refresh_acronym(acronym_id)
     return acronym
 
 
@@ -179,6 +181,7 @@ def update_acronym(acronym_id: str, body: AcronymUpdate) -> dict[str, Any]:
 def delete_acronym(acronym_id: str) -> Response:
     if not dal.delete_acronym(acronym_id):
         raise HTTPException(status_code=404, detail="Acronym not found")
+    _refresh_acronym(acronym_id)
     return Response(status_code=204)
 
 

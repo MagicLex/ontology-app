@@ -26,6 +26,7 @@ from auto_ontology.dal.attributes import (
     fetch_semantic_fk_ends,
     store_attribute_descriptions,
 )
+from auto_ontology.documents import language
 from auto_ontology.semantic.cancellation import is_cancelled
 from auto_ontology.semantic.date_format import is_date_type
 from auto_ontology.semantic.deterministic import describe_columns
@@ -113,7 +114,9 @@ def _describe_batch(
 ) -> int:
     by_column = {row["column_name"]: row for row in batch}
     generated = describe_columns(
-        _SYSTEM, _prompt(batch, references, referrers), list(by_column)
+        _SYSTEM + language.instruction("each sentence"),
+        _prompt(batch, references, referrers),
+        list(by_column),
     )
     return store_attribute_descriptions(
         {by_column[name]["attribute_id"]: text for name, text in generated.items()}

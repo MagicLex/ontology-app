@@ -5,6 +5,10 @@
 import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
+import { Button } from '@/common/Button';
+import { Icon, IconName } from '@/common/icons';
+import { ButtonTheme, Size } from '@/enums/button';
+
 type ModalProps = {
 	open: boolean;
 	onClose: () => void;
@@ -49,12 +53,12 @@ export const Modal = ({
 			} ${overlayClassName ?? (align === 'top' ? 'p-4 pt-16' : 'p-4')}`}
 		>
 			<div
-				className="absolute inset-0 bg-black/40 transition-opacity"
+				className="absolute inset-0 bg-black/10 transition-opacity supports-backdrop-filter:backdrop-blur-xs"
 				onClick={onClose}
 				aria-hidden
 			/>
 			<div
-				className={`relative rounded-xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-700 dark:bg-zinc-800 ${className}`}
+				className={`relative flex max-h-[calc(100dvh-4rem)] flex-col overflow-y-auto rounded-xl border border-border bg-background text-sm text-foreground ${className}`}
 				role="dialog"
 				aria-modal="true"
 			>
@@ -64,3 +68,74 @@ export const Modal = ({
 		document.body,
 	);
 };
+
+/**
+ * The dialog's title row, edge to edge with its line below, as Hopsworks
+ * dialogs have it. `onClose` adds the X, for a dialog without a Cancel.
+ */
+export const ModalTitle = ({
+	children,
+	description,
+	onClose,
+	destructive = false,
+}: {
+	children: ReactNode;
+	description?: ReactNode;
+	onClose?: () => void;
+	destructive?: boolean;
+}) => (
+	<div
+		className={`flex items-start gap-3 border-b px-4 pt-4 pb-3 ${
+			destructive ? 'border-destructive' : 'border-border'
+		}`}
+	>
+		<div className="flex min-w-0 flex-1 flex-col gap-1">
+			<h2
+				className={`text-base leading-snug font-medium wrap-anywhere ${
+					destructive ? 'text-destructive-foreground' : 'text-foreground'
+				}`}
+			>
+				{children}
+			</h2>
+			{description != null && (
+				<div className="text-sm wrap-anywhere text-muted-foreground">{description}</div>
+			)}
+		</div>
+		{onClose && (
+			<Button
+				theme={ButtonTheme.IconNeutral}
+				size={Size.SMALL}
+				iconOnly
+				onClick={onClose}
+				aria-label="Close"
+			>
+				<Icon name={IconName.Close} className="size-4" />
+			</Button>
+		)}
+	</div>
+);
+
+export const ModalBody = ({
+	children,
+	className = '',
+}: {
+	children: ReactNode;
+	className?: string;
+}) => <div className={`flex min-h-0 flex-col gap-4 p-4 ${className}`}>{children}</div>;
+
+/** Buttons right-aligned, stacked with the primary on top when narrow. */
+export const ModalFooter = ({
+	children,
+	destructive = false,
+}: {
+	children: ReactNode;
+	destructive?: boolean;
+}) => (
+	<div
+		className={`mt-auto flex flex-col-reverse gap-2 border-t px-4 pt-3 pb-4 sm:flex-row sm:justify-end ${
+			destructive ? 'border-destructive' : 'border-border'
+		}`}
+	>
+		{children}
+	</div>
+);

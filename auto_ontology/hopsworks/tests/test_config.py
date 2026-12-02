@@ -10,10 +10,19 @@ import copy
 
 import pytest
 
-from auto_ontology.hopsworks.config import ConfigError, parse
+from auto_ontology.hopsworks.config import (
+    FEATURE_GROUPS_SCHEMA,
+    ConfigError,
+    DocumentsEntry,
+    DataSourceEntry,
+    FeatureGroupRef,
+    FeatureGroupsEntry,
+    SemanticProjectConfig,
+    parse,
+)
 
 DOCUMENT = {
-    "schema_version": 1,
+    "schema_version": 2,
     "name": "sales-ontology",
     "app": "sales-ontology",
     "feature_store": None,
@@ -30,7 +39,11 @@ DOCUMENT = {
         "request": "v1-prefix",
     },
     "llm": {"mode": "local", "deployment": "nemotronllm", "model": None},
-    "sources": [{"name": "sales_mysql", "schemas": ["sales"], "table_regex": None}],
+    "sources": [
+        {"data_source": "sales_mysql", "tables": ["sales_orders", "sales_order_lines"]},
+        {"feature_groups": [{"name": "web_events", "version": 2}]},
+    ],
+    "semantic_project": {"name": "sales_ontology", "mode": "FOLLOW"},
     "jobs": {"ingest": "sales-ontology-ingest", "compile": "sales-ontology-compile"},
     "pii_detection": False,
 }
@@ -40,11 +53,18 @@ def test_the_contract_example_parses() -> None:
     config = parse(copy.deepcopy(DOCUMENT))
     assert config.feature_group_stem == "sales_ontology"
     assert config.embedding.dimension == 2048
-    assert config.sources[0].schemas == ("sales",)
+    assert config.sources == (
+        DataSourceEntry("sales_mysql", ("sales_orders", "sales_order_lines")),
+        FeatureGroupsEntry((FeatureGroupRef("web_events", 2),)),
+    )
+    assert [entry.schema for entry in config.sources] == [
+        "sales_mysql",
+        FEATURE_GROUPS_SCHEMA,
+    ]
+    assert config.semantic_project == SemanticProjectConfig("sales_ontology", "FOLLOW")
     assert config.jobs["compile"] == "sales-ontology-compile"
     assert config.distinct_value_probing is True
-    # A system built before tables could be mounted mounts none.
-    assert (config.mount_tables, config.describe_tables) == (False, False)
+    assert config.describe_tables is False
     assert config.entity_resolution_pii is False
 
 
@@ -104,6 +124,56 @@ def test_embeddings_can_come_from_a_cpu_deployment() -> None:
     assert config.embedding.dimension == 768
 
 
+def test_embeddings_can_come_from_a_registry_model_in_the_process() -> None:
+    config = parse(
+        {
+            **copy.deepcopy(DOCUMENT),
+            "embedding": {
+                "mode": "cpu",
+                "model": "multilingual_e5_base",
+                "model_version": 2,
+                "dimension": 768,
+            },
+        }
+    )
+
+    assert (config.embedding.mode, config.embedding.model) == (
+        "cpu",
+        "multilingual_e5_base",
+    )
+    assert (config.embedding.model_version, config.embedding.dimension) == (2, 768)
+    assert (config.embedding.query_prefix, config.embedding.passage_prefix) == (
+        "query: ",
+        "passage: ",
+    )
+
+
+@pytest.mark.parametrize(
+    ("prefixes", "expected"),
+    [
+        ({"query_prefix": "", "passage_prefix": None}, ("", "")),
+        (
+            {"query_prefix": "Represent this question: ", "passage_prefix": "doc: "},
+            ("Represent this question: ", "doc: "),
+        ),
+    ],
+)
+def test_a_cpu_models_prefixes_are_its_own_or_none(
+    prefixes: dict[str, str | None], expected: tuple[str, str]
+) -> None:
+    embedding = {
+        "mode": "cpu",
+        "model": "all_MiniLM_L6_v2",
+        "model_version": 1,
+        "dimension": 384,
+        **prefixes,
+    }
+    config = parse({**copy.deepcopy(DOCUMENT), "embedding": embedding})
+    assert (config.embedding.query_prefix, config.embedding.passage_prefix) == (
+        expected
+    )
+
+
 def test_without_feature_groups_the_stem_is_the_slug() -> None:
     document = copy.deepcopy(DOCUMENT)
     del document["feature_groups"]
@@ -115,20 +185,45 @@ def test_entity_resolution_of_personal_data_is_switched_on_by_the_build() -> Non
     assert config.entity_resolution_pii is True
 
 
-def test_tables_are_mounted_and_described_only_when_the_build_said_so() -> None:
-    mounted = parse({**copy.deepcopy(DOCUMENT), "mount_tables": True})
-    assert (mounted.mount_tables, mounted.describe_tables) == (True, False)
-
-    described = parse(
-        {**copy.deepcopy(DOCUMENT), "mount_tables": True, "describe_tables": True}
+def test_every_table_and_the_picked_feature_groups_of_several_items() -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["sources"] = [
+        {"data_source": "crm_pg", "tables": "all", "database": "crm"},
+        {"feature_groups": [{"name": "a", "version": 1}]},
+        {"feature_groups": [{"name": "b"}]},
+    ]
+    del document["semantic_project"]
+    config = parse(document)
+    assert config.sources == (
+        DataSourceEntry("crm_pg", None, "crm"),
+        FeatureGroupsEntry((FeatureGroupRef("a", 1), FeatureGroupRef("b", 1))),
     )
-    assert (described.mount_tables, described.describe_tables) == (True, True)
+    assert config.semantic_project == SemanticProjectConfig("sales_ontology", "FOLLOW")
+
+
+def test_all_takes_an_exclude_list_of_names_and_patterns() -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["sources"] = [
+        {"data_source": "sales_mysql", "tables": "all", "exclude": ["staging_*"]},
+        {"feature_groups": "all", "exclude": ["tmp_*", " web_events "]},
+    ]
+    config = parse(document)
+    assert config.sources == (
+        DataSourceEntry("sales_mysql", None, exclude=("staging_*",)),
+        FeatureGroupsEntry(None, ("tmp_*", "web_events")),
+    )
+    assert config.sources[1].schema == FEATURE_GROUPS_SCHEMA
+
+
+def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
+    with pytest.raises(ConfigError, match="Rebuild the system"):
+        parse({**copy.deepcopy(DOCUMENT), "schema_version": 1})
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda d: d.update(schema_version=2), "schema_version"),
+        (lambda d: d.update(schema_version=3), "schema_version"),
         (lambda d: d["llm"].update(mode="platform"), "llm.mode"),
         (lambda d: d.update(llm_fast={"mode": "platform"}), "llm_fast.mode"),
         (lambda d: d.update(llm_fast="gpt-5.4-mini"), "llm_fast must be a mapping"),
@@ -151,11 +246,79 @@ def test_tables_are_mounted_and_described_only_when_the_build_said_so() -> None:
         ),
         (
             lambda d: d["embedding"].update(mode="vllm"),
-            "embedding.mode must be gateway, external, local or deployment",
+            "embedding.mode must be gateway, external, local, deployment or cpu",
+        ),
+        (
+            lambda d: d["embedding"].update(mode="cpu", model=None, model_version=1),
+            "embedding.model must name the Model Registry model",
+        ),
+        (
+            lambda d: d["embedding"].update(mode="cpu"),
+            "embedding.model_version must be the model's version",
+        ),
+        (
+            lambda d: d["embedding"].update(mode="cpu", model_version="latest"),
+            "embedding.model_version must be the model's version",
+        ),
+        (
+            lambda d: d["embedding"].update(mode="cpu", model_version=1, dimension=0),
+            "embedding.dimension must be the size of the model's vectors",
+        ),
+        (
+            lambda d: d["embedding"].update(
+                mode="cpu", model_version=1, query_prefix=["query: "]
+            ),
+            "embedding.query_prefix must be text",
         ),
         (lambda d: d["embedding"].update(request="v3"), "embedding.request"),
         (lambda d: d.pop("embedding"), "embedding"),
-        (lambda d: d.update(describe_tables=True), "describe_tables needs"),
+        (lambda d: d.update(mount_tables=True), "mount_tables"),
+        (lambda d: d["sources"][0].update(schemas=["sales"]), "schemas"),
+        (lambda d: d["sources"][0].update(table_regex="^x"), "table_regex"),
+        (lambda d: d["sources"][0].pop("tables"), "tables must be"),
+        (
+            lambda d: d["sources"].append(
+                {"data_source": "sales_mysql", "tables": "all"}
+            ),
+            "twice",
+        ),
+        (
+            lambda d: d["sources"].append(
+                {"data_source": "feature_groups", "tables": "all"}
+            ),
+            "may not be called",
+        ),
+        (lambda d: d["sources"].append({"name": "x"}), "either a data_source"),
+        (
+            lambda d: d["sources"][0].update(exclude=["x"]),
+            "exclude goes with tables: all",
+        ),
+        (
+            lambda d: d["sources"][0].update(tables="all", exclude="staging_*"),
+            "exclude must be a list",
+        ),
+        (
+            lambda d: d["sources"].append({"feature_groups": "all"}),
+            "pick none beside it",
+        ),
+        (
+            lambda d: d["sources"][1].update(exclude=["x"]),
+            "exclude goes with feature_groups: all",
+        ),
+        (
+            lambda d: d["sources"].extend(
+                [{"feature_groups": "all"}, {"feature_groups": "all"}]
+            ),
+            "listed twice",
+        ),
+        (
+            lambda d: d["sources"][1].update(feature_groups="every"),
+            "a list or 'all'",
+        ),
+        (
+            lambda d: d["semantic_project"].update(mode="LATEST"),
+            "semantic_project.mode",
+        ),
     ],
 )
 def test_a_mismatch_is_a_config_error(change, message: str) -> None:
@@ -184,3 +347,121 @@ def test_the_app_and_a_job_find_the_same_graph(tmp_path, monkeypatch) -> None:
 
     system = system.resolve()
     assert from_app == from_job == (system / "relate.db", system / "relate" / "graph")
+
+
+def _with_documents(entries: list, **llm: object) -> dict:
+    document = copy.deepcopy(DOCUMENT)
+    document["documents"] = entries
+    document["llm"].update(llm)
+    return document
+
+
+def test_documents_entries_say_what_their_files_are() -> None:
+    config = parse(
+        _with_documents(
+            [
+                {
+                    "path": "/Resources/handbooks/",
+                    "kinds": ["guide", "glossary"],
+                    "include": ["*.pdf"],
+                    "exclude": ["drafts/*"],
+                    "language": "sv",
+                    "scan": True,
+                    "role_addresses": ["Planering", "order-lgr"],
+                },
+                {"path": "Resources/codes.xlsx", "kinds": ["glossary"]},
+            ],
+            vision_model="openai/gpt-5.4",
+        )
+    )
+    assert config.documents == (
+        DocumentsEntry(
+            "Resources/handbooks",
+            ("glossary", "guide"),
+            ("*.pdf",),
+            ("drafts/*",),
+            "sv",
+            True,
+            ("planering", "order-lgr"),
+        ),
+        DocumentsEntry("Resources/codes.xlsx", ("glossary",)),
+    )
+    assert config.vision_model == "openai/gpt-5.4"
+    assert parse(copy.deepcopy(DOCUMENT)).documents == ()
+    assert parse(copy.deepcopy(DOCUMENT)).vision_model is None
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"path": "Resources/docs"},
+        {"path": "Resources/docs", "kinds": []},
+        {"path": "Resources/docs", "kinds": ["manual"]},
+        {"path": "Resources/docs", "kinds": "glossary"},
+    ],
+)
+def test_a_documents_entry_without_its_kinds_names_both(entry: dict) -> None:
+    with pytest.raises(ConfigError, match="glossary, guide or both"):
+        parse(_with_documents([entry]))
+
+
+@pytest.mark.parametrize(
+    "entries, message",
+    [
+        ({"path": "Resources/docs"}, "documents must be a list"),
+        ([{"kinds": ["guide"]}], "needs a path"),
+        ([{"path": "/", "kinds": ["guide"]}], "the path is empty"),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "scan": "yes"}],
+            "scan must be true or false",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "include": "*.pdf"}],
+            "include must be a list",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "kind": "guide"}],
+            "unknown key kind",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "role_addresses": "x"}],
+            "role_addresses must be a list of words",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "role_addresses": ["*"]}],
+            "role_addresses must be a list of words",
+        ),
+        (
+            [
+                {
+                    "path": "Resources/docs",
+                    "kinds": ["guide"],
+                    "role_addresses": ["anna berg@x.se"],
+                }
+            ],
+            "role_addresses must be a list of words",
+        ),
+        (
+            [
+                {"path": "Resources/docs", "kinds": ["guide"]},
+                {"path": "Resources/docs/", "kinds": ["glossary"]},
+            ],
+            "listed twice",
+        ),
+    ],
+)
+def test_a_documents_mismatch_is_a_config_error(entries, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        parse(_with_documents(entries))
+
+
+def test_a_vision_model_is_a_name() -> None:
+    with pytest.raises(ConfigError, match="llm.vision_model must name a model"):
+        parse(_with_documents([], vision_model=""))
+
+
+def test_the_systems_language_is_a_code() -> None:
+    assert parse(copy.deepcopy(DOCUMENT)).language is None
+    assert parse({**copy.deepcopy(DOCUMENT), "language": " SV "}).language == "sv"
+    with pytest.raises(ConfigError, match="ISO 639-1"):
+        parse({**copy.deepcopy(DOCUMENT), "language": "Swedish"})

@@ -57,7 +57,6 @@ reviews:
     - '!frontend/pnpm-lock.yaml'
     - '!uv.lock'
     - '!vendor/**'
-    - '!dev_tools/fixtures/sql/*.sql' # ~1.7 MB of pagila/chinook dumps
     - '!**/*.duckdb'
     - '!**/*.min.js'
 

@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, IconName } from '@/common/icons';
+import { INPUT_CLASS, TEXTAREA_CLASS } from '@/common/fieldClasses';
 import { SkeletonBlock, SkeletonTable } from '@/common/Skeleton';
 import { TABLE_THEAD_CLASSNAME } from '@/common/Table';
 import { Button } from '@/common/Button';
@@ -12,6 +13,7 @@ import { Size, ButtonTheme } from '@/enums/button';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { ModalCreateNewItem, ConfirmModal } from '@/common/modal';
 import { PopoverMenu } from '@/common/PopoverMenu';
+import { notify } from '@/common/notifier';
 import { acronymsApi, promptsApi, type Acronym, type Prompt } from '@/api/settings';
 import { SkeletonVariant } from '@/enums/skeleton';
 
@@ -43,8 +45,8 @@ const PromptEditor = ({
 
 	return (
 		<div className="space-y-3 p-4">
-			<div className="rounded-lg border border-zinc-200/90 bg-white p-4 dark:border-zinc-700/90 dark:bg-zinc-900/60">
-				<span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-secondary">
+			<div className="rounded-lg border border-border bg-card p-4">
+				<span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 					Prompt
 				</span>
 				<div className="space-y-2">
@@ -54,7 +56,7 @@ const PromptEditor = ({
 						onChange={(e) => setValue(e.target.value)}
 						rows={3}
 						placeholder="Enter Your Custom Prompt Prefix…"
-						className="w-full resize-y rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm leading-relaxed text-body outline-none transition-colors placeholder:text-secondary focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-600"
+						className={`resize-y leading-relaxed ${TEXTAREA_CLASS}`}
 					/>
 					<div className="flex justify-end gap-2">
 						<Button
@@ -89,11 +91,9 @@ const AcronymRow = ({
 	onEdit: (a: Acronym) => void;
 	onDelete: (a: Acronym) => void;
 }) => (
-	<tr className="border-b border-zinc-100 transition-colors last:border-b-0 hover:bg-zinc-50/80 dark:border-zinc-800 dark:hover:bg-zinc-900/50">
-		<td className="px-3 py-2 font-medium text-heading dark:text-zinc-200">{acronym.name}</td>
-		<td className="px-3 py-2 wrap-anywhere text-heading dark:text-zinc-200">
-			{acronym.description}
-		</td>
+	<tr className="border-b border-border transition-colors last:border-b-0 hover:bg-muted/40">
+		<td className="px-3 py-2 font-medium text-foreground">{acronym.name}</td>
+		<td className="px-3 py-2 wrap-anywhere text-foreground">{acronym.description}</td>
 		<td className="relative px-2 py-2 text-right">
 			<PopoverMenu
 				items={[
@@ -210,13 +210,21 @@ const AcronymsSection = () => {
 
 	const handleSubmit = async () => {
 		if (!canSubmit) return;
-		if (isEditing) {
-			await acronymsApi.update(editingAcronym.id, {
-				name: name.trim(),
-				description: description.trim(),
-			});
-		} else {
-			await acronymsApi.create({ name: name.trim(), description: description.trim() });
+		try {
+			if (isEditing) {
+				await acronymsApi.update(editingAcronym.id, {
+					name: name.trim(),
+					description: description.trim(),
+				});
+			} else {
+				await acronymsApi.create({ name: name.trim(), description: description.trim() });
+			}
+			notify.success(
+				isEditing ? 'Glossary entry saved' : 'Glossary entry added',
+				name.trim(),
+			);
+		} catch {
+			notify.error('The glossary entry was not saved');
 		}
 		handleClose();
 		await fetchAcronyms();
@@ -224,7 +232,9 @@ const AcronymsSection = () => {
 
 	const handleDelete = async () => {
 		if (!confirmDelete) return;
-		await acronymsApi.delete(confirmDelete.id);
+		const response = await acronymsApi.delete(confirmDelete.id);
+		if (response.ok) notify.success('Glossary entry deleted', confirmDelete.name);
+		else notify.error('The glossary entry was not deleted');
 		setConfirmDelete(null);
 		await fetchAcronyms();
 	};
@@ -232,13 +242,11 @@ const AcronymsSection = () => {
 	const hasAcronyms = acronyms.length > 0;
 
 	return (
-		<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 shadow-sm ring-1 ring-zinc-950/[0.04] dark:border-zinc-700/90 dark:bg-zinc-950/50 dark:ring-white/[0.06]">
+		<div className="rounded-lg border border-border bg-card p-5 shadow-sm">
 			<div className="flex items-center justify-between">
 				<div className="flex items-baseline gap-2">
-					<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-						Glossary
-					</h2>
-					<span className="text-sm text-secondary dark:text-zinc-400">
+					<h2 className="text-sm font-semibold text-foreground">Glossary</h2>
+					<span className="text-sm text-muted-foreground">
 						Define definitions for your account, department, or database context
 					</span>
 				</div>
@@ -248,9 +256,8 @@ const AcronymsSection = () => {
 						size={Size.REGULAR}
 						type="button"
 						onClick={openAddModal}
-						iconPosition="left"
 					>
-						<Icon name={IconName.ChatBubble} className="h-3.5 w-3.5" />
+						<Icon name={IconName.Plus} />
 						Add
 					</Button>
 				)}
@@ -261,7 +268,7 @@ const AcronymsSection = () => {
 					<SkeletonTable columns={3} rows={5} />
 				</div>
 			) : hasAcronyms ? (
-				<div className="mt-4 overflow-visible rounded-md border border-zinc-200/90 dark:border-zinc-700">
+				<div className="mt-4 overflow-visible rounded-md border border-border">
 					<table className="w-full min-w-[28rem] text-left text-sm">
 						<thead>
 							<tr className={TABLE_THEAD_CLASSNAME}>
@@ -288,10 +295,10 @@ const AcronymsSection = () => {
 					title="No Glossary Definitions Created Yet"
 					action={{
 						label: 'Add Definition',
-						icon: IconName.ChatBubble,
+						icon: IconName.Plus,
 						onClick: openAddModal,
 					}}
-					className="mt-4 rounded-lg border border-dashed border-zinc-300/90 bg-white/70 dark:border-zinc-600 dark:bg-zinc-900/30"
+					className="mt-4 rounded-lg border border-dashed border-input bg-card/70"
 				/>
 			)}
 
@@ -304,29 +311,26 @@ const AcronymsSection = () => {
 				canSubmit={Boolean(canSubmit)}
 			>
 				<div>
-					<label className="mb-1.5 block text-sm font-medium text-heading dark:text-zinc-100">
-						Name
-					</label>
+					<label className="mb-1.5 block text-sm font-medium text-foreground">Name</label>
 					<input
 						type="text"
 						value={name}
 						onChange={(e) => setName(e.target.value)}
 						placeholder="Name"
-						className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-500 ${nameExists ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 dark:border-red-500 dark:focus:border-red-400 dark:focus:ring-red-400/30' : 'border-zinc-300 focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:focus:border-accent-soft dark:focus:ring-accent-soft/30'}`}
+						className={INPUT_CLASS}
+						aria-invalid={nameExists || undefined}
 					/>
 					{nameExists && (
-						<p className="mt-1 text-xs text-red-500 dark:text-red-400">
+						<p className="mt-1 text-xs text-destructive-foreground">
 							An acronym with this name already exists
 						</p>
 					)}
 					{checkingName && name.trim() && (
-						<p className="mt-1 text-xs text-secondary dark:text-zinc-500">
-							Checking name…
-						</p>
+						<p className="mt-1 text-xs text-muted-foreground">Checking name…</p>
 					)}
 				</div>
 				<div>
-					<label className="mb-1.5 block text-sm font-medium text-heading dark:text-zinc-100">
+					<label className="mb-1.5 block text-sm font-medium text-foreground">
 						Description
 					</label>
 					<textarea
@@ -334,7 +338,7 @@ const AcronymsSection = () => {
 						onChange={(e) => setDescription(e.target.value)}
 						placeholder="Add Short Description"
 						rows={4}
-						className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-500 dark:focus:border-accent-soft dark:focus:ring-accent-soft/30"
+						className={`resize-y ${TEXTAREA_CLASS}`}
 					/>
 				</div>
 			</ModalCreateNewItem>
@@ -385,22 +389,19 @@ const SettingsSection = ({
 	};
 
 	return (
-		<div className="rounded-lg border border-zinc-200/90 bg-white/90 shadow-sm ring-1 ring-zinc-950/[0.04] dark:border-zinc-700/90 dark:bg-zinc-950/50 dark:ring-white/[0.06]">
-			<div className="flex items-center justify-between border-b border-zinc-200/90 px-5 py-3.5 dark:border-zinc-700/90">
+		<div className="rounded-lg border border-border bg-card">
+			<div className="flex items-center justify-between border-b border-border px-5 py-3.5">
 				<div className="flex items-baseline gap-2">
-					<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-						{title}
-					</h2>
-					<span className="text-sm text-secondary dark:text-zinc-400">{subtitle}</span>
+					<h2 className="text-sm font-semibold text-foreground">{title}</h2>
+					<span className="text-sm text-muted-foreground">{subtitle}</span>
 				</div>
 				<Button
 					theme={ButtonTheme.Outline}
 					size={Size.SMALL}
 					type="button"
 					onClick={handleButtonClick}
-					iconPosition="left"
 				>
-					<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
+					<Icon name={hasPrompts ? IconName.Pencil : IconName.Plus} />
 					{hasPrompts ? 'Edit' : 'Add'}
 				</Button>
 			</div>
@@ -413,18 +414,18 @@ const SettingsSection = ({
 				/>
 			) : hasPrompts ? (
 				<div className="space-y-3 p-4">
-					<div className="rounded-lg border border-zinc-200/90 bg-white p-4 dark:border-zinc-700/90 dark:bg-zinc-900/60">
-						<span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-secondary">
+					<div className="rounded-lg border border-border bg-card p-4">
+						<span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
 							Prompt
 						</span>
-						<p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-body dark:text-zinc-300">
+						<p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-foreground">
 							{prompts[0].content}
 						</p>
 					</div>
 				</div>
 			) : loading ? (
 				<div
-					className="space-y-3 rounded-b-lg bg-zinc-50/80 p-4 dark:bg-zinc-900/30"
+					className="space-y-3 rounded-b-lg bg-muted/40 p-4"
 					role="status"
 					aria-label="Loading custom prompts"
 				>
@@ -436,7 +437,7 @@ const SettingsSection = ({
 					variant={EmptyStateVariant.Inline}
 					icon={IconName.ChatBubble}
 					title="No Prompt"
-					className="rounded-b-lg bg-zinc-50/80 dark:bg-zinc-900/30"
+					className="rounded-b-lg bg-muted/40"
 				/>
 			)}
 		</div>
@@ -469,6 +470,7 @@ export function SemanticInputPage() {
 			setError(null);
 			const created = await promptsApi.create({ content });
 			setPrompts((prev) => [created, ...prev]);
+			notify.success('Custom prompt added');
 		} catch {
 			setError('Failed to create custom prompt.');
 		}
@@ -479,6 +481,7 @@ export function SemanticInputPage() {
 			setError(null);
 			const updated = await promptsApi.update(id, { content });
 			setPrompts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+			notify.success('Custom prompt saved');
 		} catch {
 			setError('Failed to save custom prompt.');
 		}
@@ -489,6 +492,7 @@ export function SemanticInputPage() {
 			setError(null);
 			await promptsApi.delete(id);
 			setPrompts((prev) => prev.filter((p) => p.id !== id));
+			notify.success('Custom prompt deleted');
 		} catch {
 			setError('Failed to delete custom prompt.');
 		}
@@ -497,13 +501,13 @@ export function SemanticInputPage() {
 	return (
 		<>
 			{error ? (
-				<div className="shrink-0 border-b border-red-200/90 bg-red-50 px-7 py-3 text-sm text-red-800 sm:px-10 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+				<div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-5 py-3 text-sm text-destructive-foreground">
 					{error}
 				</div>
 			) : null}
 
-			<main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[linear-gradient(180deg,rgba(255,255,255,1)_0%,rgba(250,250,250,0.6)_100%)] px-7 py-6 sm:px-10 sm:py-7 dark:bg-[linear-gradient(180deg,rgba(9,9,11,1)_0%,rgba(24,24,27,0.5)_100%)]">
-				<div className="w-full space-y-5">
+			<main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-5 py-5">
+				<div className="w-full max-w-5xl space-y-5">
 					<SettingsSection
 						title="Custom Prompts"
 						subtitle="Default prompt prefixes automatically applied to all user prompts in this account"

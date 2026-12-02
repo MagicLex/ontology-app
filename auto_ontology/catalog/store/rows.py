@@ -59,12 +59,7 @@ def _find(
                 raise ValueError(f"{spec.label} has no parent column to match on")
             key[spec.parent_column] = parent_id
             continue
-        value = match_props.get(part)
-        hashed = spec.hashed_keys.get(part)
-        if hashed is not None and value is not None:
-            key[hashed] = registry.md5_hex(value)
-        else:
-            key[part] = value
+        key[part] = match_props.get(part)
     # A key part the caller did not supply matches nothing: SQL compared the
     # column with NULL.
     if not key or any(value is None for value in key.values()):

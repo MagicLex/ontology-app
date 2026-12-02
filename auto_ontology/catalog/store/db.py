@@ -32,7 +32,7 @@ from auto_ontology.catalog.model.node import CatalogNode
 from auto_ontology.catalog.store.registry import EntitySpec, entity_spec
 from auto_ontology.catalog.store.rows import upsert_row
 from auto_ontology.dal.pii import untag_attributes_of_columns_being_deleted
-from auto_ontology.store import cypher
+from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph_transaction
 
 
@@ -109,6 +109,52 @@ def delete_schema(schema_node_id: str) -> None:
     for row in table_ids:
         delete_table(row["id"])
     cypher.delete_nodes(Labels.SCHEMA, [schema_node_id])
+
+
+def remove_schema(schema_node_id: str) -> None:
+    """Remove a source from the catalog (plan D33): its semantic nodes, then
+    the schema as :func:`delete_schema` deletes it.
+
+    The semantic nodes are its TermFamilies, the ColumnAttributes of its
+    tables, and the Terms only its tables represent; a Term another table
+    represents stays. Their ids are read before anything is deleted.
+    """
+    tables = {
+        row["id"]
+        for row in cypher.read(
+            "MATCH (s:Schema {id: $schema_id})\n"
+            "MATCH (s)-[:CONTAINS]->(t:Table)\nRETURN t.id AS id",
+            schema_id=schema_node_id,
+        )
+    }
+    families = cypher.read(
+        "MATCH (s:Schema {id: $schema_id})\n"
+        "MATCH (s)-[:CONTAINS]->(f:TermFamily)\nRETURN f.id AS id",
+        schema_id=schema_node_id,
+    )
+    attributes = cypher.read_rows(
+        "UNWIND $rows AS id\n"
+        "MATCH (a:ColumnAttribute) WHERE a.table_id = id\nRETURN a.id AS id",
+        sorted(tables),
+    )
+    representing: dict[str, set[str]] = {}
+    for row in cypher.read_rows(
+        "UNWIND $rows AS id\n"
+        "MATCH (t:Table) WHERE t.id = id\n"
+        "MATCH (t)-[:REPRESENTS]->(m:Term)\n"
+        "MATCH (o:Table)-[:REPRESENTS]->(m)\n"
+        "RETURN m.id AS term, o.id AS table",
+        sorted(tables),
+    ):
+        representing.setdefault(row["term"], set()).add(row["table"])
+    terms = sorted(term for term, found in representing.items() if found <= tables)
+    for label, ids in (
+        (graph_schema.TERM_FAMILY, [row["id"] for row in families]),
+        (graph_schema.COLUMN_ATTRIBUTE, [row["id"] for row in attributes]),
+        (graph_schema.TERM, terms),
+    ):
+        cypher.delete_nodes(label, ids)
+    delete_schema(schema_node_id)
 
 
 def delete_table(table_id: str) -> None:

@@ -18,8 +18,8 @@ from auto_ontology.retrieval.entity_coverage.models import (
 from auto_ontology.retrieval.entity_coverage.prompts import (
     create_question_extraction_prompt,
 )
-from auto_ontology.retrieval.text_to_sql.base import BaseAgent
-from auto_ontology.retrieval.text_to_sql.state import (
+from auto_ontology.retrieval.entity_coverage.agents.base import BaseAgent
+from auto_ontology.retrieval.entity_coverage.state import (
     AgentState,
     get_question_for_processing,
 )

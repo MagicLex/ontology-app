@@ -41,7 +41,7 @@ from auto_ontology.vectors.tests.support import SPACE, FakeEmbedder, LocalStore
 
 __all__ = ["graph", "local_vectors", "shop"]
 
-LABELS = ("Term", "ColumnAttribute", "SqlAttribute", "CustomAnalysis", "PqlAnalysis")
+LABELS = ("Term", "ColumnAttribute", "CustomAnalysis", "Metric")
 DATABASES = ("sales", "hr", "ops", None)
 SCHEMAS = ("public", "archive")
 DIMENSION = 24
@@ -134,9 +134,9 @@ def _shapes() -> list[dict[str, Any] | None]:
     for labels, database, schema in (
         (["ColumnAttribute"], None, None),
         (["Term"], "sales", None),
-        (["SqlAttribute"], "hr", "public"),
+        (["ColumnAttribute"], "hr", "public"),
         (["Term", "CustomAnalysis"], None, None),
-        (["PqlAnalysis", "Term"], "ops", None),
+        (["Metric", "Term"], "ops", None),
         (None, "sales", None),
         (None, None, "archive"),
         (["Term"], "nowhere", None),

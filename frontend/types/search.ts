@@ -22,6 +22,8 @@ export type GlobalSearchItem = {
 	parent_id: string | null;
 	breadcrumbs: GlobalSearchBreadcrumb[];
 	synonyms?: string[];
+	/** A Term's: in the organisation's glossary, or one from data that only stands for a table. */
+	glossary?: boolean | null;
 };
 
 /**

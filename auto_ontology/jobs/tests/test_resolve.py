@@ -118,7 +118,7 @@ def _resolver(world: dict[str, Any], **kwargs: Any) -> Resolver:
 
     defaults: dict[str, Any] = {
         "store": MemoryAliasStore(),
-        "connector_for": world["connectors"].get,
+        "reader_for": world["connectors"].get,
         "mounted": mounted,
         "embed": RecordingEmbedder(),
         "adjudicate": RecordingModel(
@@ -295,7 +295,7 @@ def test_a_column_whose_values_cannot_be_read_keeps_its_rows(world) -> None:
     connectors = dict(world["connectors"])
     del connectors[world["catalog"].database("billing")]
 
-    _, failed = _resolver(world, store=store, connector_for=connectors.get).run(
+    _, failed = _resolver(world, store=store, reader_for=connectors.get).run(
         world["customer"].name
     )
 

@@ -27,10 +27,12 @@ interface Tooltip {
 	y: number;
 }
 
-export const ResultChart: FC<{ spec: ChartSpec; truncation?: Truncation | null }> = ({
-	spec,
-	truncation = null,
-}) => {
+export const ResultChart: FC<{
+	spec: ChartSpec;
+	truncation?: Truncation | null;
+	/** Offer the chart's own "Show data" table; false where the page shows the rows another way. */
+	dataToggle?: boolean;
+}> = ({ spec, truncation = null, dataToggle = true }) => {
 	const layout = useMemo(() => {
 		const fmt = spec.y?.format ?? 'number';
 		const colors = spec.series.map((s, i) => seriesColor(s.color, i));
@@ -80,7 +82,7 @@ export const ResultChart: FC<{ spec: ChartSpec; truncation?: Truncation | null }
 				spec={spec}
 				dataOpen={dataOpen}
 				dataId={dataId}
-				onToggleData={() => setDataOpen((open) => !open)}
+				onToggleData={dataToggle ? () => setDataOpen((open) => !open) : undefined}
 			/>
 			{spec.kpis && <KpiTiles kpis={spec.kpis} />}
 			<figcaption className="result-chart-head">

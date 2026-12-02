@@ -19,7 +19,6 @@ from auto_ontology.dal.datasources import (
 from auto_ontology.infra.feature_flags import (
     is_distinct_value_probing_enabled,
     is_semantic_fk_db_query_prevented,
-    is_table_sql_attribute_extraction_enabled,
 )
 from auto_ontology.semantic.cancellation import is_cancelled
 from auto_ontology.semantic.domain import DomainSummary, load_domain_summary
@@ -207,12 +206,6 @@ def compile_semantic_layer(
             "PREVENT_SEMANTIC_FK_DB_QUERIES is set — skipping the key-value "
             "probes semantic FK resolution would compare"
         )
-    is_extract_table_sql_attributes = is_table_sql_attribute_extraction_enabled()
-    if is_extract_table_sql_attributes:
-        logger.info(
-            "ENABLE_TABLE_SQL_ATTRIBUTES is set — proposing SQL attributes from "
-            "each term's columns"
-        )
 
     # Set the first time a table is dropped, so the "we are cancelling" line is
     # logged once rather than once per table.
@@ -259,7 +252,6 @@ def compile_semantic_layer(
                 database_name=database_name,
                 probe_distinct_values=is_probe_distinct_values,
                 probe_key_values=is_probe_key_values,
-                extract_table_sql_attributes=is_extract_table_sql_attributes,
                 commit_slot=commit_slot,
             )
         except Exception:
@@ -270,7 +262,6 @@ def compile_semantic_layer(
 
     count = 0
     failed_tables: list[str] = []
-    sql_attr_failures: dict[str, list[str]] = {}
 
     if on_progress is not None:
         on_progress(0, len(tables))
@@ -286,27 +277,10 @@ def compile_semantic_layer(
             elif result is not None:
                 count += 1
                 logger.debug(
-                    "  terms=%s attrs=%s sql_attrs=%s",
-                    result.term_names,
-                    result.attr_names,
-                    result.sql_attr_names,
+                    "  terms=%s attrs=%s", result.term_names, result.attr_names
                 )
-                if result.sql_attr_failed_terms:
-                    qualified = _qualified_name(futures[future])
-                    sql_attr_failures[qualified] = result.sql_attr_failed_terms
             if on_progress is not None:
                 on_progress(done, len(tables))
-
-    if sql_attr_failures:
-        logger.error(
-            "SQL attribute extraction failed for %d table(s): %s. These tables "
-            "already have Terms, so recompiling will not retry them.",
-            len(sql_attr_failures),
-            "; ".join(
-                f"{table} ({', '.join(terms)})"
-                for table, terms in sorted(sql_attr_failures.items())
-            ),
-        )
 
     if is_cancelled():
         logger.info(

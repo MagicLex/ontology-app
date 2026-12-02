@@ -8,8 +8,7 @@ One ``Vector`` node per object that has a vector, keyed by the object's id:
 
   id              the object's id in the graph (a Term, a Column, ...)
   collection      ``data_objects_layer`` (Table, Column) or ``semantic_layer``
-                  (Term, ColumnAttribute, SqlAttribute, CustomAnalysis,
-                  PqlAnalysis)
+                  (Term, ColumnAttribute, CustomAnalysis, Metric)
   label           the object's kind
   database_name   its database scope; absent for an unscoped object
   name, schema_name, term_name, table_id, table_name, source_column,

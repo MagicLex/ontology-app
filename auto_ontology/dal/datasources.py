@@ -5,9 +5,8 @@
 """Catalog reads and writes: databases, schemas, tables, columns.
 
 The functions at the bottom of the file reach the semantic tier: they read
-``Term``, ``ColumnAttribute`` and ``SqlAttribute`` nodes over ``REPRESENTS``,
-``HAS_ATTRIBUTE``, ``SEMANTIC_FK``, ``PROPERTY_OF`` and ``HAS_SQL``, which the
-semantic group writes.
+``Term`` and ``ColumnAttribute`` nodes over ``REPRESENTS``, ``HAS_ATTRIBUTE``,
+``SEMANTIC_FK`` and ``PROPERTY_OF``, which the semantic group writes.
 
 Two shapes recur and are easy to break:
 
@@ -31,7 +30,6 @@ from typing import Any
 
 from auto_ontology.dal.tags import TARGET_COLUMN, TARGET_TABLE, fetch_tags_map
 from auto_ontology.dal.users import resolve_accessible_catalog_ids
-from auto_ontology.semantic.constants import SQL_ATTR_SOURCE_BRIDGE
 from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph_transaction
 from auto_ontology.utils.sample_values import (
@@ -155,6 +153,26 @@ def fetch_databases(zone_ids: list[str] | None = None) -> list[dict[str, Any]]:
     ]
 
 
+def list_sources() -> list[dict[str, Any]]:
+    """Each schema an ``ontology.yaml`` source filled, as ``{database_name,
+    schema, tables, source}``: the feature store it is filed under, its name,
+    how many tables it holds and the decoded record of the entry that
+    selected it. By database, then schema."""
+    decode = graph_schema.node(graph_schema.SCHEMA).property("source").decode
+    rows = cypher.read(
+        "MATCH (d:Database)\n"
+        "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
+        "WHERE s.source IS NOT NULL\n"
+        "RETURN d.name AS database_name, s.name AS schema, s.source AS source,\n"
+        "  COUNT { (s)-[:CONTAINS]->(:Table) } AS tables\n"
+        "ORDER BY database_name, schema"
+    )
+    return [
+        {**row, "tables": int(row["tables"]), "source": decode(row["source"])}
+        for row in rows
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Schema
 # ---------------------------------------------------------------------------
@@ -258,29 +276,6 @@ _TABLE_ROW = (
 )
 
 
-def fetch_sorted_tables() -> list[dict[str, Any]]:
-    """Every table, busiest first: by the number of statements that read it,
-    then name, then id, which makes the order total."""
-    rows = cypher.read(
-        "MATCH (s:Schema)-[:CONTAINS]->(t:Table)\n"
-        "RETURN t.id AS id, t.name AS name, s.name AS schema_name,\n"
-        "  t.description AS description, t.pk AS pk,\n"
-        "  COUNT { (:Sql)-[:SQL]->(t) } AS query_count\n"
-        "ORDER BY query_count DESC, name, id"
-    )
-    return [
-        {
-            "id": r["id"],
-            "name": r["name"],
-            "schema_name": r["schema_name"],
-            "description": r["description"] or "",
-            "query_count": int(r["query_count"] or 0),
-            "pk": r["pk"] or [],
-        }
-        for r in rows
-    ]
-
-
 def fetch_table_by_id(table_id: str) -> dict[str, Any] | None:
     rows = cypher.read(
         "MATCH (t:Table {id: $table_id})\n"
@@ -305,32 +300,6 @@ def fetch_table_by_name(name: str) -> dict[str, Any] | None:
         name_lower=name.lower(),
     )
     return rows[0] if rows else None
-
-
-def fetch_join_neighbors(table_id: str) -> list[dict[str, Any]]:
-    """``{id, name, description}`` of the tables joined to this one, in either
-    direction, each once."""
-    return cypher.read(
-        "MATCH (t:Table {id: $table_id})\n"
-        "MATCH (t)-[:JOIN]-(other:Table)\n"
-        "RETURN DISTINCT other.id AS id, other.name AS name,\n"
-        "  other.description AS description",
-        table_id=table_id,
-    )
-
-
-def fetch_join_edges() -> list[dict[str, Any]]:
-    """Every table-to-table join with both tables' names and ids and its
-    ``join_columns``."""
-    rows = cypher.read(
-        "MATCH (source:Table)-[j:JOIN]->(target:Table)\n"
-        "RETURN source.name AS source_table, source.id AS source_table_id,\n"
-        "  target.name AS target_table, target.id AS target_table_id,\n"
-        "  j.join_columns AS join_columns"
-    )
-    for row in rows:
-        row["join_columns"] = graph_schema.decode_join_columns(row["join_columns"])
-    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -496,7 +465,8 @@ def store_column_distinct_ratios(table_id: str, ratios: dict[str, float]) -> Non
 
 
 def store_column_descriptions(table_id: str, descriptions: dict[str, str]) -> list[str]:
-    """Write generated descriptions onto columns that lack a real one.
+    """Write generated descriptions onto columns that lack a real one,
+    marked ``generated``, which a document's description replaces.
 
     A column lacks one when its description is not certified and is blank or
     merely repeats its name (case-insensitively). Returns the ids of the
@@ -529,7 +499,8 @@ def store_column_descriptions(table_id: str, descriptions: dict[str, str]) -> li
             "MATCH (c:Column {id: row.id})\n"
             + cypher.changing(
                 "c",
-                "SET c.description = row.description, c.description_certified = false",
+                "SET c.description = row.description, c.description_certified = false,"
+                " c.description_origin = 'generated'",
             ),
             rows,
         )
@@ -649,13 +620,19 @@ def patch_catalog_node(
     parent.
 
     ``sample_values`` given as a list is JSON-encoded as profiling writes it;
-    a list with no value clears the samples.
+    a list with no value clears the samples. A description written here is
+    a person's, which a document's does not replace (HWORKS-3942).
     """
     for label in _NODE_LABELS:
         model = graph_schema.node(label)
         values = {k: v for k, v in properties.items() if k in model.names and k != "id"}
         if isinstance(values.get("sample_values"), list):
             values["sample_values"] = dump_sample_values(values["sample_values"])
+        if "description" in values and label in (
+            graph_schema.TABLE,
+            graph_schema.COLUMN,
+        ):
+            values.update(description_origin=None, replaced_description=None)
         stored = _node_properties(label, node_id)
         if stored is None:
             continue
@@ -717,7 +694,7 @@ def fetch_tables_for_schema(
     database_name: str | None = None,
     zone_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Tables in a schema, by name, with column, SQL and Term counts and tags.
+    """Tables in a schema, by name, with column and Term counts and tags.
 
     ``description`` is the table's own, else that of a Term it represents.
     ``terms_count`` counts each Term once that the table represents or that
@@ -741,7 +718,6 @@ def fetch_tables_for_schema(
         "  t.description_certified AS description_certified,\n"
         "  t.owner_id AS owner_id,\n"
         "  COUNT { (t)-[:CONTAINS]->(:Column) } AS columns_count,\n"
-        "  COUNT { (:Sql)-[:SQL]->(t) } AS sql_count,\n"
         f"  {_TERM_DESCRIPTIONS} AS terms,\n"
         "  [(t)-[:CONTAINS]->(:Column)-[:HAS_ATTRIBUTE|SEMANTIC_FK]->"
         "(:ColumnAttribute)-[:PROPERTY_OF]->(m:Term) | m.id] AS attribute_terms\n"
@@ -881,7 +857,7 @@ def fetch_tables_by_ids(table_ids: list[str]) -> list[dict[str, Any]]:
     A table with no columns does not appear. A column's ``semantic_fk`` is the
     ``schema.table.column`` its semantic foreign key lands on, the first by
     those names when there are several, or ``None``. ``is_nullable`` ``None``
-    means the connector could not determine it.
+    means the source could not determine it.
 
     Returns ``[]`` rather than raising if the read fails: this decorates
     retrieval results. In a writing request the failed statement has still
@@ -1039,91 +1015,6 @@ def fetch_table_context(table_id: str) -> dict[str, Any]:
     return {"columns": columns, "fks": fks}
 
 
-def fetch_bridge_table_candidates(database_name: str) -> list[dict[str, Any]]:
-    """Pure-FK junction tables eligible for a bridge SqlAttribute, by name.
-
-    A table qualifies when it has at least two columns, **every** column
-    resolves to exactly one target column, none of its columns has a
-    ColumnAttribute, and no bridge SqlAttribute reads it yet. A column
-    resolves through its foreign keys, or, when it has none, through its
-    semantic foreign keys: to the columns that own the attribute it
-    references. Self-referential bridges count.
-
-    Each row is ``{table_id, table_name, schema_name, description, fk_pairs}``
-    with one ``{source_column, target_table, target_schema, target_column,
-    target_table_id}`` per column, in no particular order.
-    """
-    candidates = cypher.read(
-        "MATCH (d:Database {name: $database_name})\n"
-        "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
-        "MATCH (s)-[:CONTAINS]->(t:Table)\n"
-        "WHERE NOT EXISTS { (t)-[:CONTAINS]->(:Column)-[:HAS_ATTRIBUTE]->() }\n"
-        "  AND NOT EXISTS {\n"
-        "    MATCH (t)<-[:SQL]-(:Sql)<-[:HAS_SQL]-(a:SqlAttribute)\n"
-        "    WHERE a.source = $bridge\n"
-        "  }\n"
-        "  AND NOT EXISTS {\n"
-        "    MATCH (t)-[:CONTAINS]->(c:Column)\n"
-        "    WHERE NOT EXISTS { (c)-[:FOREIGN_KEY|SEMANTIC_FK]->() }\n"
-        "  }\n"
-        "RETURN t.id AS table_id, t.name AS table_name, s.name AS schema_name,\n"
-        "  t.description AS description\n"
-        "ORDER BY table_name, table_id",
-        database_name=database_name,
-        bridge=SQL_ATTR_SOURCE_BRIDGE,
-    )
-    if not candidates:
-        return []
-
-    columns = cypher.read_rows(
-        "UNWIND $rows AS table_id\n"
-        "MATCH (t:Table {id: table_id})\n"
-        "MATCH (t)-[:CONTAINS]->(c:Column)\n"
-        "RETURN t.id AS table_id, c.name AS source_column,\n"
-        "  [(c)-[:FOREIGN_KEY]->(o:Column)<-[:CONTAINS]-(ot:Table)"
-        "<-[:CONTAINS]-(os:Schema) | [os.name, ot.name, o.name, ot.id]]"
-        " AS fk_targets,\n"
-        "  [(c)-[:SEMANTIC_FK]->(a:ColumnAttribute) | a.id] AS referenced",
-        [candidate["table_id"] for candidate in candidates],
-    )
-    landing = _semantic_fk_targets(
-        attribute_id for row in columns for attribute_id in row["referenced"]
-    )
-
-    pairs: dict[str, list[dict[str, Any]]] = {}
-    unresolved: set[str] = set()
-    for row in columns:
-        # A real key wins over a semantic one, and a target counts once
-        # however many keys or attribute owners lead to it.
-        targets = {tuple(target) for target in row["fk_targets"]} or {
-            target
-            for attribute_id in row["referenced"]
-            for target in landing.get(attribute_id, ())
-        }
-        # Exactly one: a column resolving twice would hand the bridge a join
-        # to a table the junction does not connect.
-        if len(targets) != 1:
-            unresolved.add(row["table_id"])
-            continue
-        schema_name, table_name, column_name, target_table_id = next(iter(targets))
-        pairs.setdefault(row["table_id"], []).append(
-            {
-                "source_column": row["source_column"],
-                "target_table": table_name,
-                "target_schema": schema_name,
-                "target_column": column_name,
-                "target_table_id": target_table_id,
-            }
-        )
-
-    return [
-        {**candidate, "fk_pairs": pairs[candidate["table_id"]]}
-        for candidate in candidates
-        if candidate["table_id"] not in unresolved
-        and len(pairs.get(candidate["table_id"], [])) >= 2
-    ]
-
-
 def _tables_named(table_name: str, database_name: str | None) -> list[str]:
     """Ids of the tables with that name, compared without case, in one
     database when it is named; lowest id first."""
@@ -1237,30 +1128,3 @@ def find_table_key_columns(
     )
     unique_cols = list(dict.fromkeys(c[2].lower() for c in ordered if c[2]))
     return {"pk": pk_cols, "unique": unique_cols}
-
-
-def fetch_table_key_profile(table_id: str) -> dict[str, Any] | None:
-    """Declared key and profiled uniqueness of one catalog table, by id.
-
-    ``{"pk": [...], "columns": {name: (is_unique, distinct_ratio)}}``, names
-    lowercased, or ``None`` when no table has *table_id*. It keeps the columns
-    that are not unique: a ``distinct_ratio`` below 1.0 means profiling saw a
-    value repeat.
-    """
-    rows = cypher.read(
-        "MATCH (t:Table {id: $table_id})\n"
-        "RETURN t.pk AS pk,\n"
-        "  [(t)-[:CONTAINS]->(c:Column)"
-        " | [c.name, c.is_unique, c.distinct_ratio]] AS columns",
-        table_id=table_id,
-    )
-    if not rows:
-        return None
-    return {
-        "pk": [str(c).lower() for c in (rows[0]["pk"] or [])],
-        "columns": {
-            name.lower(): (is_unique, distinct_ratio)
-            for name, is_unique, distinct_ratio in rows[0]["columns"]
-            if name
-        },
-    }

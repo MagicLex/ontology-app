@@ -23,6 +23,7 @@ Fork branch `HWORKS-3744`, upstream `v1.3.0` and `main` merged.
 - **Entity resolution.** Columns that name entities are proposed and certified in the app; resolve writes every spelling and the entity it names to online feature groups, and chat finds an entity by any of its spellings.
 - **Provenance** on every node and relationship: source, reference, time, who, generation.
 - **Compile progress** on the Semantic Compilation settings page: the stage, the tables done and the time running.
+- **Dashboard.** Members who may chat keep answers that ran a semantic query as tiles of one shared dashboard, each its chart or table, refreshed by running the query again through the semantic layer with no model call, and opened to show the query, its SQL and the conversation it came from. A result is checked against what reads personal data whenever it is shown: a tile whose query reads a column tagged PII since it ran loses its result.
 
 ### Benchmarks
 

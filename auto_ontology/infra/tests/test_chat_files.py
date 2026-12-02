@@ -82,6 +82,7 @@ def test_a_message_is_one_file_named_by_its_time_and_its_id(
         "sql_response",
         "created_at",
         "sources",
+        "semantic_query",
     ]
     assert message["created_at"] == NOON and message["created_at"].tzinfo is UTC
     uuid.UUID(message["id"])
@@ -97,6 +98,7 @@ def test_a_message_is_one_file_named_by_its_time_and_its_id(
         "sql_response": None,
         "created_at": "2026-11-30T12:00:00+00:00",
         "sources": sources,
+        "semantic_query": None,
     }
     assert list(files.messages(CONVERSATION)) == [message]
 

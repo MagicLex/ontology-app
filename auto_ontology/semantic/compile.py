@@ -13,7 +13,6 @@ from collections.abc import Callable
 
 from auto_ontology.dal.terms import fetch_fallback_term_names_for_database
 from auto_ontology.semantic.attribute_descriptions import describe_column_attributes
-from auto_ontology.semantic.bridge_tables import build_bridge_tables_sql_attributes
 from auto_ontology.semantic.cancellation import is_cancelled
 from auto_ontology.semantic.domain import DomainSummary, load_domain_summary
 from auto_ontology.semantic.semantic_fk import resolve_semantic_fks
@@ -143,8 +142,7 @@ def _run_semantic_compilation(
         _report_fallback_terms(database_name)
         logger.info(
             "Semantic compilation cancelled (database=%r) — skipping the term "
-            "family, FK, unmatched-FK, SqlAttribute, bridge-table and "
-            "attribute-description stages; "
+            "family, FK, unmatched-FK and attribute-description stages; "
             "%d table(s) "
             "compiled in %.1fs",
             database_name,
@@ -156,12 +154,6 @@ def _run_semantic_compilation(
         return count
 
     try:
-        logger.info("=" * 60)
-        logger.info("Resolving term families…")
-        logger.info("=" * 60)
-        family_count = resolve_term_families(database_name)
-        logger.info("Term families found: %d", family_count)
-
         _bring_vectors_up_to_date(database_name)
 
         logger.info("=" * 60)
@@ -170,6 +162,16 @@ def _run_semantic_compilation(
         fk_count = resolve_semantic_fks(database_name)
         logger.info("Semantic FK edges created: %d", fk_count)
 
+        # After the semantic foreign keys, which are its join evidence with
+        # the declared ones (plan D39); the families the keys were inferred
+        # with are the previous pass's.
+        logger.info("=" * 60)
+        logger.info("Resolving term families…")
+        logger.info("=" * 60)
+        family_count = resolve_term_families(database_name)
+        logger.info("Term families found: %d", family_count)
+        _bring_vectors_up_to_date(database_name)
+
         logger.info("=" * 60)
         logger.info("Attaching unmatched FK columns…")
         logger.info("=" * 60)
@@ -177,22 +179,6 @@ def _run_semantic_compilation(
             database_name, domain_summary=summary
         )
         logger.info("Unmatched FK columns attached: %d", unmatched_count)
-
-        from auto_ontology.semantic.sql_attribute_suggester import (
-            suggest_sql_attributes,
-        )
-
-        logger.info("=" * 60)
-        logger.info("Suggesting SqlAttributes from query history…")
-        logger.info("=" * 60)
-        attr_count = suggest_sql_attributes(database_name)
-        logger.info("New SqlAttribute nodes written: %d", attr_count)
-
-        logger.info("=" * 60)
-        logger.info("Building bridge tables sql attributes")
-        logger.info("=" * 60)
-        bridge_table_count = build_bridge_tables_sql_attributes(database_name)
-        logger.info("Bridge tables built: %d", bridge_table_count)
 
         logger.info("=" * 60)
         logger.info("Describing ColumnAttributes…")
@@ -204,10 +190,7 @@ def _run_semantic_compilation(
         # Read the database at the end of the complete Term-producing sequence.
         _report_fallback_terms(database_name)
 
-    # One line carrying every stage's result. Until now the last thing a
-    # completed compilation logged was the bridge-table count, which is a stage
-    # result and not a verdict — there was no way to tell a finished run from one
-    # that died after the bridge-table stage. Every stage above propagates its
+    # One line carrying every stage's result. Every stage above propagates its
     # exceptions, so reaching this means every stage completed -- but only a
     # pass with no failed table is a success.
     verdict = (
@@ -221,7 +204,6 @@ def _run_semantic_compilation(
         "Semantic calculation finished %s (database=%r) — "
         "%d table(s), %d term family(ies), %d semantic FK edge(s), "
         "%d unmatched FK column(s) attached, "
-        "%d SqlAttribute(s), %d bridge table(s), "
         "%d ColumnAttribute(s) described in %.1fs",
         verdict,
         database_name,
@@ -229,8 +211,6 @@ def _run_semantic_compilation(
         family_count,
         fk_count,
         unmatched_count,
-        attr_count,
-        bridge_table_count,
         described_count,
         time.monotonic() - started,
     )

@@ -17,8 +17,10 @@ import type {
 } from 'sigma/rendering';
 
 import { ExplorationLayer } from '@/enums/exploration';
+import { subscribeTheme } from '@/lib/theme';
 import type { ExplorationGraph } from '@/types/exploration';
-import { NODE_TYPE_ACCENT_COLOR } from './nodeTypeColors';
+import { TermSource, termSource } from '../documentViews';
+import { readCanvasPalette, type CanvasPalette } from './canvasPalette';
 import type { NodeType } from './nodeTypeColors';
 
 export type HoveredNode = {
@@ -27,20 +29,15 @@ export type HoveredNode = {
 	y: number;
 };
 
-// A node's border reuses its own icon accent color (rather than a single
-// neutral outline for every kind) so the ring reads as "this node's own
-// color, just more saturated" instead of a generic UI chrome line — the same
-// pastel-fill/vivid-accent pairing this file uses throughout.
-// `NODE_TYPE_ACCENT_COLOR` lives in `nodeTypeColors.ts` (rather than here)
-// so `ExplorationView.tsx`'s own "Viewing: ..." legend can color its
-// per-kind swatches with these exact same values too, without a
-// value-level import of this file — see that module's own doc comment.
-const NODE_TYPE_BORDER_COLOR = NODE_TYPE_ACCENT_COLOR;
+// A node's border is its type's own colour, the fill a tint of it (`canvasPalette.ts`).
 
 // A fixed screen-pixel width (via the border program's `mode: 'pixels'`
 // below) rather than a fraction of the node's radius, so the ring reads the
 // same crisp thickness on a small Column node and a large hub Table alike.
 const NODE_BORDER_WIDTH = 2;
+// The inner ring marking a Term a document made; on every other node it has
+// the disc's own color, so it does not show.
+const SOURCE_MARKER_WIDTH = 3;
 
 // A single, unfilled ring read off each node's own `borderColor` attribute.
 // With no `fill: true` entry, `@sigma/node-border`'s shader leaves
@@ -50,6 +47,10 @@ const NODE_BORDER_WIDTH = 2;
 const NodeBorderProgram = createNodeBorderProgram({
 	borders: [
 		{ size: { value: NODE_BORDER_WIDTH, mode: 'pixels' }, color: { attribute: 'borderColor' } },
+		{
+			size: { value: SOURCE_MARKER_WIDTH, mode: 'pixels' },
+			color: { attribute: 'markerColor' },
+		},
 	],
 });
 
@@ -97,268 +98,6 @@ class NoopNodeProgram {
 	}
 }
 
-// The canvas is plain WebGL/Canvas2D, not DOM, so it can't pick up Tailwind's
-// `dark:` variants — node/label colors have to be swapped by hand based on
-// the OS-level color scheme instead. Light values are pale tints of each
-// type's own `NODE_TYPE_ACCENT_COLOR` hue (the same pastel-fill/vivid-accent
-// node styling used throughout, with evenly spread hues — see that module's
-// own doc comment); dark values are muted
-// tints of the same hues (rather than that same near-white pastel) so nodes
-// read as colored shapes instead of glowing white blobs against a black
-// canvas.
-const NODE_TYPE_COLOR_LIGHT: Record<NodeType, string> = {
-	term: '#daf5c7',
-	table: '#fae3c2',
-	schema: '#f7c5e6',
-	column: '#e1caf2',
-	columnAttribute: '#caf2d4',
-	sqlAttribute: '#c7cef5',
-	sql: '#f8c3c3',
-	customAnalysis: '#c5f3f7',
-};
-const NODE_TYPE_COLOR_DARK: Record<NodeType, string> = {
-	term: '#293a1d',
-	table: '#3e2e19',
-	schema: '#3b1c31',
-	column: '#2d2037',
-	columnAttribute: '#203725',
-	sqlAttribute: '#1d223a',
-	sql: '#3c1a1a',
-	customAnalysis: '#1c383b',
-};
-const LABEL_COLOR_LIGHT = '#3f3f46';
-const LABEL_COLOR_DARK = '#e4e4e7';
-
-// Matches the `bg-zinc-50`/`dark:bg-zinc-950` canvas backdrop set by
-// `ExplorationData.tsx`, so dimmed nodes below can be pre-mixed toward it.
-const CANVAS_BACKGROUND_LIGHT = '#fafafa';
-const CANVAS_BACKGROUND_DARK = '#09090b';
-
-// Matches the light/dark surface colors used by HoverNodeCard and other
-// panels (`bg-white` / `dark:bg-zinc-900`), so Sigma's own hover label
-// background reads as an intentional themed surface instead of the
-// library's hardcoded white pill (which swallowed the light label text
-// used in dark mode above).
-const HOVER_LABEL_BACKGROUND_LIGHT = '#ffffff';
-const HOVER_LABEL_BACKGROUND_DARK = '#18181b';
-
-const prefersDarkMode = () =>
-	typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
-
-const EDGE_BRAND_COLOR = '#1eb182';
-
-const hexToRgb = (hex: string) => {
-	const value = hex.replace('#', '');
-	return [
-		parseInt(value.substring(0, 2), 16),
-		parseInt(value.substring(2, 4), 16),
-		parseInt(value.substring(4, 6), 16),
-	] as const;
-};
-
-/** Converts a `#rrggbb` color into an `rgba(...)` string at the given alpha. */
-const withAlpha = (hex: string, alpha: number) => {
-	const [r, g, b] = hexToRgb(hex);
-	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-};
-
-// Sigma's own node programs read a plain (non-`rgba`) hex `color` attribute,
-// so a dimmed node needs its own pre-mixed hex color rather than a
-// translucent `rgba(...)` layered over whatever's behind it — the approach
-// that works fine for edges below, which really are drawn as translucent
-// strokes over one another. Pre-mixing toward the canvas background as a
-// *flat, fully-opaque* color instead means dimmed nodes end up looking like
-// an honest faded copy of the active ones rather than blending toward white.
-const mixTowardColor = (hex: string, target: string, opacity: number) => {
-	const [r1, g1, b1] = hexToRgb(hex);
-	const [r2, g2, b2] = hexToRgb(target);
-	const mix = (a: number, b: number) =>
-		Math.round(a * opacity + b * (1 - opacity))
-			.toString(16)
-			.padStart(2, '0');
-	return `#${mix(r1, r2)}${mix(g1, g2)}${mix(b1, b2)}`;
-};
-
-// How much of the original color survives in a dimmed node — applied
-// uniformly to both the disc and its border (see
-// `NODE_TYPE_BORDER_COLOR_DIMMED_LIGHT`/`_DARK` below) so a dimmed node
-// reads as the exact same node, just faded. Kept low so active/connected
-// nodes (drawn at full color) stand out clearly against the dimmed ones
-// rather than reading as a similar, only-slightly-lighter hue.
-const NODE_DIMMED_OPACITY = 0.22;
-
-const NODE_TYPE_COLOR_DIMMED_LIGHT: Record<NodeType, string> = {
-	term: mixTowardColor(NODE_TYPE_COLOR_LIGHT.term, CANVAS_BACKGROUND_LIGHT, NODE_DIMMED_OPACITY),
-	table: mixTowardColor(
-		NODE_TYPE_COLOR_LIGHT.table,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	schema: mixTowardColor(
-		NODE_TYPE_COLOR_LIGHT.schema,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	column: mixTowardColor(
-		NODE_TYPE_COLOR_LIGHT.column,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	columnAttribute: mixTowardColor(
-		NODE_TYPE_COLOR_LIGHT.columnAttribute,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	sqlAttribute: mixTowardColor(
-		NODE_TYPE_COLOR_LIGHT.sqlAttribute,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	sql: mixTowardColor(NODE_TYPE_COLOR_LIGHT.sql, CANVAS_BACKGROUND_LIGHT, NODE_DIMMED_OPACITY),
-	customAnalysis: mixTowardColor(
-		NODE_TYPE_COLOR_LIGHT.customAnalysis,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-};
-const NODE_TYPE_COLOR_DIMMED_DARK: Record<NodeType, string> = {
-	term: mixTowardColor(NODE_TYPE_COLOR_DARK.term, CANVAS_BACKGROUND_DARK, NODE_DIMMED_OPACITY),
-	table: mixTowardColor(NODE_TYPE_COLOR_DARK.table, CANVAS_BACKGROUND_DARK, NODE_DIMMED_OPACITY),
-	schema: mixTowardColor(
-		NODE_TYPE_COLOR_DARK.schema,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	column: mixTowardColor(
-		NODE_TYPE_COLOR_DARK.column,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	columnAttribute: mixTowardColor(
-		NODE_TYPE_COLOR_DARK.columnAttribute,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	sqlAttribute: mixTowardColor(
-		NODE_TYPE_COLOR_DARK.sqlAttribute,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	sql: mixTowardColor(NODE_TYPE_COLOR_DARK.sql, CANVAS_BACKGROUND_DARK, NODE_DIMMED_OPACITY),
-	customAnalysis: mixTowardColor(
-		NODE_TYPE_COLOR_DARK.customAnalysis,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-};
-
-// Faded the same way as `NODE_TYPE_COLOR_DIMMED_LIGHT`/`_DARK` above so a
-// dimmed node's ring fades in step with its disc.
-const NODE_TYPE_BORDER_COLOR_DIMMED_LIGHT: Record<NodeType, string> = {
-	term: mixTowardColor(NODE_TYPE_BORDER_COLOR.term, CANVAS_BACKGROUND_LIGHT, NODE_DIMMED_OPACITY),
-	table: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.table,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	schema: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.schema,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	column: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.column,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	columnAttribute: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.columnAttribute,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	sqlAttribute: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.sqlAttribute,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-	sql: mixTowardColor(NODE_TYPE_BORDER_COLOR.sql, CANVAS_BACKGROUND_LIGHT, NODE_DIMMED_OPACITY),
-	customAnalysis: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.customAnalysis,
-		CANVAS_BACKGROUND_LIGHT,
-		NODE_DIMMED_OPACITY,
-	),
-};
-const NODE_TYPE_BORDER_COLOR_DIMMED_DARK: Record<NodeType, string> = {
-	term: mixTowardColor(NODE_TYPE_BORDER_COLOR.term, CANVAS_BACKGROUND_DARK, NODE_DIMMED_OPACITY),
-	table: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.table,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	schema: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.schema,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	column: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.column,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	columnAttribute: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.columnAttribute,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	sqlAttribute: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.sqlAttribute,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-	sql: mixTowardColor(NODE_TYPE_BORDER_COLOR.sql, CANVAS_BACKGROUND_DARK, NODE_DIMMED_OPACITY),
-	customAnalysis: mixTowardColor(
-		NODE_TYPE_BORDER_COLOR.customAnalysis,
-		CANVAS_BACKGROUND_DARK,
-		NODE_DIMMED_OPACITY,
-	),
-};
-
-// A translucent edge that reads fine against a near-black dark canvas turns
-// almost invisible against a near-white light one at the same alpha (green
-// desaturated toward gray blends into `bg-zinc-50`) — so each theme gets its
-// own alpha rather than sharing one. Edges are thin strokes rather than
-// filled shapes, so (unlike nodes above) letting them fade via real alpha
-// reads fine.
-//
-// Every edge — active/connected/hovered or not, and on both the Terms and
-// Tables layers, since they share this same code — uses this *one* alpha,
-// with only line thickness (see `edgeReducer` below) signalling emphasis.
-// A separate, darker/near-opaque alpha for connected/hovered edges used to
-// make the brand green look like two different shades of green depending
-// on state; keeping a single alpha avoids that "some edges are darker
-// green than others" inconsistency.
-const EDGE_ALPHA_LIGHT = 0.85;
-const EDGE_ALPHA_DARK = 0.7;
-
-// Dimmed edges (unrelated to the active node) used real alpha too, but at a
-// low enough value that the brand green desaturated almost entirely into
-// the light-mode canvas background — some edges read green, others read
-// plain white depending on what happened to be layered underneath. Mixing
-// toward the canvas background as a flat, opaque color (same trick used for
-// dimmed nodes above) guarantees every edge keeps a visibly green tint.
-const EDGE_DIMMED_OPACITY_LIGHT = 0.6;
-const EDGE_DIMMED_OPACITY_DARK = 0.5;
-
-const getEdgeColors = (isDark: boolean) => {
-	const alpha = isDark ? EDGE_ALPHA_DARK : EDGE_ALPHA_LIGHT;
-	const canvasBackground = isDark ? CANVAS_BACKGROUND_DARK : CANVAS_BACKGROUND_LIGHT;
-	const dimmedOpacity = isDark ? EDGE_DIMMED_OPACITY_DARK : EDGE_DIMMED_OPACITY_LIGHT;
-	return {
-		base: withAlpha(EDGE_BRAND_COLOR, alpha),
-		dimmed: mixTowardColor(EDGE_BRAND_COLOR, canvasBackground, dimmedOpacity),
-	};
-};
-
 // How much closer than the "whole graph" fit the camera starts by default —
 // applied once, right after the initial fit/center, so the first thing a
 // user sees is already legibly zoomed in rather than the entire (often
@@ -377,18 +116,15 @@ const getNodeRadius = (relationshipCount: number) => {
 	return 20;
 };
 
-// Schema/column/columnAttribute/sqlAttribute/sql/customAnalysis nodes have
-// no `relationshipCount` of their own (they're structural/leaf, not
-// analytical), so they get one fixed size each instead of scaling like
-// tables/terms do — small enough that a table's whole column list (or a
-// term's whole attribute list) doesn't dominate the canvas once expanded.
+// Schema/column/columnAttribute nodes have no `relationshipCount` of their
+// own (they're structural/leaf, not analytical), so they get one fixed size
+// each instead of scaling like tables/terms do: small enough that a table's
+// whole column list (or a term's whole attribute list) doesn't dominate the
+// canvas once expanded.
 const NODE_TYPE_FIXED_SIZE: Partial<Record<NodeType, number>> = {
 	schema: 26,
 	column: 14,
 	columnAttribute: 14,
-	sqlAttribute: 14,
-	sql: 14,
-	customAnalysis: 14,
 };
 
 const getNodeSize = (kind: NodeType, relationshipCount: number) =>
@@ -405,6 +141,11 @@ type GraphNodeAttributes = {
 	kind: NodeType;
 	/** Read by `NodeBorderProgram` (see `NodeCircleBorderProgram` above). */
 	borderColor: string;
+	markerColor: string;
+	/** A Term in the organisation's glossary, which the marker ring shows. */
+	glossary: boolean;
+	/** Rejected by a person, which only an owner is shown: drawn faded. */
+	rejected?: boolean;
 };
 
 /** Attributes stored on every Sigma/graphology edge for the Exploration graph. */
@@ -412,20 +153,31 @@ type GraphEdgeAttributes = {
 	color: string;
 	size: number;
 	/**
-	 * `relationship` edges come from the base graph payload (shared SQL/FK
-	 * between tables, or shared-table between terms) and are clickable —
+	 * `relationship` edges come from the base graph payload (a foreign key
+	 * between tables, or a shared table between terms) and are clickable:
 	 * selecting one shows the real hop chain behind it (see
 	 * `ExplorationView`'s `highlightedPath`) rather than naming the
 	 * relationship type(s) on the edge itself. `structural` edges are added
 	 * by `addExpansion` (table→schema, table→column, table→term) and are
-	 * click-inert.
+	 * click-inert. `statement` edges are what documents state between two
+	 * nodes, labelled and opened on click; `cites` edges (a node to a
+	 * document stating it) are click-inert and drawn only on request.
 	 */
-	kind: 'relationship' | 'structural';
+	kind: 'relationship' | 'structural' | 'statement' | 'cites';
+	label?: string;
+	type?: 'arrow';
+	rejected?: boolean;
 };
 
 /** A d3-force particle mirroring one graphology node, kept in sync by ID. */
 type SimNode = SimulationNodeDatum & { id: string; size: number };
-type SimLink = SimulationLinkDatum<SimNode>;
+/** `weak` for a `CITES`, which only loosely groups what a document states. */
+type SimLink = SimulationLinkDatum<SimNode> & { weak?: boolean };
+
+// A `CITES` edge pulls at a small fraction of a relationship's pull, so the
+// statements of a document gather loosely around it instead of packing in a
+// tight ring, and keep the place their relationships give them.
+const CITES_LINK_STRENGTH = 0.04;
 
 /**
  * One node to graft onto the live graph from `GraphController.addExpansion`.
@@ -434,7 +186,7 @@ type SimLink = SimulationLinkDatum<SimNode>;
  * in `ExplorationView.tsx`) grafts on the `table`/`term` nodes it links to
  * (some of which may already be permanent nodes on the base graph — see
  * `GraphController`'s own doc comment for how those are told apart) plus
- * its own `columnAttribute`/`sqlAttribute` nodes.
+ * its own `columnAttribute` nodes.
  */
 export type ExpansionNodeInput = {
 	id: string;
@@ -514,25 +266,32 @@ export type GraphController = {
 	removeExpansion: (originNodeId: string) => string[] | null;
 };
 
+const markerColor = (glossary: boolean, fill: string, palette: CanvasPalette) =>
+	glossary ? palette.documentMarker : fill;
+
 const buildGraphologyGraph = (
 	graph: ExplorationGraph,
-	nodeTypeColor: Record<NodeType, string>,
-	edgeColor: string,
+	palette: CanvasPalette,
 	containerAspectRatio: number,
 ) => {
 	const graphology = new UndirectedGraph<GraphNodeAttributes, GraphEdgeAttributes>();
 
 	graph.nodes.forEach((node) => {
-		const kind: NodeType = node.layer === ExplorationLayer.Data ? 'table' : 'term';
+		const kind: NodeType = node.layer === ExplorationLayer.Data ? 'table' : node.nodeType;
+		const glossary = termSource(node) === TermSource.Glossary;
 		graphology.addNode(node.id, {
 			x: 0,
 			y: 0,
 			size: getNodeSize(kind, node.relationshipCount),
 			label: node.layer === ExplorationLayer.Data ? node.name.toUpperCase() : node.name,
-			color: nodeTypeColor[kind],
+			color: palette.nodeFill[kind],
 			type: 'circle',
 			kind,
-			borderColor: NODE_TYPE_BORDER_COLOR[kind],
+			borderColor: palette.nodeBorder[kind],
+			markerColor: markerColor(glossary, palette.nodeFill[kind], palette),
+			glossary,
+			rejected:
+				node.layer === ExplorationLayer.Semantic && node.statement?.state === 'rejected',
 		});
 	});
 
@@ -540,16 +299,26 @@ const buildGraphologyGraph = (
 		if (!graphology.hasNode(link.source) || !graphology.hasNode(link.target)) return;
 		if (link.source === link.target || graphology.hasEdge(link.source, link.target)) return;
 		// A Data-layer (Table↔Table) edge used to open its own `LinkPathCard`
-		// with the SQL query/foreign key behind it — no longer wanted, so
+		// with the foreign key behind it. That is no longer wanted, so
 		// these are drawn as plain `structural` edges instead: click-inert,
 		// so hover keeps the canvas `grab` cursor rather than `pointer` (see
 		// `syncCanvasCursor`). A Semantic-layer (Term↔Term) edge still
 		// opens its own `connection` card, so it keeps the `relationship` kind.
 		const isDataLayerEdge = graphology.getNodeAttribute(link.source, 'kind') === 'table';
+		let kind: GraphEdgeAttributes['kind'] = isDataLayerEdge ? 'structural' : 'relationship';
+		if (link.cites) kind = 'cites';
+		else if (link.statements?.length) kind = 'statement';
 		graphology.addEdgeWithKey(`${link.source}:${link.target}`, link.source, link.target, {
-			color: edgeColor,
-			size: 1.5,
-			kind: isDataLayerEdge ? 'structural' : 'relationship',
+			color: palette.edge,
+			size: kind === 'cites' ? 1 : 1.5,
+			kind,
+			...(kind === 'statement'
+				? {
+						label: link.label,
+						type: 'arrow' as const,
+						rejected: link.statements?.every((stated) => stated.state === 'rejected'),
+					}
+				: {}),
 		});
 	});
 
@@ -586,6 +355,12 @@ const buildGraphologyGraph = (
  * behind it instead. Takes precedence over `activeNodeId`'s own dimming
  * while set.
  */
+/** What the legend's filters hide: nodes by id, and the `CITES` edges unless shown. */
+export type GraphVisibility = {
+	hiddenNodeIds: ReadonlySet<string>;
+	showCites: boolean;
+};
+
 export type HighlightedPath = {
 	nodeIds: string[];
 	/** Edge keys in the same `${source}:${target}` form used everywhere else. */
@@ -596,6 +371,8 @@ type GraphCanvasProps = {
 	graph: ExplorationGraph;
 	activeNodeId: string | null;
 	highlightedPath: HighlightedPath | null;
+	/** Absent on a graph without filters: everything is drawn but `CITES` edges. */
+	visibility?: GraphVisibility | null;
 	/** Clicking empty canvas — deselects whatever node/edge is active. */
 	onSelectNode: (nodeId: string | null) => void;
 	onSelectEdge: (edgeId: string) => void;
@@ -618,6 +395,7 @@ export const GraphCanvas = ({
 	graph,
 	activeNodeId,
 	highlightedPath,
+	visibility = null,
 	onSelectNode,
 	onSelectEdge,
 	onClickNode,
@@ -645,6 +423,12 @@ export const GraphCanvas = ({
 		rendererRef.current?.refresh();
 	}, [activeNodeId]);
 
+	const visibilityRef = useRef<GraphVisibility | null>(visibility);
+	useEffect(() => {
+		visibilityRef.current = visibility;
+		rendererRef.current?.refresh();
+	}, [visibility]);
+
 	useEffect(() => {
 		highlightedPathRef.current =
 			highlightedPath == null
@@ -659,17 +443,11 @@ export const GraphCanvas = ({
 	useEffect(() => {
 		if (containerRef.current == null) return undefined;
 
-		let isDark = prefersDarkMode();
-		let edgeColors = getEdgeColors(isDark);
+		let palette = readCanvasPalette();
 		const containerRect = containerRef.current.getBoundingClientRect();
 		const containerAspectRatio =
 			containerRect.height > 0 ? containerRect.width / containerRect.height : 1;
-		const graphology = buildGraphologyGraph(
-			graph,
-			isDark ? NODE_TYPE_COLOR_DARK : NODE_TYPE_COLOR_LIGHT,
-			edgeColors.base,
-			containerAspectRatio,
-		);
+		const graphology = buildGraphologyGraph(graph, palette, containerAspectRatio);
 		// Permanent nodes from the base graph payload — an expansion (see
 		// `addExpansion` below) can graft an edge onto one of these (e.g. a
 		// Term expanding onto a Table already drawn from `graph.nodes`), but
@@ -693,10 +471,8 @@ export const GraphCanvas = ({
 			context.shadowOffsetX = 0;
 			context.shadowOffsetY = 0;
 			context.shadowBlur = 8;
-			context.shadowColor = '#000';
-			context.strokeStyle = isDark
-				? HOVER_LABEL_BACKGROUND_DARK
-				: HOVER_LABEL_BACKGROUND_LIGHT;
+			context.shadowColor = palette.shadow;
+			context.strokeStyle = palette.hoverRing;
 			context.lineWidth = 2;
 			context.beginPath();
 			context.arc(data.x, data.y, data.size, 0, Math.PI * 2);
@@ -740,9 +516,9 @@ export const GraphCanvas = ({
 
 			context.lineJoin = 'round';
 			context.lineWidth = 3;
-			context.strokeStyle = isDark ? '#000000' : '#ffffff';
+			context.strokeStyle = palette.labelHalo;
 			context.strokeText(label, data.x, data.y);
-			context.fillStyle = isDark ? LABEL_COLOR_DARK : LABEL_COLOR_LIGHT;
+			context.fillStyle = palette.label;
 			context.fillText(label, data.x, data.y);
 		};
 
@@ -757,7 +533,7 @@ export const GraphCanvas = ({
 		const nodeReducer = (
 			node: string,
 			data: GraphNodeAttributes,
-		): Partial<NodeDisplayData> & Pick<GraphNodeAttributes, 'borderColor'> => {
+		): Partial<NodeDisplayData> & Pick<GraphNodeAttributes, 'borderColor' | 'markerColor'> => {
 			const currentActiveNodeId = activeNodeIdRef.current;
 			const isActive = currentActiveNodeId === node;
 			const isHovered = hoveredNodeIdRef.current === node;
@@ -783,21 +559,22 @@ export const GraphCanvas = ({
 						!isActive &&
 						!graphology.areNeighbors(currentActiveNodeId, node);
 
-			const nodeTypeColorDimmed = isDark
-				? NODE_TYPE_COLOR_DIMMED_DARK
-				: NODE_TYPE_COLOR_DIMMED_LIGHT;
-			const nodeTypeBorderColorDimmed = isDark
-				? NODE_TYPE_BORDER_COLOR_DIMMED_DARK
-				: NODE_TYPE_BORDER_COLOR_DIMMED_LIGHT;
-
+			const faded = isDimmed || data.rejected === true;
+			const color = faded ? palette.nodeFillDimmed[data.kind] : palette.nodeFill[data.kind];
 			return {
 				...data,
-				color: isDimmed ? nodeTypeColorDimmed[data.kind] : data.color,
-				borderColor: isDimmed
-					? nodeTypeBorderColorDimmed[data.kind]
-					: NODE_TYPE_BORDER_COLOR[data.kind],
+				color,
+				borderColor: faded
+					? palette.nodeBorderDimmed[data.kind]
+					: palette.nodeBorder[data.kind],
+				markerColor: data.glossary
+					? faded
+						? palette.documentMarkerDimmed
+						: palette.documentMarker
+					: color,
 				zIndex: isActive || isHovered ? 1 : 0,
 				highlighted: isActive || isHovered,
+				hidden: visibilityRef.current?.hiddenNodeIds.has(node) ?? false,
 			};
 		};
 
@@ -826,9 +603,17 @@ export const GraphCanvas = ({
 			if (isHovered) size = isStructural ? 2.5 : 3.5;
 			else if (isConnected) size = isStructural ? 1.5 : 2.5;
 
-			const color = isDimmed ? edgeColors.dimmed : edgeColors.base;
+			const isCites = data.kind === 'cites';
+			const shown = visibilityRef.current;
+			const [source, target] = graphology.extremities(edge);
+			const hidden =
+				(isCites && !(shown?.showCites ?? false)) ||
+				(shown?.hiddenNodeIds.has(source) ?? false) ||
+				(shown?.hiddenNodeIds.has(target) ?? false);
+			let color = isDimmed || data.rejected ? palette.edgeDimmed : palette.edge;
+			if (isCites) color = palette.edgeCites;
 
-			return { ...data, color, size };
+			return { ...data, color, size, hidden };
 		};
 
 		const renderer = new Sigma<GraphNodeAttributes, GraphEdgeAttributes>(
@@ -852,7 +637,7 @@ export const GraphCanvas = ({
 				allowInvalidContainer: true,
 				enableEdgeEvents: true,
 				zIndex: true,
-				labelColor: { color: isDark ? LABEL_COLOR_DARK : LABEL_COLOR_LIGHT },
+				labelColor: { color: palette.label },
 				// Sigma normally shows only as many labels per screen area as fit
 				// without overlapping (its density-based label grid), which at the
 				// default density hides most node captions until zoomed in close.
@@ -861,6 +646,10 @@ export const GraphCanvas = ({
 				// selected, so this is what actually makes "all titles visible by
 				// default" happen.
 				labelDensity: 100,
+				// Only edges a document states carry a label (see `buildGraphologyGraph`).
+				renderEdgeLabels: true,
+				edgeLabelSize: 11,
+				edgeLabelColor: { color: palette.edgeLabel },
 				defaultDrawNodeHover: drawNodeHover,
 				defaultDrawNodeLabel: drawNodeLabel,
 				// Sigma's own program classes are typed generically over the
@@ -919,9 +708,12 @@ export const GraphCanvas = ({
 			simNodesById.set(node, simNode);
 			return simNode;
 		});
-		let simLinks: SimLink[] = graphology.mapEdges((_edge, _attributes, source, target) => ({
+		const simLinkEndpointId = (endpoint: SimLink['source'] | SimLink['target']): string =>
+			typeof endpoint === 'string' ? endpoint : (endpoint as SimNode).id;
+		let simLinks: SimLink[] = graphology.mapEdges((_edge, attributes, source, target) => ({
 			source,
 			target,
+			weak: attributes.kind === 'cites',
 		}));
 
 		// Kept as its own binding (rather than looked up via `simulation.force('link')`
@@ -929,7 +721,20 @@ export const GraphCanvas = ({
 		// without an `as` cast back to `ForceLink`.
 		const linkForce = forceLink<SimNode, SimLink>(simLinks)
 			.id((node) => node.id)
-			.distance(220);
+			.distance(220)
+			// d3-force's own default for every other link: weaker on a hub.
+			.strength((link) =>
+				link.weak
+					? CITES_LINK_STRENGTH
+					: 1 /
+						Math.max(
+							1,
+							Math.min(
+								graphology.degree(simLinkEndpointId(link.source)),
+								graphology.degree(simLinkEndpointId(link.target)),
+							),
+						),
+			);
 
 		// Bookkeeping for `addExpansion`/`removeExpansion`: how many *live*
 		// expanded tables currently depend on a given expansion node (a Schema
@@ -946,8 +751,6 @@ export const GraphCanvas = ({
 		const edgeRefCount = new Map<string, number>();
 		const expansionsByOrigin = new Map<string, { nodeIds: string[]; edgeKeys: string[] }>();
 		const structuralEdgeKey = (source: string, target: string) => `${source}:${target}`;
-		const simLinkEndpointId = (endpoint: SimLink['source'] | SimLink['target']): string =>
-			typeof endpoint === 'string' ? endpoint : (endpoint as SimNode).id;
 
 		// Whether the `'end'` handler below (physics naturally settling) is
 		// allowed to re-freeze `customBBox`. Only ever armed right before a
@@ -1105,7 +908,9 @@ export const GraphCanvas = ({
 			if (
 				hoveredEdgeIdRef.current != null &&
 				graphology.hasEdge(hoveredEdgeIdRef.current) &&
-				graphology.getEdgeAttribute(hoveredEdgeIdRef.current, 'kind') === 'relationship'
+				['relationship', 'statement'].includes(
+					graphology.getEdgeAttribute(hoveredEdgeIdRef.current, 'kind'),
+				)
 			) {
 				setCanvasCursor('pointer');
 				return;
@@ -1274,7 +1079,6 @@ export const GraphCanvas = ({
 				: null;
 			const originX = origin?.x ?? 0;
 			const originY = origin?.y ?? 0;
-			const nodeTypeColor = isDark ? NODE_TYPE_COLOR_DARK : NODE_TYPE_COLOR_LIGHT;
 			const addedNodeIds: string[] = [];
 			const addedEdgeKeys: string[] = [];
 
@@ -1321,10 +1125,12 @@ export const GraphCanvas = ({
 					y,
 					size,
 					label: node.label,
-					color: nodeTypeColor[node.kind],
+					color: palette.nodeFill[node.kind],
 					type: 'circle',
 					kind: node.kind,
-					borderColor: NODE_TYPE_BORDER_COLOR[node.kind],
+					borderColor: palette.nodeBorder[node.kind],
+					markerColor: palette.nodeFill[node.kind],
+					glossary: false,
 				});
 				const simNode: SimNode = { id: node.id, size, x, y };
 				simNodesById.set(node.id, simNode);
@@ -1351,7 +1157,7 @@ export const GraphCanvas = ({
 				}
 				const edgeKey = structuralEdgeKey(edge.source, edge.target);
 				graphology.addEdgeWithKey(edgeKey, edge.source, edge.target, {
-					color: edgeColors.base,
+					color: palette.edge,
 					size: 1,
 					kind: 'structural',
 				});
@@ -1375,7 +1181,7 @@ export const GraphCanvas = ({
 			simulation.alphaDecay(DEFAULT_ALPHA_DECAY).alpha(0.5).restart();
 			renderer.refresh();
 			// Also frames every *pre-existing* neighbour of the origin (e.g. another
-			// Table already linked to it by a direct SQL/FOREIGN_KEY edge on the base
+			// Table already linked to it by a direct FOREIGN_KEY edge on the base
 			// graph) — not just the nodes/edges this specific expansion just grafted
 			// on. A Table's own expansion never re-states that already-drawn edge in
 			// `nodes`/`edges` above (it's already on the canvas), so without this, a
@@ -1496,7 +1302,8 @@ export const GraphCanvas = ({
 		const handleClickEdge = ({ edge }: { edge: string }) => {
 			// Structural edges (see `GraphEdgeAttributes.kind`) have no real
 			// hop chain of their own — they're already the raw structural link.
-			if (graphology.getEdgeAttribute(edge, 'kind') === 'structural') return;
+			const kind = graphology.getEdgeAttribute(edge, 'kind');
+			if (kind === 'structural' || kind === 'cites') return;
 			onSelectEdge(edge);
 		};
 		const handleEnterNode = ({ node, event }: { node: string; event: MouseCoords }) => {
@@ -1638,23 +1445,25 @@ export const GraphCanvas = ({
 			}
 		}, 1200);
 
-		// The OS color scheme can change without remounting this component
-		// (e.g. the system switching themes at sunset); react to it live
-		// instead of leaving stale light/dark colors until the next navigation.
-		const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
-		const handleColorSchemeChange = (event: MediaQueryListEvent) => {
-			isDark = event.matches;
-			edgeColors = getEdgeColors(isDark);
-			const nextNodeTypeColor = isDark ? NODE_TYPE_COLOR_DARK : NODE_TYPE_COLOR_LIGHT;
+		// The theme can change without remounting this component (in the user
+		// menu, or in Hopsworks around the app); the graph follows it at once.
+		const stopFollowingTheme = subscribeTheme(() => {
+			palette = readCanvasPalette();
 			graphology.forEachNode((node, attributes) => {
-				graphology.setNodeAttribute(node, 'color', nextNodeTypeColor[attributes.kind]);
+				graphology.mergeNodeAttributes(node, {
+					color: palette.nodeFill[attributes.kind],
+					borderColor: palette.nodeBorder[attributes.kind],
+					markerColor: markerColor(
+						attributes.glossary,
+						palette.nodeFill[attributes.kind],
+						palette,
+					),
+				});
 			});
-			renderer.setSetting('labelColor', {
-				color: isDark ? LABEL_COLOR_DARK : LABEL_COLOR_LIGHT,
-			});
+			renderer.setSetting('labelColor', { color: palette.label });
+			renderer.setSetting('edgeLabelColor', { color: palette.edgeLabel });
 			renderer.refresh();
-		};
-		colorSchemeQuery.addEventListener('change', handleColorSchemeChange);
+		});
 
 		const resizeObserver = new ResizeObserver((entries) => {
 			// ResizeObserver fires immediately on observe() and again during
@@ -1682,7 +1491,7 @@ export const GraphCanvas = ({
 		return () => {
 			window.clearTimeout(centerTimeout);
 			if (bboxAnimationFrame != null) cancelAnimationFrame(bboxAnimationFrame);
-			colorSchemeQuery.removeEventListener('change', handleColorSchemeChange);
+			stopFollowingTheme();
 			window.removeEventListener('blur', handleWindowBlur);
 			resizeObserver.disconnect();
 			onControllerChange(null);

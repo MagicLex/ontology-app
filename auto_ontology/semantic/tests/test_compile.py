@@ -37,13 +37,6 @@ def test_fallback_report_runs_after_unmatched_fk_can_create_a_term(
             "attach_unmatched_fk_columns",
             side_effect=attach_unmatched,
         ),
-        patch(
-            "auto_ontology.semantic.sql_attribute_suggester.suggest_sql_attributes",
-            return_value=0,
-        ),
-        patch.object(
-            semantic_compile, "build_bridge_tables_sql_attributes", return_value=0
-        ),
         patch.object(semantic_compile, "describe_column_attributes", return_value=0),
         patch.object(
             semantic_compile,

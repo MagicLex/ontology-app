@@ -25,7 +25,7 @@ def main() -> None:
     parser.add_argument(
         "--database-name",
         required=True,
-        help="Database name — must match the SQL connector and tabular ingest.",
+        help="Database name, as the catalog files it.",
     )
     parser.add_argument(
         "--log-level",

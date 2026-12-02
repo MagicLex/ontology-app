@@ -18,14 +18,13 @@ export const isViewTableType = (tableType: string | null | undefined): boolean =
  * Raw `type` rather than the tab a hit is shown under: a view arrives as a
  * `Table` whose `table_type` says so and is labelled as one, which is why
  * `View` is deliberately absent. Databases and Schemas are containers a tag is
- * not applied to, and the two analysis kinds have no tag column at all.
+ * not applied to, and an analysis has no tag column at all.
  */
 const TAGGABLE_SEARCH_TYPES = new Set<SearchObjectType>([
 	SearchObjectType.Term,
 	SearchObjectType.Table,
 	SearchObjectType.Column,
 	SearchObjectType.Attribute,
-	SearchObjectType.SqlAttribute,
 ]);
 
 /**
@@ -52,9 +51,7 @@ export const searchObjectTypeFromHit = (
 export const SEARCH_TYPE_LABEL: Record<SearchObjectType, string> = {
 	[SearchObjectType.Term]: 'Term',
 	[SearchObjectType.Attribute]: 'Column Attribute',
-	[SearchObjectType.SqlAttribute]: 'SQL Attribute',
 	[SearchObjectType.Analysis]: 'Analysis',
-	[SearchObjectType.PqlAnalysis]: 'PQL Analysis',
 	[SearchObjectType.Db]: 'Database',
 	[SearchObjectType.Schema]: 'Schema',
 	[SearchObjectType.Table]: 'Table',
@@ -66,9 +63,7 @@ export const SEARCH_TYPE_LABEL: Record<SearchObjectType, string> = {
 export const SEARCH_TYPE_TAB_LABEL: Record<SearchObjectType, string> = {
 	[SearchObjectType.Term]: 'Terms',
 	[SearchObjectType.Attribute]: 'Column Attributes',
-	[SearchObjectType.SqlAttribute]: 'SQL Attributes',
 	[SearchObjectType.Analysis]: 'Analyses',
-	[SearchObjectType.PqlAnalysis]: 'PQL Analyses',
 	[SearchObjectType.Db]: 'Databases',
 	[SearchObjectType.Schema]: 'Schemas',
 	[SearchObjectType.Table]: 'Tables',
@@ -80,9 +75,7 @@ export const SEARCH_TYPE_TAB_LABEL: Record<SearchObjectType, string> = {
 export const SEARCH_TYPE_ICON: Record<SearchObjectType, IconName> = {
 	[SearchObjectType.Term]: IconName.Terms,
 	[SearchObjectType.Attribute]: IconName.Key,
-	[SearchObjectType.SqlAttribute]: IconName.CodeBracket,
 	[SearchObjectType.Analysis]: IconName.ChartBar,
-	[SearchObjectType.PqlAnalysis]: IconName.ChartLine,
 	[SearchObjectType.Db]: IconName.Database,
 	[SearchObjectType.Schema]: IconName.Schema,
 	[SearchObjectType.Table]: IconName.Table,
@@ -94,9 +87,7 @@ export const SEARCH_TYPE_ICON: Record<SearchObjectType, IconName> = {
 export const SEARCH_TYPE_TAB_ORDER: SearchObjectType[] = [
 	SearchObjectType.Term,
 	SearchObjectType.Attribute,
-	SearchObjectType.SqlAttribute,
 	SearchObjectType.Analysis,
-	SearchObjectType.PqlAnalysis,
 	SearchObjectType.Db,
 	SearchObjectType.Schema,
 	SearchObjectType.Table,

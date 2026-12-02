@@ -33,7 +33,6 @@ export const buildDataGraph = (graph: DataExplorationGraph): ExplorationGraph =>
 		schemaId: table.schema_id,
 		schemaName: table.schema_name,
 		columnsCount: table.columns_count,
-		sqlCount: table.sql_count ?? 0,
 		termsCount: table.terms_count ?? 0,
 	}));
 
@@ -41,14 +40,11 @@ export const buildDataGraph = (graph: DataExplorationGraph): ExplorationGraph =>
 	const links: ExplorationLink[] = graph.links
 		.filter(
 			(link) =>
-				tableIds.has(link.source) &&
-				tableIds.has(link.target) &&
-				(link.queries.length > 0 || link.via_foreign_key),
+				tableIds.has(link.source) && tableIds.has(link.target) && link.via_foreign_key,
 		)
 		.map((link) => ({
 			source: link.source,
 			target: link.target,
-			queries: link.queries,
 			viaForeignKey: link.via_foreign_key,
 			foreignKeys: (link.foreign_keys ?? []).map((fk) => ({
 				sourceColumn: fk.source_column,
@@ -72,7 +68,6 @@ type ActiveDataCardProps = {
 	onView: () => void;
 	onShowRelationships: () => void;
 	onShowColumns: () => void;
-	onShowQueries: () => void;
 	onShowTerms: () => void;
 };
 
@@ -83,12 +78,11 @@ export const ActiveDataCard = ({
 	onView,
 	onShowRelationships,
 	onShowColumns,
-	onShowQueries,
 	onShowTerms,
 }: ActiveDataCardProps) => (
-	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-		<header className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-700">
-			<p className="text-xs font-semibold text-body dark:text-zinc-300">
+	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
+		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
+			<p className="text-xs font-semibold text-foreground">
 				Showing info on this Data Object
 			</p>
 			<Button
@@ -106,7 +100,7 @@ export const ActiveDataCard = ({
 			<div className="flex items-start gap-2">
 				<Icon
 					name={catalogNodeInfo[node.nodeType].icon}
-					className="mt-0.5 h-5 w-5 shrink-0 text-[#3b82b6]"
+					className="mt-0.5 h-5 w-5 shrink-0 text-(--node-table)"
 				/>
 				<div className="min-w-0 flex-1 space-y-1">
 					<Text as="h2" text={node.name} variant={TextVariant.Heading} />
@@ -131,7 +125,7 @@ export const ActiveDataCard = ({
 				<PropertyRow label="ID" value={node.id} monospace />
 			</div>
 			<div className="grid grid-cols-2 gap-2">
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
+				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
 					Columns: {node.columnsCount}
 					<DetailLinkButton
 						count={node.columnsCount}
@@ -139,15 +133,7 @@ export const ActiveDataCard = ({
 						label="View Columns"
 					/>
 				</span>
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
-					SQL Queries: {node.sqlCount}
-					<DetailLinkButton
-						count={node.sqlCount}
-						onClick={onShowQueries}
-						label="View SQL queries"
-					/>
-				</span>
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
+				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
 					Terms: {node.termsCount}
 					<DetailLinkButton
 						count={node.termsCount}
@@ -155,7 +141,7 @@ export const ActiveDataCard = ({
 						label="View Terms"
 					/>
 				</span>
-				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs text-body dark:border-zinc-700 dark:text-zinc-300">
+				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
 					Related Tables: {node.relationshipCount}
 					<DetailLinkButton
 						count={node.relationshipCount}

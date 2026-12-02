@@ -10,6 +10,7 @@ Running and resetting start the ontology's compile and reset jobs.
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -88,6 +89,11 @@ def semantic_status() -> dict[str, Any]:
     ``finished_at`` once it ends. While ``running``, ``run`` can still be a
     finished pass: the previous one, until a starting job records its own,
     or the job's own once it has recorded its outcome and resolves entities.
+
+    ``configuration`` says how the app reads ``ontology.yaml`` (read now)
+    and ``system.yaml`` (as last read), which are replaced while it runs:
+    one it could not read as it is now has ``current`` false and the
+    ``error``, and the app goes on with the version it read last.
     """
     return {
         "calculated": semantic_layer_calculated(),
@@ -95,4 +101,16 @@ def semantic_status() -> dict[str, Any]:
         "last_success_at": get_last_successful_run(),
         "last_failure_at": get_last_failure_if_most_recent(),
         "run": get_latest_run(),
+        "configuration": _configuration(),
     }
+
+
+def _configuration() -> list[dict[str, Any]]:
+    from auto_ontology.hopsworks import config, system_record
+
+    try:
+        config.current()
+    except config.ConfigError:
+        logger.warning("The app has no ontology.yaml", exc_info=True)
+    states = [config.current_state(), system_record.current_state()]
+    return [asdict(state) for state in states if state is not None]

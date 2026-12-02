@@ -3,13 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Suggested custom analyses: the reads and writes on them, through the public
-surface on both stores. The RonDB columns and checks that hold them are in
-``test_custom_analyses_sql_only.py``."""
+surface on both stores."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 
 import pytest
 
@@ -20,14 +18,9 @@ from auto_ontology.dal.tests.builders import Ontology
 
 
 @pytest.fixture
-def database(ontology: Ontology) -> Iterator[str]:
-    """A database name of this test's own; its analyses are removed after it."""
-    name = f"db_{uuid.uuid4().hex[:8]}"
-    yield name
-    ids = {row["id"] for row in ca.list_suggestions(name)}
-    ids |= {row["id"] for row in ca.list_custom_analyses(search=name)}
-    for analysis_id in ids:
-        ca.delete_custom_analysis_node(analysis_id)
+def database(ontology: Ontology) -> str:
+    """A database name of this test's own."""
+    return f"db_{uuid.uuid4().hex[:8]}"
 
 
 def _embedded_texts(analysis_id: str) -> list[str]:
@@ -50,15 +43,6 @@ def _query(database: str, name: str = "revenue_by_country", **parts: object) -> 
         "model": "test-model",
         **parts,
     }
-
-
-def test_an_analysis_a_person_writes_is_theirs_and_certified(
-    ontology: Ontology, database: str
-) -> None:
-    ontology.custom_analysis(f"by hand {database}", description="x")
-
-    [row] = ca.list_custom_analyses(search=database)
-    assert (row["origin"], row["state"]) == ("person", "certified")
 
 
 def test_a_suggestion_is_stored_and_read_back(database: str) -> None:
@@ -96,13 +80,11 @@ def test_the_state_moves_and_filters_the_reads(database: str) -> None:
     }
 
 
-def test_only_a_suggestion_changes_state(ontology: Ontology, database: str) -> None:
-    person = ontology.custom_analysis(f"mine {database}")
-    assert ca.set_suggestion_state(person, "rejected") is None
+def test_only_a_suggestion_changes_state(database: str) -> None:
+    found = ca.insert_suggestion(f"Q {database}", None, _query(database))
     assert ca.set_suggestion_state(str(uuid.uuid4()), "rejected") is None
-    assert ca.get_suggestion(person) is None
     with pytest.raises(ValueError):
-        ca.set_suggestion_state(person, "maybe")
+        ca.set_suggestion_state(found["id"], "maybe")
 
 
 def test_the_analyses_list_shows_suggestions_but_not_rejected_ones(
@@ -115,7 +97,6 @@ def test_the_analyses_list_shows_suggestions_but_not_rejected_ones(
     listed = {row["id"]: row for row in ca.list_custom_analyses(search=database)}
 
     assert set(listed) == {kept["id"]}
-    assert listed[kept["id"]]["sql"] is None
     assert listed[kept["id"]]["origin"] == "suggested"
     assert listed[kept["id"]]["structured_query"]["name"] == "k"
     assert ca.count_custom_analyses(search=database) == 1

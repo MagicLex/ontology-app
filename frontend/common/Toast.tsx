@@ -16,20 +16,23 @@ type ToastProps = {
 	onClose: () => void;
 };
 
-// Mirror the Omnichat AlertInline visual language: round coloured icon,
-// optional bold title, message with capitalised first letter, and a close
-// button on the right — all inside a white card pinned to the bottom of
-// the viewport (matches `Snackbar` from omnichat's Alert/styled.tsx).
-
+// The Hopsworks toast: top right, tinted by its kind, a close button of its own.
 const iconColorClass: Record<ToastVariant, string> = {
-	[ToastVariant.Error]: 'text-red-600 dark:text-red-400',
-	[ToastVariant.Success]: 'text-emerald-600 dark:text-emerald-400',
-	[ToastVariant.Info]: 'text-sky-600 dark:text-sky-400',
-	[ToastVariant.Loading]: 'text-accent',
+	[ToastVariant.Error]: 'text-quartz-label-red',
+	[ToastVariant.Success]: 'text-quartz-label-green',
+	[ToastVariant.Info]: 'text-quartz-label-blue',
+	[ToastVariant.Loading]: 'text-primary',
+};
+
+const surfaceClass: Record<ToastVariant, string> = {
+	[ToastVariant.Error]: 'border-quartz-label-red bg-quartz-label-red-shade2',
+	[ToastVariant.Success]: 'border-quartz-label-green bg-quartz-label-green-shade2',
+	[ToastVariant.Info]: 'border-quartz-label-blue bg-quartz-label-blue-shade2',
+	[ToastVariant.Loading]: 'border-border bg-popover',
 };
 
 const VariantIcon = ({ variant }: { variant: ToastVariant }) => {
-	const className = `h-5 w-5 shrink-0 ${iconColorClass[variant]}`;
+	const className = `size-4 shrink-0 ${iconColorClass[variant]}`;
 	const stroke = {
 		viewBox: '0 0 24 24',
 		fill: 'none',
@@ -95,39 +98,43 @@ export const Toast = ({
 		<div
 			role="status"
 			aria-live="polite"
-			className="pointer-events-none fixed inset-x-0 bottom-[3%] z-[100] flex justify-center px-4"
+			className="pointer-events-none fixed top-4 right-4 left-4 z-[100] flex justify-end"
 		>
-			<div className="pointer-events-auto flex max-w-md items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 shadow-lg dark:border-zinc-700 dark:bg-zinc-800">
-				<VariantIcon variant={variant} />
-				{resolvedTitle ? (
-					<span className="text-sm font-semibold text-heading dark:text-zinc-100">
-						{resolvedTitle}
-					</span>
-				) : null}
-				<span className="text-sm text-heading dark:text-zinc-200">
-					{capitalizeFirst(message)}
+			<div
+				className={`pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-lg border px-4 py-3 ${surfaceClass[variant]}`}
+			>
+				<span className="mt-0.5">
+					<VariantIcon variant={variant} />
 				</span>
-				<Button
-					theme={ButtonTheme.IconNeutral}
-					size={Size.SMALL}
-					iconOnly
-					type="button"
-					onClick={onClose}
-					aria-label="Dismiss notification"
-				>
-					<svg
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth={2}
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						className="h-4 w-4"
+				<span className="flex min-w-0 flex-1 flex-col gap-0.5 text-sm text-foreground">
+					{resolvedTitle ? <span className="font-medium">{resolvedTitle}</span> : null}
+					{message !== '' && (
+						<span className="wrap-anywhere">{capitalizeFirst(message)}</span>
+					)}
+				</span>
+				<span className="-my-1 -mr-2">
+					<Button
+						theme={ButtonTheme.IconNeutral}
+						size={Size.SMALL}
+						iconOnly
+						type="button"
+						onClick={onClose}
+						aria-label="Dismiss notification"
 					>
-						<line x1="18" y1="6" x2="6" y2="18" />
-						<line x1="6" y1="6" x2="18" y2="18" />
-					</svg>
-				</Button>
+						<svg
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							strokeWidth={2}
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							className="h-4 w-4"
+						>
+							<line x1="18" y1="6" x2="6" y2="18" />
+							<line x1="6" y1="6" x2="18" y2="18" />
+						</svg>
+					</Button>
+				</span>
 			</div>
 		</div>,
 		document.body,

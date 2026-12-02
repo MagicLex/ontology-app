@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.
+// All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { termsApi } from '@/api/terms';
+import type { TermMetrics } from '@/types/terms';
+import { TermMetricsSection } from './TermMetricsSection';
+
+const METRICS: TermMetrics = {
+	metrics: [
+		{
+			id: 'm-1',
+			name: 'order_total',
+			label: 'Order total',
+			description: 'Sum of order amounts.',
+			type: 'simple',
+			origin: 'generated',
+		},
+		{
+			id: 'm-2',
+			name: 'refund_rate',
+			label: null,
+			description: null,
+			type: 'ratio',
+			origin: 'drafted',
+		},
+	],
+	dimensions: [
+		{
+			column_id: 'c-1',
+			column_name: 'status',
+			table_id: 't-1',
+			table_name: 'orders',
+			dimension: 'order__status',
+		},
+	],
+};
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
+
+describe('TermMetricsSection', () => {
+	it("lists the term's metrics and dimensions, read-only", async () => {
+		const getMetrics = vi.spyOn(termsApi, 'getMetrics').mockResolvedValue({ data: METRICS });
+		render(<TermMetricsSection termId="term-1" />);
+
+		const metrics = await screen.findByRole('list', { name: 'Metrics' });
+		expect(getMetrics).toHaveBeenCalledWith('term-1');
+		const [labelled, unlabelled] = within(metrics).getAllByRole('listitem');
+		expect(labelled.textContent).toContain('Order total');
+		expect(within(labelled).getByText('order_total').className).toContain('font-mono');
+		expect(labelled.textContent).toContain('simple');
+		expect(labelled.textContent).toContain('generated');
+		expect(labelled.textContent).toContain('Sum of order amounts.');
+		// Without a label the name is the title, shown once.
+		expect(within(unlabelled).getAllByText('refund_rate')).toHaveLength(1);
+		expect(unlabelled.textContent).toContain('ratio');
+		expect(unlabelled.textContent).toContain('drafted');
+
+		const dimensions = screen.getByRole('list', { name: 'Dimensions' });
+		expect(dimensions.textContent).toContain('order__status');
+		expect(dimensions.textContent).toContain('column status of table orders');
+		expect(screen.getByText('Metrics (2)')).toBeTruthy();
+		expect(screen.getByText('Dimensions (1)')).toBeTruthy();
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
+	it('says when nothing reads the term, and shows a refusal', async () => {
+		vi.spyOn(termsApi, 'getMetrics').mockResolvedValue({
+			data: { metrics: [], dimensions: [] },
+		});
+		render(<TermMetricsSection termId="term-1" />);
+
+		expect(await screen.findByText("No metric reads this Term's tables.")).toBeTruthy();
+		expect(screen.getByText("No column of this Term's tables is a dimension.")).toBeTruthy();
+
+		cleanup();
+		vi.spyOn(termsApi, 'getMetrics').mockResolvedValue({
+			error: true,
+			message: 'The semantic layer could not be read',
+		} as Awaited<ReturnType<typeof termsApi.getMetrics>>);
+		render(<TermMetricsSection termId="term-2" />);
+
+		expect((await screen.findByRole('alert')).textContent).toBe(
+			'The semantic layer could not be read',
+		);
+	});
+});

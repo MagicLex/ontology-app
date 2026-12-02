@@ -2,16 +2,18 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Long-lived prewarmed agent subprocess + a single-slot warm pool.
+"""Long-lived prewarmed chat subprocess + a single-slot warm pool.
 
-The agent pipeline is sync Python that spends most of its time inside
-C-level calls (psycopg, httpx, embedding clients). We can't interrupt
-those from another Python thread, so cancellation has to go through the
-OS via process kill — same constraint as before.
+A question is answered by the semantic chat
+(:mod:`auto_ontology.retrieval.semantic_chat`), sync Python that spends most
+of its time in HTTP calls to the models and the semantic gateway. We can't
+interrupt those from another Python thread, so cancellation has to go
+through the OS via process kill; the subprocess also keeps a question's
+model calls apart from the app.
 
 What's new vs. spawn-per-request: we keep **one** subprocess alive
-between requests. It imports the agent and builds the
-retriever/connector singletons once, then loops on an input queue:
+between requests. It imports the chat and builds the retriever singletons
+once, then loops on an input queue:
 ``("ask", question)`` → stream agent events on the output queue → idle
 again. The cold-start cost is paid at server boot and at each cancel
 (when we kill+respawn), not per request.
@@ -38,7 +40,8 @@ finishes on the generation it started on.
 
 A worker holds no vectors: its searches go to the app's over a local socket
 (:mod:`auto_ontology.vectors.remote`), and their hits are checked against the
-generation the worker reads.
+generation the worker reads. Nor, with ``embedding.mode: cpu``, an embedding
+model: it embeds with the app's, over the same socket.
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ from typing import TYPE_CHECKING, Any, Generator
 from auto_ontology.store.errors import ServiceStoppedError
 
 if TYPE_CHECKING:
+    from auto_ontology.hopsworks.config import OntologyConfig
     from auto_ontology.store.history import Head
     from auto_ontology.store.serving import GraphService
     from auto_ontology.vectors.remote import Address
@@ -78,9 +82,8 @@ _TAG_ERROR = "error"
 _MSG_ASK = "ask"
 
 #: The event carrying what the worker knows of the answer's sources, read in
-#: its own generation: the first phase's fields of the record and
-#: ``connections``, the data source each database is read through. The
-#: router keeps it for the sources record and streams it to nobody.
+#: its own generation: the first phase's fields of the record. The router
+#: keeps it for the sources record and streams it to nobody.
 SOURCES_EVENT = "worker_sources"
 
 # How often events() polls the outbound queue. Doubles as the heartbeat
@@ -107,7 +110,7 @@ def _refusals_since() -> Callable[[], None]:
     """A check that raises :class:`~auto_ontology.store.context.GraphContextError`
     when the graph refused a call since this was called, in any thread of the
     process, so that a refusal the code which met it turned into an empty
-    result (no acronyms, no connectors) never becomes an answer."""
+    result (no acronyms, no anchors) never becomes an answer."""
     from auto_ontology.store import context
 
     before = context.refusals()
@@ -129,12 +132,14 @@ def _refusals_since() -> Callable[[], None]:
 @contextmanager
 def _graph_of(pinned: Pinned | None) -> Iterator[None]:
     """Bind the generation ``pinned`` names for the block, opened read-only by
-    this process on a reader thread of its own, with the app's vectors.
-    Without ``pinned`` nothing is bound, and the worker's first read of the
-    graph is refused. Raises what opening the directory raises."""
+    this process on a reader thread of its own, with the app's vectors, and
+    embed with the app's model in cpu mode. Without ``pinned`` nothing is
+    bound, and the worker's first read of the graph is refused. Raises what
+    opening the directory raises."""
     if pinned is None:
         yield
         return
+    from auto_ontology.hopsworks import embedding_cpu
     from auto_ontology.store import context
     from auto_ontology.vectors.remote import RemoteVectors
 
@@ -142,25 +147,47 @@ def _graph_of(pinned: Pinned | None) -> Iterator[None]:
     # of threads, one per core, that stays after the open.
     os.environ.setdefault("RELATE_LOAD_THREADS", "1")
     vectors = None if pinned.vectors is None else RemoteVectors(pinned.vectors)
+    embedding_cpu.install(vectors)
     try:
         with context.reading_snapshot(Path(pinned.path), vectors=vectors):
             yield
     finally:
+        embedding_cpu.install(None)
         if vectors is not None:
             vectors.close()
+
+
+def app_config() -> OntologyConfig | None:
+    """The app's configuration as ``ontology.yaml`` holds it now, or the last
+    version that parsed, for a worker it spawns; ``None`` in a process
+    without one, whose workers read the file themselves."""
+    from auto_ontology.hopsworks.config import ConfigError, current
+
+    try:
+        return current()
+    except ConfigError:
+        return None
 
 
 def _worker_loop(
     in_q: "mp.Queue[tuple[str, Any]]",
     out_q: "mp.Queue[tuple[str, Any]]",
     pinned: Pinned | None = None,
+    config: OntologyConfig | None = None,
 ) -> None:
     """Subprocess entry: import once, then process ``ask`` messages forever.
 
     Every graph read of the process, at init and for every question, reads
     ``pinned``; a call the graph refused fails the init or
     the question it happened in, even where the code that met it carried on.
+    ``config`` is the app's (:func:`app_config`), which the worker uses
+    rather than read ``ontology.yaml`` through its pod's mount, where a file
+    replaced since the pod read it is cut to its old size.
     """
+    if config is not None:
+        from auto_ontology.hopsworks.config import install
+
+        install(config)
 
     # `multiprocessing` with the `spawn` start method does NOT inherit the
     # parent's logging configuration — the child runs straight into this
@@ -189,20 +216,16 @@ def _serve(
     try:
         open_graph()
         refused = _refusals_since()
-        from auto_ontology.retrieval.text_to_sql.main import (
-            stream_agent_response,
-        )
-        from auto_ontology.retrieval.text_to_sql.follow_up import resolve_follow_up
+        from auto_ontology.retrieval import semantic_chat
+        from auto_ontology.retrieval.semantic_chat.acronyms import select
+        from auto_ontology.retrieval.semantic_chat.plan import instructions
+        from auto_ontology.retrieval.semantic_chat.follow_up import resolve_follow_up
 
-        from auto_ontology.connectors import get_connectors
         from auto_ontology.utils.llm_invoke import (
             get_llm_client,
             get_non_reasoning_llm_client,
         )
-        from auto_ontology.utils import (
-            get_data_objects_retriever,
-            get_semantic_objects_retriever,
-        )
+        from auto_ontology.utils import get_semantic_objects_retriever
         from auto_ontology.server.chat.settings_dal import (
             fetch_acronyms,
             fetch_custom_prompts,
@@ -210,13 +233,19 @@ def _serve(
         from auto_ontology.server.chat.entity_phase import (
             configured as configured_entity_phase,
         )
-        from auto_ontology.server.chat.sources import data_sources_by_database
+
+        from auto_ontology.dal.metrics import semantic_mirror_state
 
         # Eagerly build the heavyweights so they're hot before the first ask.
-        data_retriever = get_data_objects_retriever()
-        semantic_retriever = get_semantic_objects_retriever()
-        connectors = get_connectors()
+        get_semantic_objects_retriever()
+        chat = semantic_chat.configured()
         entity_phase = configured_entity_phase()
+        # Read once now, so a worker started without its graph fails here
+        # rather than answering its first question without it.
+        logger.info(
+            "Chat worker reads the mirror of build %s",
+            semantic_mirror_state()["build_id"],
+        )
         try:
             follow_up_llm = get_non_reasoning_llm_client(max_tokens=1024)
         except Exception:
@@ -255,27 +284,14 @@ def _serve(
 
         (
             question,
-            prediction,
-            target_db,
             conversation_history,
             evidence,
             read_personal,
+            user_id,
+            conversation_id,
         ) = payload
         try:
             refused = _refusals_since()
-            # Connections are resolved once at worker init. If that
-            # lookup came back empty — the store not yet reachable when this
-            # subprocess booted, or the first connection created afterwards —
-            # the snapshot would stay empty for the life of the process and
-            # every question would fail with "missing required 'connectors'"
-            # until the pod restarted. Re-resolve lazily so the worker heals
-            # itself; get_connectors() caches a non-empty result and only
-            # retries while there is nothing to cache, so this costs nothing
-            # on the normal path.
-            #
-            if not connectors:
-                connectors = get_connectors()
-
             is_follow_up, processing_question = resolve_follow_up(
                 question=question,
                 history=conversation_history,
@@ -286,47 +302,27 @@ def _serve(
                 is_follow_up,
                 processing_question,
             )
-            custom_prompts = fetch_custom_prompts()
+            organization = instructions(
+                fetch_custom_prompts(), select(processing_question, fetch_acronyms())
+            )
+            # The system has one semantic project, so a name is looked up
+            # across all of its feature groups.
             resolved = entity_phase.run(
-                processing_question,
-                read_personal=read_personal,
-                database=target_db
-                or (
-                    getattr(connectors[0], "database_name", None)
-                    if len(connectors) == 1
-                    else None
-                ),
+                processing_question, read_personal=read_personal, database=None
             )
-            connections = data_sources_by_database()
             refused()
-            out_q.put(
-                (
-                    _TAG_EVENT,
-                    {
-                        "type": SOURCES_EVENT,
-                        **resolved.record(),
-                        "connections": connections,
-                    },
-                )
+            out_q.put((_TAG_EVENT, {"type": SOURCES_EVENT, **resolved.record()}))
+            asked = semantic_chat.Question(
+                question=question,
+                processing_question=processing_question,
+                evidence=evidence or "",
+                anchors=resolved.anchors,
+                instructions=organization,
+                asker=user_id,
+                conversation_id=conversation_id,
             )
-
-            agent_payload = {
-                "question": question,
-                "evidence": evidence or "",
-                "processing_question": processing_question,
-                "prediction": prediction,
-                "data_retriever": data_retriever,
-                "semantic_retriever": semantic_retriever,
-                "connectors": connectors,
-                "acronyms": fetch_acronyms(),
-                "custom_prompts": custom_prompts,
-            }
-            if target_db:
-                agent_payload["target_db"] = target_db
-            if resolved.anchors:
-                agent_payload["value_anchors"] = resolved.anchors
             refused()
-            for event in stream_agent_response(agent_payload):
+            for event in chat.stream(asked):
                 refused()
                 out_q.put((_TAG_EVENT, event))
         except BaseException as exc:  # noqa: BLE001 — surface to parent
@@ -394,7 +390,7 @@ class PrewarmedWorker:
         self._out_q: "mp.Queue[tuple[str, Any]]" = self._ctx.Queue()
         self._proc = self._ctx.Process(
             target=_worker_loop,
-            args=(self._in_q, self._out_q, pinned),
+            args=(self._in_q, self._out_q, pinned, app_config()),
             daemon=True,
         )
         self._proc.start()
@@ -410,21 +406,20 @@ class PrewarmedWorker:
     def submit(
         self,
         question: str,
-        prediction: bool | None = None,
-        target_db: str | None = None,
-        conversation_history: list[dict[str, str | None]] | None = None,
+        conversation_history: list[dict[str, Any]] | None = None,
         evidence: str | None = None,
         read_personal: bool = False,
+        user_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> None:
-        """Ask *question*, optionally forcing the prediction/SQL branch.
+        """Ask *question*.
 
-        *prediction* mirrors the API parameter: True or False skips the
-        classification step, None classifies as usual.
-        *target_db* scopes the run to one connected database when set.
         *evidence* is optional authoritative evidence kept separate from
         the question. *read_personal* is whether the asking member may read
         the values of columns tagged ``PII``, which the names in the
-        question are then also resolved against.
+        question are then also resolved against. *user_id* and
+        *conversation_id* are who asked where, which a drafted metric
+        records.
 
         A worker whose startup failed has no child reading the input pipe, so
         nothing is queued. ``events()`` then reports the startup error.
@@ -436,11 +431,11 @@ class PrewarmedWorker:
                 _MSG_ASK,
                 (
                     question,
-                    prediction,
-                    target_db,
                     conversation_history or [],
                     evidence,
                     read_personal,
+                    user_id,
+                    conversation_id,
                 ),
             )
         )

@@ -390,17 +390,17 @@ export function DataWorkspaceView() {
 	if (loadError) {
 		return (
 			<div className="mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center px-4 py-16 text-center">
-				<div className="rounded-2xl border border-red-200/80 bg-white/90 px-8 py-10 shadow-xl shadow-red-100/50 dark:border-red-900/50 dark:bg-zinc-950/80 dark:shadow-none">
+				<div className="rounded-lg border border-destructive/30 bg-card px-8 py-10 shadow-xl dark:shadow-none">
 					<div
-						className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-red-100 text-2xl dark:bg-red-950/80"
+						className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-lg bg-destructive/15 text-2xl"
 						aria-hidden
 					>
 						⚠
 					</div>
-					<h2 className="text-lg font-semibold tracking-tight text-red-800 dark:text-red-300">
+					<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
 						Couldn&apos;t load databases
 					</h2>
-					<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-red-100 bg-red-50/80 p-3 text-left text-xs text-red-900/80 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-200">
+					<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 						{loadError}
 					</pre>
 				</div>
@@ -411,7 +411,7 @@ export function DataWorkspaceView() {
 	if (loading && databases.length === 0) {
 		return (
 			<div className="flex h-full flex-1" role="status" aria-label="Loading databases">
-				<aside className="w-72 border-r border-zinc-200 p-4 dark:border-zinc-800">
+				<aside className="w-72 border-r border-border p-4">
 					<SkeletonBlock className="mb-5 h-6 w-24" />
 					<SkeletonRows rows={8} />
 				</aside>

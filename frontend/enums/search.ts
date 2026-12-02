@@ -6,9 +6,7 @@
 export enum SearchObjectType {
 	Term = 'Term',
 	Attribute = 'ColumnAttribute',
-	SqlAttribute = 'SqlAttribute',
 	Analysis = 'CustomAnalysis',
-	PqlAnalysis = 'PqlAnalysis',
 	Db = 'Database',
 	Schema = 'Schema',
 	Table = 'Table',

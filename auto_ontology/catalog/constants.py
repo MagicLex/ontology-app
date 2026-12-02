@@ -17,7 +17,6 @@ class Labels:
     SCHEMA = "Schema"
     TABLE = "Table"
     COLUMN = "Column"
-    SQL = "Sql"
     CUSTOM_ANALYSIS = "CustomAnalysis"
     #: One question/answer pair from a chat transcript. Singular because it is
     #: the label on a *row*, as TABLE is -- the row is a turn, not a whole
@@ -30,7 +29,6 @@ class Labels:
         SCHEMA,
         TABLE,
         COLUMN,
-        SQL,
     ]
 
 
@@ -53,16 +51,3 @@ class Edges:
 
     CONTAINS = "CONTAINS"
     FOREIGN_KEY = "FOREIGN_KEY"
-    JOIN = "JOIN"
-    UNION = "UNION"
-    SQL = "SQL"
-    HAS_SQL = "HAS_SQL"
-
-
-class Props:
-    """Edge and node property keys."""
-
-    JOIN = "join"
-    UNION = "union"
-    SQL_ID = "sql_id"
-    ANALYSIS_ID = "analysis_id"

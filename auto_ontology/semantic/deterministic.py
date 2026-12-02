@@ -15,6 +15,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from auto_ontology.dal.datasources import store_column_descriptions
+from auto_ontology.documents import language
 from auto_ontology.semantic.date_format import is_date_type
 from auto_ontology.semantic.models import ColumnAttributeSpec, ColumnDescriptionResult
 from auto_ontology.vectors import bound as bound_vectors
@@ -121,7 +122,7 @@ def _describe_column_batch(
         lines.append(line)
 
     return describe_columns(
-        _DESCRIPTION_SYSTEM,
+        _DESCRIPTION_SYSTEM + language.instruction("each description"),
         "Columns:\n" + "\n".join(lines),
         [c.get("name", "") for c in columns if c.get("name")],
     )

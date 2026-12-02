@@ -37,6 +37,4 @@ export enum SelectButtonTheme {
 	ListItemTwoLine = 'list-item-two-line',
 	/** Field showing the current selection and opening a dropdown when clicked. */
 	SelectField = 'select-field',
-	/** One option of a mode switcher sitting inside a shared container. */
-	Switcher = 'switcher',
 }

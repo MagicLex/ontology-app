@@ -32,25 +32,25 @@ export const SemanticCompilationStatusCard = ({
 	const tablesDone = run?.tables_done ?? 0;
 
 	return (
-		<div className="mb-3 rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
+		<div className="mb-3 rounded-lg border border-border px-4 py-3">
 			<div className="flex items-center justify-between">
 				<div className="flex flex-col">
-					<span className="text-sm font-medium text-heading dark:text-zinc-100">
+					<span className="text-sm font-medium text-foreground">
 						{running && 'Semantic compilation is running'}
 						{!running && failed && 'Semantic compilation failed'}
 						{!running && !failed && 'Semantic compilation is ready'}
 					</span>
 					{run ? (
 						<>
-							<span className="text-xs text-secondary first-letter:uppercase">
+							<span className="text-xs text-muted-foreground first-letter:uppercase">
 								{run.stage ?? 'starting'}
 							</span>
-							<span className="text-xs text-secondary">
+							<span className="text-xs text-muted-foreground">
 								{`Running for ${formatElapsed(now - Date.parse(run.started_at))}`}
 							</span>
 						</>
 					) : (
-						<span className="text-xs text-secondary">
+						<span className="text-xs text-muted-foreground">
 							{failed
 								? `Last attempt: ${formatDate(lastFailureAt as string, DATE_FORMAT)}`
 								: lastCompilation(lastSuccessAt)}
@@ -59,18 +59,18 @@ export const SemanticCompilationStatusCard = ({
 				</div>
 				{running ? (
 					<span title="Semantic Compilation Is Running">
-						<Spinner className="h-4 w-4 shrink-0 text-accent" />
+						<Spinner className="h-4 w-4 shrink-0 text-primary" />
 					</span>
 				) : failed ? (
 					<span
-						className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-600 dark:text-red-400"
+						className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-destructive/15 text-destructive-foreground"
 						title="Semantic Compilation Failed"
 					>
 						<Icon name={IconName.Close} className="h-3 w-3" />
 					</span>
 				) : (
 					<span
-						className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent"
+						className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
 						title="Semantic Compilation Is Ready"
 					>
 						<Icon name={IconName.Check} className="h-3 w-3" />

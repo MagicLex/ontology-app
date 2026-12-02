@@ -10,12 +10,12 @@ import { hasPermission } from './useMe';
 
 describe('hasPermission', () => {
 	it('grants an admin everything, whatever the list says', () => {
-		expect(hasPermission(ADMIN, Permission.ConversationDelete)).toBe(true);
+		expect(hasPermission(ADMIN, Permission.AnalysisManage)).toBe(true);
 	});
 
 	it('follows the permission list for other roles', () => {
 		expect(hasPermission(EDITOR, Permission.CatalogEdit)).toBe(true);
-		expect(hasPermission(EDITOR, Permission.ConversationDelete)).toBe(false);
+		expect(hasPermission({ ...EDITOR, permissions: [] }, Permission.CatalogEdit)).toBe(false);
 		expect(hasPermission(READER, Permission.ChatUse)).toBe(false);
 		expect(hasPermission(READER, Permission.CatalogEdit)).toBe(false);
 	});

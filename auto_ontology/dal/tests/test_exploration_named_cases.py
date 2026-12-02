@@ -4,9 +4,8 @@
 
 """What SQL gave the Exploration reads without being asked, held on relate.
 
-Each test names one guarantee: the degree invariant, what counts as a
-statement with text (MySQL's ``TRIM`` strips spaces only), the foreign key
-read either way, the all-or-nothing zone rule, the order a page and a
+Each test names one guarantee: the degree invariant, the foreign key read
+either way, the all-or-nothing zone rule, the order a page and a
 truncation keep, and the rules this port states where the SQL took one row of
 several with no order. They run in a job's binding on a new store of their
 own. Exploration owns no label, so the nodes are other groups', made here as
@@ -56,8 +55,6 @@ def _other(label: str, **props: object) -> str:
             "term_name": "",
             "table_id": "",
         },
-        "SqlAttribute": {"certified": False, "pii_processed": False},
-        "CustomAnalysis": {"origin": "person", "state": "certified"},
         "Zone": {"enabled": True},
     }.get(label, {})
     with provenance.source(provenance.Source.MODEL, "exploration-test"):
@@ -108,12 +105,6 @@ class World:
     def foreign_key(self, source: str, target: str) -> None:
         _link(self.ids[source], "FOREIGN_KEY", self.ids[target])
 
-    def statement(self, text: str, *reads: str) -> str:
-        sql_id = _node("Sql", sql_full_query=text)
-        for name in reads:
-            _link(sql_id, "SQL", self.ids[name])
-        return sql_id
-
     def term(self, name: str, *represented_by: str, source: str = "semantic") -> str:
         term_id = _other("Term", name=name, source=source)
         self.ids[name] = term_id
@@ -143,23 +134,19 @@ def world(job: Writer) -> World:
 
 @pytest.fixture
 def graph(world: World) -> World:
-    """Four tables wired so every edge mechanism is there at once:
-    ``orders``-``customers`` by a foreign key and a statement, ``items`` to
-    ``orders`` by a foreign key the other way, ``orders``-``audit`` by a
-    statement, a self-referential key on ``orders``, and a statement of
-    spaces between ``orders`` and ``items``."""
+    """Four tables wired so every edge shape is there at once:
+    ``orders``-``customers`` by a foreign key each way, ``items`` and
+    ``audit`` to ``orders`` by a foreign key the other way, and a
+    self-referential key on ``orders``."""
     world.table("orders", "id", "customer_id", "parent_id")
-    world.table("customers", "id")
+    world.table("customers", "id", "last_order_id")
     world.table("items", "id", "order_id")
-    world.table("audit", "id")
+    world.table("audit", "id", "order_id")
     world.foreign_key("orders.customer_id", "customers.id")
+    world.foreign_key("customers.last_order_id", "orders.id")
     world.foreign_key("items.order_id", "orders.id")
+    world.foreign_key("audit.order_id", "orders.id")
     world.foreign_key("orders.parent_id", "orders.id")
-    world.ids["sql 1"] = world.statement(
-        "SELECT 1 -- orders+customers", "orders", "customers"
-    )
-    world.ids["sql 2"] = world.statement("SELECT 2 -- orders+audit", "orders", "audit")
-    world.statement("     ", "orders", "items")
     return world
 
 
@@ -214,54 +201,17 @@ def test_a_related_page_carries_each_neighbours_own_degree(graph: World) -> None
     assert page["nodes"][0]["schema_id"] == graph["public"]
 
 
-# ---------------------------------------------------------------------------
-# Statements with text
-# ---------------------------------------------------------------------------
-
-
-def test_spaces_make_no_edge_and_a_newline_does_as_trim_said(world: World) -> None:
-    world.table("alpha")
-    world.table("beta")
-    world.table("gamma")
-    world.statement("   ", "alpha", "beta")
-    world.statement(" \n ", "beta", "gamma")
-
-    edges = e.fetch_data_exploration_edges()
-    assert [(edge["source"], edge["target"]) for edge in edges] == [
-        tuple(sorted((world["beta"], world["gamma"])))
-    ]
-    assert edges[0]["queries"] == [" \n "]
-    assert e.fetch_exploration_related_nodes(world["alpha"], "data")["total"] == 0
-    assert e.fetch_exploration_related_nodes(world["gamma"], "data")["total"] == 1
-
-
-def test_a_table_lists_a_space_only_statement_and_not_an_empty_one(
-    world: World,
-) -> None:
-    world.table("orders")
-    world.table("audit")
-    spaces = world.statement("   ", "orders", "audit")
-    world.statement("", "orders")
-
-    details = e.fetch_table_exploration_details(world["orders"])
-    assert details["queries"] == [{"id": spaces, "sql": "   "}]
-    assert e.fetch_data_exploration_edges() == []
-
-
-def test_a_pair_connected_both_ways_is_one_edge_with_both_types(graph: World) -> None:
+def test_a_pair_connected_both_ways_is_one_edge(graph: World) -> None:
     edges = {
         (edge["source"], edge["target"]): edge
         for edge in e.fetch_data_exploration_edges()
     }
     both = edges[tuple(sorted((graph["orders"], graph["customers"])))]
     assert both["via_foreign_key"] is True
-    assert both["queries"] == ["SELECT 1 -- orders+customers"]
-    assert both["relationship_types"] == ["SQL", "FOREIGN_KEY"]
-    assert len(both["foreign_keys"]) == 1
+    assert both["relationship_types"] == ["FOREIGN_KEY"]
+    assert len(both["foreign_keys"]) == 2
     keyed = edges[tuple(sorted((graph["orders"], graph["items"])))]
-    assert (keyed["queries"], keyed["relationship_types"]) == ([], ["FOREIGN_KEY"])
-    sql = edges[tuple(sorted((graph["orders"], graph["audit"])))]
-    assert (sql["via_foreign_key"], sql["foreign_keys"]) == (False, [])
+    assert keyed["relationship_types"] == ["FOREIGN_KEY"]
     assert list(edges) == sorted(edges)
 
 
@@ -310,8 +260,8 @@ def test_edges_need_both_ends_in_zone_and_no_zone_is_no_edge(graph: World) -> No
 @pytest.fixture
 def linked(world: World) -> World:
     """``orders.customer_id`` has the Customer attribute and references it,
-    ``customers`` represents Customer, a ``manual`` Term represents
-    ``orders``, and a statement reads ``orders.customer_id``."""
+    ``customers`` represents Customer, and a ``manual`` Term represents
+    ``orders``."""
     world.table("orders", "id", "customer_id")
     world.table("customers", "id")
     world.foreign_key("orders.customer_id", "customers.id")
@@ -320,8 +270,6 @@ def linked(world: World) -> World:
     world.attribute("customer id", "Customer")
     for kind in ("HAS_ATTRIBUTE", "SEMANTIC_FK"):
         _link(world["orders.customer_id"], kind, world["customer id"])
-    world.ids["query"] = world.statement("SELECT 1", "orders", "customers")
-    _link(world["query"], "SQL", world["orders.customer_id"])
     return world
 
 
@@ -351,7 +299,6 @@ def test_a_manual_term_is_no_exploration_link_and_counts_on_the_node(
     ]
     assert node["terms_count"] == 2
     assert node["columns_count"] == 2
-    assert node["sql_count"] == 1
 
 
 def test_attribute_details_carry_the_term_and_every_column(linked: World) -> None:
@@ -373,7 +320,6 @@ def test_column_details_reach_one_hop_every_way(linked: World) -> None:
     assert details["column_attribute"]["relationship_type"] == "HAS_ATTRIBUTE"
     assert details["foreign_key_column"]["id"] == linked["customers.id"]
     assert details["foreign_key_column"]["table_name"] == "x_customers"
-    assert details["sql_queries"] == [{"id": linked["query"], "sql": "SELECT 1"}]
     target = e.fetch_column_exploration_details(linked["customers.id"])
     assert [c["id"] for c in target["referencing_columns"]] == [
         linked["orders.customer_id"]
@@ -421,57 +367,15 @@ def test_of_several_keys_a_column_shows_the_first_visible_by_name(
     )
 
 
-def test_a_statement_reading_a_hidden_table_is_hidden_whole(linked: World) -> None:
+def test_a_key_into_a_hidden_table_is_hidden(linked: World) -> None:
     zone = linked.zone("orders only", "orders")
     column = e.fetch_column_exploration_details(linked["orders.customer_id"], [zone])
-    assert column["sql_queries"] == []
     assert column["foreign_key_column"] is None
-    statement = e.fetch_sql_exploration_details(linked["query"], [zone])
-    assert [t["id"] for t in statement["tables"]] == [linked["orders"]]
-    assert [c["id"] for c in statement["columns"]] == [linked["orders.customer_id"]]
     assert e.fetch_column_exploration_details(linked["customers.id"], [zone]) == {
         "column_attribute": None,
         "foreign_key_column": None,
         "referencing_columns": [],
-        "sql_queries": [],
     }
-
-
-def test_a_sql_attribute_shows_its_lowest_visible_statement(world: World) -> None:
-    world.table("orders")
-    world.table("secrets")
-    world.term("Revenue", "orders")
-    attribute = _other("SqlAttribute", name="rev", source="manual")
-    _link(attribute, "PROPERTY_OF", world["Revenue"])
-    first = world.statement("SELECT 1", "orders", "secrets")
-    second = world.statement("SELECT 2", "orders")
-    for sql_id in (first, second):
-        _link(attribute, "HAS_SQL", sql_id)
-    analysis = _other("CustomAnalysis", name="spend")
-    _link(analysis, "HAS_SQL", first)
-
-    lowest = min((first, "SELECT 1"), (second, "SELECT 2"))
-    assert e.fetch_sql_attribute_exploration_details(attribute)["sql"] == {
-        "id": lowest[0],
-        "sql": lowest[1],
-    }
-    zone = world.zone("z", "orders")
-    scoped = e.fetch_sql_attribute_exploration_details(attribute, [zone])
-    assert scoped["sql"] == {"id": second, "sql": "SELECT 2"}
-    assert scoped["term"]["id"] == world["Revenue"]
-
-    statement = e.fetch_sql_exploration_details(first)
-    assert [a["name"] for a in statement["custom_analyses"]] == ["spend"]
-    assert statement["sql_attributes"] == [
-        {
-            "id": attribute,
-            "name": "rev",
-            "description": None,
-            "term_id": world["Revenue"],
-            "term_name": "Revenue",
-        }
-    ]
-    assert e.fetch_sql_exploration_details(first, [zone])["custom_analyses"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -587,12 +491,6 @@ def _point_reads(world: World) -> dict[str, Any]:
                 world["customer id"], [zone], limit=5
             )
         ),
-        "fetch_sql_attribute_exploration_details": lambda: (
-            e.fetch_sql_attribute_exploration_details(world["query"], [zone])
-        ),
-        "fetch_sql_exploration_details": lambda: e.fetch_sql_exploration_details(
-            world["query"], [zone]
-        ),
         "related nodes (data)": lambda: e.fetch_exploration_related_nodes(
             world["orders"], "data", [zone], limit=5
         ),
@@ -621,7 +519,6 @@ def test_a_read_from_one_node_scans_no_label(job: Writer, linked: World) -> None
     }
     allowed = (
         "MATCH (a:Column)-[:FOREIGN_KEY]->(b:Column)",
-        "MATCH (q:Sql) MATCH",
         "MATCH (z:Zone) MATCH",
     )
     assert {

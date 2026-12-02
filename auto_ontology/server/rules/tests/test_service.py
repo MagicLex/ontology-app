@@ -67,7 +67,6 @@ def test_every_taggable_kind_becomes_a_target() -> None:
             {"id": "tb1", "type": "Table"},
             {"id": "c1", "type": "Column"},
             {"id": "ca1", "type": "ColumnAttribute"},
-            {"id": "sa1", "type": "SqlAttribute"},
         ]
     )
 
@@ -76,7 +75,6 @@ def test_every_taggable_kind_becomes_a_target() -> None:
         ("table", "tb1"),
         ("column", "c1"),
         ("column_attribute", "ca1"),
-        ("sql_attribute", "sa1"),
     ]
     assert attach["rule_id"] == "rule-1"
     assert attach["tag_ids"] == TAG_IDS
@@ -98,7 +96,7 @@ def test_kinds_that_cannot_carry_a_tag_are_dropped() -> None:
             {"id": "db1", "type": "Database"},
             {"id": "s1", "type": "Schema"},
             {"id": "ca1", "type": "CustomAnalysis"},
-            {"id": "pa1", "type": "PqlAnalysis"},
+            {"id": "m1", "type": "Metric"},
             {"id": "t1", "type": "Term"},
         ]
     )
@@ -195,7 +193,6 @@ MATCHED = {
     "Table": {"table-1", "view-1"},
     "Column": {"column-1"},
     "ColumnAttribute": {"column-attribute-1"},
-    "SqlAttribute": {"sql-attribute-1"},
     "Database": {"database-1"},
     "Schema": {"schema-1"},
     "CustomAnalysis": {"custom-analysis-1"},
@@ -212,7 +209,6 @@ def test_every_taggable_kind_is_synced_and_the_rest_dropped() -> None:
         "table": {"table-1", "view-1"},
         "column": {"column-1"},
         "column_attribute": {"column-attribute-1"},
-        "sql_attribute": {"sql-attribute-1"},
     }
     # Both phases, since the removal decides what to take back by asking the
     # same question: a kind it did not hear about would look like a kind the

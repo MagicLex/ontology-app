@@ -10,10 +10,12 @@ labels and steps in :mod:`auto_ontology.store.graph_schema`). RonDB keeps what
 any member or job writes at any moment, outside the ontology's generations:
 configurations, prompts, one row per chat conversation, the job lease, the
 accepted history of the graph and of its vectors (``ontology_checkpoint``),
-the description-suggestion cache, the compile history, the schema steps, and
-the conversation transcript tables, which the fork does not offer (plan D30) and
-keeps as they were. A chat's messages and the questions' analytics are files
-(:mod:`auto_ontology.infra.chat_files`, plan D50).
+the description-suggestion cache, the compile history, the metrics drafted
+in chat, an owner's requests of the documents, the dashboard's tiles, the
+schema steps, and the conversation transcript tables, which the fork does not
+offer (plan D30) and keeps as they were. A chat's messages and the questions'
+analytics are files (:mod:`auto_ontology.infra.chat_files`, plan D50), and so
+is what a tile's query returned (:mod:`auto_ontology.infra.dashboard_files`).
 
 The store is RonDB through the MySQL protocol. On Hopsworks the tables belong
 to the ontology app and are created through the platform's app-tables API by
@@ -620,17 +622,105 @@ ontology_checkpoint = _table(
     UniqueConstraint("store", "generation", name="uq_ontology_checkpoint_generation"),
 )
 
-# The description a model suggested for a SQL attribute, cached for the
-# attribute's input fingerprint (plan D14): reading a suggestion writes no
-# graph, and a suggestion for an input that has changed since is never
-# served. One row per attribute; no foreign key, since the attribute is a
-# graph node.
-sql_attribute_suggestion = _table(
-    "sql_attribute_suggestion",
-    Column("attribute_id", ID, primary_key=True),
-    Column("fingerprint", String(64), nullable=False),
-    Column("suggestion", Text, nullable=False),
-    Column("created", UTCDateTime, nullable=False, server_default=_NOW),
+# A metric drafted in chat for a question no metric answers (plan D43): what
+# the asker is shown and confirms, and where its confirmation stands. Who
+# asked and the question stay here, out of the graph and out of the semantic
+# project, which every member reads (plan D41). `definition_hash` is the
+# sha256 of `definition`, which is also the ETag of the definition file once
+# saved.
+METRIC_DRAFT_PENDING = "pending_confirmation"
+METRIC_DRAFT_CONFIRMING = "confirming"
+METRIC_DRAFT_COMPLETED = "completed"
+METRIC_DRAFT_PROMOTION = "pending_promotion"
+METRIC_DRAFT_FAILED = "failed"
+METRIC_DRAFT_STATES = (
+    METRIC_DRAFT_PENDING,
+    METRIC_DRAFT_CONFIRMING,
+    METRIC_DRAFT_COMPLETED,
+    METRIC_DRAFT_PROMOTION,
+    METRIC_DRAFT_FAILED,
+)
+
+metric_drafts = _table(
+    "metric_drafts",
+    _id(),
+    # A Hopsworks username: only the asker confirms.
+    Column("asker", ID, nullable=False),
+    Column("conversation_id", ID, nullable=True),
+    Column("name", NAME, nullable=False),
+    Column("definition", Text, nullable=False),
+    Column("definition_hash", String(64), nullable=False),
+    Column("words", Text, nullable=False),
+    Column("question", Text, nullable=False),
+    # The semantic query the draft is for, run once the metric is served.
+    Column("query", JSONValue(), nullable=False),
+    Column("state", SHORT, nullable=False),
+    # Why the confirmation failed, or what it waits for.
+    Column("message", Text, nullable=True),
+    Column("build_id", BigInteger, nullable=True),
+    Column("created_at", UTCDateTime, nullable=False, server_default=_NOW),
+    Column(
+        "updated_at", UTCDateTime, nullable=False, server_default=_NOW, onupdate=utcnow
+    ),
+    CheckConstraint(
+        "state IN ({})".format(
+            ", ".join(f"'{state}'" for state in METRIC_DRAFT_STATES)
+        ),
+        name="state_value",
+    ),
+)
+
+# What an owner asked of one document of the system (HWORKS-3942 plan D11,
+# D12), which its documents job reads on its next run: a scan of its pages
+# without text, kept until no page is due, and the kinds it is read as,
+# which replace its entry's until changed again. Keyed by the document id,
+# the 32-hex key of its project-relative path.
+document_requests = _table(
+    "document_requests",
+    Column("document_id", String(32), primary_key=True),
+    Column("path", Text, nullable=False),
+    Column("scan", Boolean, nullable=False, server_default=text("false")),
+    Column("scan_requested_by", ID, nullable=True),
+    Column("scan_requested_at", UTCDateTime, nullable=True),
+    Column("kinds", JSONList(), nullable=True),
+    Column("kinds_set_by", ID, nullable=True),
+    Column("kinds_set_at", UTCDateTime, nullable=True),
+    Column(
+        "updated_at", UTCDateTime, nullable=False, server_default=_NOW, onupdate=utcnow
+    ),
+)
+
+# The tiles of the system's one dashboard: chat answers that ran a query of
+# the semantic layer, saved by the members who may chat and shared between
+# them. A row is what a tile is; what its query returned is a file
+# (auto_ontology.infra.dashboard_files), since a result holds data.
+dashboard_tiles = _table(
+    "dashboard_tiles",
+    _id(),
+    # The question the answer was given to, until a member renames the tile.
+    Column("title", Bounded(255), nullable=False),
+    # `metric_query` or `listing`, as the answer's semantic query was.
+    Column("kind", SHORT, nullable=False),
+    # The request of the answer's semantic query (QueryRequest.record()),
+    # which a refresh runs again.
+    Column("query", JSONValue(), nullable=False),
+    # How the rows are charted: the fields of a PlotRecommendation
+    # (auto_ontology.retrieval.visualization), null for a table.
+    Column("chart", JSONValue(), nullable=True),
+    # The conversation and the answer's message it was saved from. No foreign
+    # key: a conversation is deleted without its tiles.
+    Column("conversation_id", ID, nullable=True),
+    Column("message_id", ID, nullable=True),
+    # A Hopsworks username.
+    Column("created_by", ID, nullable=False),
+    Column("created_at", UTCDateTime, nullable=False, server_default=_NOW),
+    # The name of the file that holds the tile's result, set once that file
+    # is written.
+    Column("result_file", ID, nullable=True),
+    # Why the last refresh left the result as it was, and when: the result
+    # is not current. Null once a refresh replaced it.
+    Column("refresh_error", Text, nullable=True),
+    Column("refresh_failed_at", UTCDateTime, nullable=True),
 )
 
 # The source of truth for which migration steps have landed; see
@@ -669,6 +759,12 @@ __all__ = [
     "GROUP_ROLE_VIEWER",
     "GroupRole",
     "METADATA",
+    "METRIC_DRAFT_COMPLETED",
+    "METRIC_DRAFT_CONFIRMING",
+    "METRIC_DRAFT_FAILED",
+    "METRIC_DRAFT_PENDING",
+    "METRIC_DRAFT_PROMOTION",
+    "METRIC_DRAFT_STATES",
     "NAMES_BY_MODEL",
     "NAMES_BY_PERSON",
     "NAMES_CERTIFIED",
@@ -683,10 +779,11 @@ __all__ = [
     "conversation_edge",
     "conversation_node",
     "conversations",
+    "dashboard_tiles",
     "job_lease",
+    "metric_drafts",
     "ontology_checkpoint",
     "prompts",
     "schema_version",
     "semantic_compilation_history",
-    "sql_attribute_suggestion",
 ]

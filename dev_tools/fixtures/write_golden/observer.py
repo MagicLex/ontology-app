@@ -21,12 +21,10 @@ the graph, so an id a write returns that no object carries is an error.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
 
 from dev_tools.fixtures.write_golden.normalise import (
     Binder,
@@ -66,11 +64,6 @@ class _NodeKind:
     key: Callable[[Row], str] = lambda row: str(row["name"])
 
 
-def _statement_key(row: Row) -> str:
-    text = " ".join(str(row["sql_full_query"]).split())
-    return f"{text[:48]}~{hashlib.md5(text.encode()).hexdigest()[:6]}"
-
-
 #: The oracle's kinds of object, parents before children. TextAttribute and
 #: Analysis were RonDB tables nothing wrote and have no label: they stay empty.
 _NODE_KINDS = (
@@ -78,15 +71,12 @@ _NODE_KINDS = (
     _NodeKind("Schema", ("database_id", "Database")),
     _NodeKind("Table", ("schema_id", "Schema")),
     _NodeKind("Column", ("table_id", "Table")),
-    _NodeKind("Sql", key=_statement_key),
     _NodeKind("Term"),
     _NodeKind(
         "ColumnAttribute",
         key=lambda row: f"{row['term_name']}/{row['name']}@{row['source_column']}",
     ),
-    _NodeKind("SqlAttribute"),
     _NodeKind("CustomAnalysis"),
-    _NodeKind("PqlAnalysis"),
     _NodeKind("TextAttribute"),
     _NodeKind("Analysis"),
     _NodeKind("Zone"),
@@ -108,23 +98,15 @@ _LINK_KINDS: dict[tuple[str, str, str], tuple[str, bool]] = {
     ("CONTAINS", "Schema", "Table"): ("CONTAINS", False),
     ("CONTAINS", "Table", "Column"): ("CONTAINS", False),
     ("FOREIGN_KEY", "Column", "Column"): ("FOREIGN_KEY", False),
-    ("JOIN", "Column", "Column"): ("COLUMN_JOIN", False),
-    ("UNION", "Column", "Column"): ("COLUMN_UNION", False),
-    ("JOIN", "Table", "Table"): ("TABLE_JOIN", False),
-    ("SQL", "Sql", "Table"): ("SQL_READS_TABLE", False),
-    ("SQL", "Sql", "Column"): ("SQL_READS_COLUMN", False),
     ("REPRESENTS", "Table", "Term"): ("REPRESENTS", False),
     ("PROPERTY_OF", "ColumnAttribute", "Term"): ("PROPERTY_OF", False),
     ("HAS_ATTRIBUTE", "Column", "ColumnAttribute"): ("HAS_ATTRIBUTE", False),
     ("SEMANTIC_FK", "Column", "ColumnAttribute"): ("SEMANTIC_FK", False),
-    ("PROPERTY_OF", "SqlAttribute", "Term"): ("SQL_PROPERTY_OF", False),
-    ("HAS_SQL", "SqlAttribute", "Sql"): ("ATTRIBUTE_HAS_SQL", False),
-    ("HAS_SQL", "CustomAnalysis", "Sql"): ("ANALYSIS_HAS_SQL", False),
     ("APPLIES", "Rule", "Tag"): ("APPLIES", False),
     ("HAS_MEMBER", "Group", "Account"): ("MEMBER", False),
     **{
         ("TAGGED", label, "Tag"): ("TAGGED", True)
-        for label in ("Term", "Table", "Column", "ColumnAttribute", "SqlAttribute")
+        for label in ("Term", "Table", "Column", "ColumnAttribute")
     },
     **{
         ("ZONE_OF", "Zone", label): ("ZONE_OF", False)
@@ -137,9 +119,6 @@ _LINK_KINDS: dict[tuple[str, str, str], tuple[str, bool]] = {
 #: lacks it.
 _LINK_PROPERTIES: dict[str, tuple[str, ...]] = {
     "FOREIGN_KEY": ("last_seen",),
-    "COLUMN_JOIN": ("refs",),
-    "COLUMN_UNION": ("refs",),
-    "TABLE_JOIN": ("join_columns",),
     "SEMANTIC_FK": ("use_in_join_paths",),
     "APPLIES": ("position",),
     "TAGGED": ("tagged", "tagged_by", "rule_id"),
@@ -152,9 +131,7 @@ def read_graph() -> Graph:
 
     A node's properties are its model's row (``graph_schema.node(label).row``)
     without its id and its parent's id, which ``CONTAINS`` carries; the
-    provenance properties are left out. A SQL attribute's description
-    suggestion is merged in from RonDB's cache
-    (:func:`_with_cached_suggestions`). A relationship property the view does
+    provenance properties are left out. A relationship property the view does
     not name is kept, so it differs from the oracle.
 
     Raises :class:`OracleError` for a node or a relationship the view has no
@@ -190,7 +167,6 @@ def read_graph() -> Graph:
             nodes[node_id] = row
             graph.identities.append((spec.kind, key, node_id))
         graph.nodes[spec.kind] = nodes
-    _with_cached_suggestions(graph.nodes["SqlAttribute"])
 
     graph.links = {kind: [] for kind, _ in _LINK_KINDS.values()}
     for found in cypher.read(
@@ -212,10 +188,6 @@ def read_graph() -> Graph:
             if key not in provenance.PROPERTIES
         }
         props = {key: stored.pop(key, None) for key in _LINK_PROPERTIES.get(name, ())}
-        if name == "TABLE_JOIN":
-            props["join_columns"] = graph_schema.decode_join_columns(
-                props["join_columns"]
-            )
         props.update(stored)
         source, target = found["source"], found["target"]
         if reversed_:
@@ -227,51 +199,6 @@ def read_graph() -> Graph:
             f"the graph holds what the view has no kind for: {unexpected}"
         )
     return graph
-
-
-def _with_cached_suggestions(attributes: dict[str, Row]) -> None:
-    """Give each SQL attribute in *attributes* (``{id: row}``) that has no
-    ``description_suggestion`` of its own the one the app serves from RonDB's
-    cache (``sql_attribute_suggestion``, plan D14), as RonDB kept it on the
-    attribute's row.
-
-    A cached suggestion counts only while it is the one the app would serve,
-    for the attribute's present name and Term: the cache is never cleared, and
-    a suggestion made for an earlier input is stale, where RonDB cleared the
-    column. Asks no model.
-    """
-    from unittest import mock
-
-    from auto_ontology.dal import schema as s
-    from auto_ontology.dal.session import store
-    from auto_ontology.server.sql_attributes import description_suggester
-
-    waiting = [
-        attribute_id
-        for attribute_id, row in attributes.items()
-        if row.get("description_suggestion") is None
-    ]
-    if not waiting:
-        return
-    table = s.sql_attribute_suggestion
-    cached = {
-        row["attribute_id"]
-        for row in store().query_read(
-            select(table.c.attribute_id).where(table.c.attribute_id.in_(waiting))
-        )
-    }
-    if not cached:
-        return
-    with (
-        mock.patch.object(
-            description_suggester, "invoke_with_structured_output", lambda *a, **k: None
-        ),
-        mock.patch.object(description_suggester, "get_llm_client", lambda **k: None),
-    ):
-        for attribute_id in sorted(cached):
-            attributes[attribute_id]["description_suggestion"] = (
-                description_suggester.suggest_sql_attribute_description(attribute_id)
-            )
 
 
 def _stored(value: Any) -> Any:
@@ -348,38 +275,19 @@ ORDER_RULES: dict[str, str] = {
         "by key then id: ordinal position; a description taken from an "
         "attribute is the lowest-id attribute's"
     ),
-    "datasources.fetch_join_edges": "multiset",
     "attributes.find_unlinked_fk_columns": "multiset",
     "attributes.fetch_semantic_fk_join_groups": "multiset: leading keys are ids",
     "terms.fetch_all_terms": "by key then id: lower(name)",
     "terms.get_full_term_by_id": "tables multiset (ordered by id), tags exact",
     "terms.fetch_column_attributes_by_term_id": "by key then id: name",
-    "sql_attributes.fetch_sql_attributes_by_term_id": "by key then id: name",
-    "sql_attributes.list_sql_attributes": "exact: name, unique",
-    "sql_attributes.get_full_sql_attribute_by_id": "zones multiset, tags exact",
     "custom_analyses.list_custom_analyses": "by key then id: lower(name)",
-    "custom_analyses.fetch_custom_analyses_with_sql": "multiset",
-    "pql_analyses.list_pql_analyses": "by key then id: lower(name)",
     "tags.list_tags": "by key then id: lower(name)",
     "tags.list_tag_targets": "by key then id: lower(name)",
     "rules.list_rules": "by key then id: lower(name); tags exact, by position",
     "settings.list_acronyms": "by key: created_at, no tie-break",
     "groups.list_groups": "exact: lower(name), unique; users exact",
-    "connections.list_connections": "exact: database name, unique",
     "zones.list_zones": "by key: name, not unique",
     "zones.get_zone_by_id": "items multiset",
-    "model_interchange.fetch_export_rows.catalog": "by key: names and ordinal",
-    "model_interchange.fetch_export_rows.terms": "exact: name; nested multisets",
-    "model_interchange.fetch_export_rows.sql_attributes": "by key: name",
-    "model_interchange.fetch_export_rows.custom_analyses": "by key: name",
-    "model_interchange.fetch_export_rows.foreign_keys": "multiset",
-    "model_interchange.fetch_export_rows.joins": "multiset",
-    "model_interchange.fetch_export_rows.semantic_fks": "multiset",
-    "catalog.store.queries.load_sqls_to_tables": "multiset",
-    "exploration.fetch_sql_exploration_details": (
-        "custom_analyses and sql_attributes exact (name, unique); "
-        "columns and tables by key then id"
-    ),
 }
 
 
@@ -482,19 +390,13 @@ def read_public(
     (:data:`ORDER_RULES`); a count or a page that disagrees with its list
     raises :class:`OracleError`.
     """
-    from auto_ontology.catalog.store.queries import load_sqls_to_tables
     from auto_ontology.dal import (
         attributes,
-        connections,
         custom_analyses,
         datasources,
-        exploration,
         groups,
-        model_interchange,
-        pql_analyses,
         rules,
         settings,
-        sql_attributes,
         tags,
         terms,
         zones,
@@ -561,7 +463,6 @@ def read_public(
                 what=what,
             ),
         }
-    out["datasources.fetch_join_edges"] = datasources.fetch_join_edges()
     out["attributes.find_unlinked_fk_columns"] = attributes.find_unlinked_fk_columns()
 
     what = "terms.fetch_all_terms"
@@ -607,39 +508,6 @@ def read_public(
             tie=_row_id,
             what=what,
         )
-        what = f"sql_attributes.fetch_sql_attributes_by_term_id[{subject}]"
-        listed = sql_attributes.fetch_sql_attributes_by_term_id(term_id)
-        _check_count(
-            what, listed, sql_attributes.count_sql_attributes_by_term_id(term_id)
-        )
-        _check_window(
-            what,
-            listed,
-            lambda skip, limit, term_id=term_id: (
-                sql_attributes.fetch_sql_attributes_by_term_id(
-                    term_id, skip=skip, limit=limit
-                )
-            ),
-        )
-        out[what] = ordered(
-            [_chips(row) for row in listed],
-            key=lambda row: str(row["name"]),
-            tie=_row_id,
-            what=what,
-        )
-
-    what = "sql_attributes.list_sql_attributes"
-    out[what] = ordered(
-        sql_attributes.list_sql_attributes(),
-        key=lambda row: str(row["name"]),
-        what=what,
-    )
-    for attribute_id in graph.nodes["SqlAttribute"]:
-        full = sql_attributes.get_full_sql_attribute_by_id(attribute_id)
-        out[f"sql_attributes.get_full_sql_attribute_by_id[{token(attribute_id)}]"] = (
-            None if full is None else _chips(full)
-        )
-
     what = "custom_analyses.list_custom_analyses"
     listed = custom_analyses.list_custom_analyses()
     _check_count(what, listed, custom_analyses.count_custom_analyses())
@@ -649,21 +517,6 @@ def read_public(
         lambda skip, limit: custom_analyses.list_custom_analyses(
             skip=skip, limit=limit
         ),
-    )
-    out[what] = ordered(listed, key=_lower_name, tie=_row_id, what=what)
-    out["custom_analyses.fetch_custom_analyses_with_sql"] = (
-        custom_analyses.fetch_custom_analyses_with_sql(
-            list(graph.nodes["CustomAnalysis"])
-        )
-    )
-
-    what = "pql_analyses.list_pql_analyses"
-    listed = pql_analyses.list_pql_analyses()
-    _check_count(what, listed, pql_analyses.count_pql_analyses())
-    _check_window(
-        what,
-        listed,
-        lambda skip, limit: pql_analyses.list_pql_analyses(skip=skip, limit=limit),
     )
     out[what] = ordered(listed, key=_lower_name, tie=_row_id, what=what)
 
@@ -701,7 +554,6 @@ def read_public(
     out[what] = ordered(
         settings.list_acronyms(), key=lambda row: row["created_at"], what=what
     )
-    out["connections.list_connections"] = exact(connections.list_connections())
 
     out["groups.list_groups"] = exact(
         [{**row, "users": exact(row["users"])} for row in groups.list_groups()]
@@ -711,50 +563,6 @@ def read_public(
     out[what] = ordered(zones.list_zones(), key=lambda row: str(row["name"]), what=what)
     for zone_id in graph.nodes["Zone"]:
         out[f"zones.get_zone_by_id[{token(zone_id)}]"] = zones.get_zone_by_id(zone_id)
-
-    export = model_interchange.fetch_export_rows([])
-    prefix = "model_interchange.fetch_export_rows"
-    out[f"{prefix}.catalog"] = ordered(
-        export["catalog"],
-        key=lambda row: (
-            row["db_name"],
-            row["schema_name"],
-            row["table_name"],
-            row["ordinal_position"] is not None,
-            row["ordinal_position"] or 0,
-        ),
-        what=f"{prefix}.catalog",
-    )
-    out[f"{prefix}.terms"] = ordered(
-        export["terms"], key=lambda row: str(row["name"]), what=f"{prefix}.terms"
-    )
-    for part in ("sql_attributes", "custom_analyses"):
-        out[f"{prefix}.{part}"] = ordered(
-            export[part], key=lambda row: str(row["name"]), what=f"{prefix}.{part}"
-        )
-    for part in ("foreign_keys", "joins", "semantic_fks"):
-        out[f"{prefix}.{part}"] = export[part]
-
-    out["catalog.store.queries.load_sqls_to_tables"] = load_sqls_to_tables()
-    for statement_id in graph.nodes["Sql"]:
-        what = f"exploration.fetch_sql_exploration_details[{token(statement_id)}]"
-        details = exploration.fetch_sql_exploration_details(statement_id)
-        out[what] = {
-            "custom_analyses": exact(details["custom_analyses"]),
-            "sql_attributes": exact(details["sql_attributes"]),
-            "columns": ordered(
-                details["columns"],
-                key=lambda row: (row["table_name"], row["name"]),
-                tie=_row_id,
-                what=f"{what}.columns",
-            ),
-            "tables": ordered(
-                details["tables"],
-                key=lambda row: str(row["name"]),
-                tie=_row_id,
-                what=f"{what}.tables",
-            ),
-        }
 
     undeclared = sorted({key.split("[")[0] for key in out} - ORDER_RULES.keys())
     if undeclared:

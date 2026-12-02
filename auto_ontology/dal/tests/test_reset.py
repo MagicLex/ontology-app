@@ -8,15 +8,12 @@ Destructive code, so the tests are written the paranoid way round: every one of
 them asserts what **survives**, not only what goes. A delete that removes too
 much passes any "is it gone?" assertion.
 
-Two behaviour changes get their own tests, because both are the kind that would
+One behaviour change gets its own tests, because it is the kind that would
 otherwise be discovered by a user:
 
 * **Deletes never cross a database.** Ownership points downward within one
   database, so a reset cannot reach another's data -- including through a Term
   the two share.
-* **A scoped reset misses ``PqlAnalysis``.** Nothing connects one to a
-  database, so there is no scope to match it by -- and a scoped reset silently
-  wiping every predictive analysis in the deployment would be worse.
 
 The vectors are a store on local disk with an embedder that answers at once
 (:mod:`auto_ontology.vectors.tests.support`): a reset reconciles them with
@@ -37,10 +34,8 @@ import pytest
 
 from auto_ontology.dal import reset as r
 from auto_ontology.dal.attributes import fetch_attr_column_contexts
-from auto_ontology.dal.custom_analyses import get_custom_analysis_by_id
+from auto_ontology.dal.custom_analyses import get_suggestion
 from auto_ontology.dal.datasources import fetch_node_properties_by_id
-from auto_ontology.dal.pql_analyses import get_pql_analysis_by_id
-from auto_ontology.dal.sql_attributes import get_sql_attribute_by_id
 from auto_ontology.dal.term_families import fetch_table_families, replace_term_families
 from auto_ontology.dal.terms import fetch_terms_by_ids
 from auto_ontology.dal.tests.builders import Ontology
@@ -58,12 +53,8 @@ def _exists(label: str, node_id: str) -> bool:
         return bool(fetch_terms_by_ids([node_id]))
     if label == "ColumnAttribute":
         return node_id in fetch_attr_column_contexts([node_id], database_name=None)
-    if label == "SqlAttribute":
-        return get_sql_attribute_by_id(node_id) is not None
     if label == "CustomAnalysis":
-        return get_custom_analysis_by_id(node_id) is not None
-    if label == "PqlAnalysis":
-        return get_pql_analysis_by_id(node_id) is not None
+        return get_suggestion(node_id) is not None
     raise ValueError(label)
 
 
@@ -156,45 +147,21 @@ def test_a_term_shared_with_another_database_survives(world, ontology) -> None:
     assert _exists("Column", warehouse.column)
 
 
-def test_an_analysis_spanning_two_databases_survives(world, ontology) -> None:
-    """Same rule, reached through SQL rather than REPRESENTS."""
-    prefix, make = world
-    shop, warehouse = make("shop"), make("warehouse")
-    analysis = ontology.custom_analysis(
-        f"{prefix}-cross-database", tables=[shop.table, warehouse.table]
-    )
-
-    r.delete_semantic_layer(shop.name)
-
-    assert _exists("CustomAnalysis", analysis)
-
-
-def test_a_single_database_analysis_does_not_survive(world, ontology) -> None:
-    """The control for the test above: without the second link, it goes.
-
-    Without this, "survives" could just mean the delete never matched anything.
-    """
+def test_a_scoped_reset_keeps_the_analyses_and_an_unscoped_one_takes_them(
+    world, ontology
+) -> None:
+    """A CustomAnalysis reaches no table, so no database owns it."""
     prefix, make = world
     shop = make("shop")
-    analysis = ontology.custom_analysis(f"{prefix}-local", tables=[shop.table])
-
-    r.delete_semantic_layer(shop.name)
-
-    assert not _exists("CustomAnalysis", analysis)
-
-
-def test_a_sql_attribute_is_scoped_the_same_way(world, ontology) -> None:
-    prefix, make = world
-    shop, warehouse = make("shop"), make("warehouse")
-    local = ontology.sql_attribute(f"{prefix}-local", tables=[shop.table])
-    crossing = ontology.sql_attribute(
-        f"{prefix}-crossing", tables=[shop.table, warehouse.table]
+    analysis = ontology.custom_analysis(
+        f"{prefix}-orders", structured_query={"database": shop.name, "metrics": []}
     )
 
     r.delete_semantic_layer(shop.name)
+    assert _exists("CustomAnalysis", analysis)
 
-    assert not _exists("SqlAttribute", local)
-    assert _exists("SqlAttribute", crossing)
+    r.delete_semantic_layer(None)
+    assert not _exists("CustomAnalysis", analysis)
 
 
 def test_a_term_family_goes_with_its_database(world, ontology) -> None:
@@ -231,36 +198,6 @@ def test_a_column_attribute_goes_with_its_table(world) -> None:
 
     assert not _exists("ColumnAttribute", ours)
     assert _exists("ColumnAttribute", theirs)
-
-
-# --------------------------------------------------------------------------
-# the scoped gap, preserved
-# --------------------------------------------------------------------------
-
-
-def test_a_scoped_reset_does_not_touch_pql_analyses(world, ontology) -> None:
-    """B2. Preserved deliberately, and asserted so it cannot change by accident.
-
-    A PqlAnalysis is never attached to a database, so no scope selects it. Deleting every predictive analysis in the deployment during a
-    *scoped* reset would be a worse surprise than leaving them.
-    """
-    prefix, make = world
-    shop = make("shop")
-    analysis = ontology.pql_analysis(f"{prefix}-churn", pql="PREDICT x")
-
-    r.delete_semantic_layer(shop.name)
-
-    assert _exists("PqlAnalysis", analysis)
-
-
-def test_an_unscoped_reset_does_remove_them(world, ontology) -> None:
-    """Matching on label alone reached nodes orphaned from every Database."""
-    prefix, make = world
-    make("shop")
-    analysis = ontology.pql_analysis(f"{prefix}-churn", pql="PREDICT x")
-
-    r.delete_semantic_layer(None)
-    assert not _exists("PqlAnalysis", analysis)
 
 
 # --------------------------------------------------------------------------

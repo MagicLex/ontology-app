@@ -4,39 +4,37 @@
 
 import { Link, useLocation } from 'react-router';
 
-type NavItem = { label: string; href: string };
+import { tabClass } from '@/common/Tabs';
+import { useMe } from '@/hooks/useMe';
+
+type NavItem = { label: string; href: string; everyone?: boolean };
 
 const NAV_ITEMS: NavItem[] = [
 	{ label: 'Sources', href: '/settings/sources' },
+	{ label: 'Documents', href: '/settings/documents', everyone: true },
 	{ label: 'Tags', href: '/settings/tags' },
 	{ label: 'Rules', href: '/settings/rules' },
-	{ label: 'PII Settings', href: '/settings/pii' },
-	{ label: 'Semantic Input', href: '/settings/semantic-input' },
-	{ label: 'Semantic Compilation', href: '/settings/semantic-compilation' },
-	{ label: 'Agent Settings', href: '/settings/agent-settings' },
-	{ label: 'Import / Export', href: '/settings/import-export' },
+	{ label: 'PII', href: '/settings/pii' },
+	{ label: 'Semantic input', href: '/settings/semantic-input' },
+	{ label: 'Semantic compilation', href: '/settings/semantic-compilation' },
+	{ label: 'Agent', href: '/settings/agent-settings' },
 ];
-
-function rowClassName(selected: boolean) {
-	return `flex min-h-9 items-center rounded-lg px-3 text-sm no-underline transition-colors ${
-		selected
-			? 'bg-accent/15 font-medium text-heading shadow-sm ring-1 ring-accent/30 dark:text-zinc-100'
-			: 'text-heading hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/70'
-	}`;
-}
 
 export const SettingsNav = () => {
 	const { pathname } = useLocation();
+	const { isAdmin } = useMe();
 
 	return (
-		<nav
-			className="flex min-h-0 flex-1 flex-col gap-y-1 overflow-y-auto px-3 py-2 sm:px-4"
-			aria-label="Settings sections"
-		>
-			{NAV_ITEMS.map((item) => {
+		<nav className="flex flex-wrap items-center gap-x-1 gap-y-1" aria-label="Settings sections">
+			{NAV_ITEMS.filter((item) => isAdmin || item.everyone).map((item) => {
 				const selected = pathname === item.href || pathname.startsWith(`${item.href}/`);
 				return (
-					<Link key={item.href} to={item.href} className={rowClassName(selected)}>
+					<Link
+						key={item.href}
+						to={item.href}
+						aria-current={selected ? 'page' : undefined}
+						className={tabClass(selected)}
+					>
 						{item.label}
 					</Link>
 				);

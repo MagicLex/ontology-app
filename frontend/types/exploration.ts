@@ -4,6 +4,7 @@
 
 import type { TableType } from '@/enums/datasources';
 import type { ExplorationLayer } from '@/enums/exploration';
+import type { DocumentGraphLink, DocumentGraphNode } from '@/types/documents';
 import type { Term } from '@/types/terms';
 
 // The exploration graph does not surface certification, so those Term fields
@@ -16,7 +17,27 @@ export type ExplorationTermNode = Omit<
 	nodeType: 'term';
 	relationshipCount: number;
 	columnAttributesCount: number;
-	sqlAttributesCount: number;
+	/** `document` for a Term a document made; absent or `semantic` for one from data. */
+	source?: string | null;
+	/** In the organisation's glossary; a Term from data only stands for a table. */
+	glossary?: boolean;
+	/** What documents state of the Term, when they state anything. */
+	statement?: DocumentGraphNode;
+};
+
+/**
+ * A node of what documents state other than a Term, drawn on the Semantic
+ * layer (HWORKS-3942 plan D13): a role, system, business rule or document,
+ * or a table, column or schema a statement ends at.
+ */
+export type ExplorationStatedNode = {
+	id: string;
+	name: string;
+	description: string | null;
+	layer: ExplorationLayer.Semantic;
+	nodeType: 'role' | 'system' | 'businessRule' | 'document' | 'table' | 'column' | 'schema';
+	relationshipCount: number;
+	statement: DocumentGraphNode;
 };
 
 export type ExplorationDataNode = {
@@ -31,11 +52,10 @@ export type ExplorationDataNode = {
 	schemaId: string;
 	schemaName: string;
 	columnsCount: number;
-	sqlCount: number;
 	termsCount: number;
 };
 
-export type ExplorationNode = ExplorationTermNode | ExplorationDataNode;
+export type ExplorationNode = ExplorationTermNode | ExplorationDataNode | ExplorationStatedNode;
 
 /**
  * One FK column pair joining two tables in an `ExplorationLink`. Mirrors
@@ -52,13 +72,18 @@ export type ExplorationForeignKey = {
 export type ExplorationLink = {
 	source: string;
 	target: string;
-	queries: string[];
-	/** True when this pair of tables is also (or only) linked by a foreign key. */
+	/** True when this pair of tables is linked by a foreign key. */
 	viaForeignKey?: boolean;
-	/** FK column pairs joining the two tables; empty for SQL-only links. */
+	/** FK column pairs joining the two tables. */
 	foreignKeys?: ExplorationForeignKey[];
 
 	relationshipTypes: string[];
+	/** What documents state between the two nodes; drawn with its label and opened on click. */
+	statements?: DocumentGraphLink[];
+	/** What the edge says, such as `is a` or `places 1:n`. */
+	label?: string;
+	/** A node's `CITES` to a document stating it: drawn only on request. */
+	cites?: boolean;
 };
 
 export type ExplorationGraph = {
@@ -74,7 +99,8 @@ export type SemanticGraphNodeDto = {
 	synonyms: string[];
 	relationship_count: number;
 	column_attributes_count: number;
-	sql_attributes_count: number;
+	/** In the organisation's glossary (see `Term.glossary`). */
+	glossary?: boolean;
 };
 
 /** Server DTO for a data (Table) node in the Exploration graph endpoint. */
@@ -88,7 +114,6 @@ export type DataGraphNodeDto = {
 	schema_id: string;
 	schema_name: string;
 	columns_count: number;
-	sql_count: number;
 	terms_count: number;
 	relationship_count: number;
 };
@@ -168,7 +193,6 @@ export type DataGraphForeignKeyDto = {
 export type DataGraphEdgeDto = {
 	source: string;
 	target: string;
-	queries: string[];
 	via_foreign_key: boolean;
 	foreign_keys: DataGraphForeignKeyDto[];
 	relationship_types: string[];
@@ -180,10 +204,6 @@ export type DataExplorationGraph = {
 };
 
 export type TableExplorationDetails = {
-	queries: Array<{
-		id: string;
-		sql: string;
-	}>;
 	terms: Array<{
 		id: string;
 		name: string;
@@ -223,15 +243,11 @@ export type TermExplorationDetails = {
 
 /**
  * Server DTO for a Column's own ColumnAttribute, outgoing FOREIGN_KEY
- * Column, incoming FOREIGN_KEY Columns, and referencing Sql queries.
- * `column_attribute`/`foreign_key_column` are `null` for most columns (a
- * column can have either, both, or neither); `referencing_columns` is the
- * reverse of `foreign_key_column` — every visible Column whose own FK
- * points *at* this one (typically this column is a table's primary key) —
- * empty when none do; `sql_queries` is every visible `Sql` node with a
- * direct `SQL` edge into this column — the reverse of
- * `SqlExplorationDetails.columns` — empty when no stored query ever
- * referenced it directly.
+ * Column, and incoming FOREIGN_KEY Columns. `column_attribute`/
+ * `foreign_key_column` are `null` for most columns (a column can have
+ * either, both, or neither); `referencing_columns` is the reverse of
+ * `foreign_key_column`: every visible Column whose own FK points *at* this
+ * one (typically this column is a table's primary key), empty when none do.
  */
 export type ColumnExplorationDetails = {
 	column_attribute: {
@@ -265,10 +281,6 @@ export type ColumnExplorationDetails = {
 		schema_id: string | null;
 		schema_name: string | null;
 	}>;
-	sql_queries: Array<{
-		id: string;
-		sql: string;
-	}>;
 };
 
 /**
@@ -299,74 +311,7 @@ export type ColumnAttributeExplorationDetails = {
 };
 
 /**
- * Server DTO for a SqlAttribute's own Sql query and owning Term — the
- * reverse of `ColumnExplorationDetails` above, one hop further out
- * (`SqlAttribute` rather than `Column`). `sql` is `null` when the
- * attribute's SQL touches a table outside the caller's zones, `term` when
- * it somehow has no owning Term.
- */
-export type SqlAttributeExplorationDetails = {
-	sql: { id: string; sql: string | null } | null;
-	term: { id: string; name: string | null; description: string | null } | null;
-};
-
-/**
- * Server DTO for the CustomAnalysis, Column and SqlAttribute nodes hanging
- * off a SqlAttribute's own Sql node. `custom_analyses` shares a node purely
- * by SQL text (see `fetch_sql_exploration_details`), so a CustomAnalysis
- * saved with the exact same SQL shares that node instead of getting its
- * own — empty for the common case of no CustomAnalysis sharing it.
- * `columns` is every visible Column the Sql node's own `SQL` edges reach
- * directly (the same real relationship the ingestion pipeline draws for
- * every column a parsed query references), enriched with each column's
- * owning Table/Schema/Database ids and names so it can be grafted onto the
- * graph as a fully expandable Column node. `tables` is every visible Table
- * the Sql node's own `SQL` edges reach directly — one hop out from the
- * statement — enriched with each table's owning
- * Schema/Database ids and names so it can be grafted on as a fully
- * expandable Table node, same as `expandTermNode`'s own Table neighbours.
- * `sql_attributes` is every visible SqlAttribute that backs this same Sql
- * node (the reverse of `SqlAttributeExplorationDetails.sql`) — see
- * `expandSqlNode` in `ExplorationView.tsx`.
- */
-export type SqlExplorationDetails = {
-	custom_analyses: Array<{
-		id: string;
-		name: string | null;
-		description: string | null;
-	}>;
-	columns: Array<{
-		id: string;
-		name: string | null;
-		description: string | null;
-		data_type: string | null;
-		table_id: string | null;
-		table_name: string | null;
-		database_id: string | null;
-		database_name: string | null;
-		schema_id: string | null;
-		schema_name: string | null;
-	}>;
-	tables: Array<{
-		id: string;
-		name: string | null;
-		table_type: string | null;
-		database_id: string | null;
-		database_name: string | null;
-		schema_id: string | null;
-		schema_name: string | null;
-	}>;
-	sql_attributes: Array<{
-		id: string;
-		name: string | null;
-		description: string | null;
-		term_id: string | null;
-		term_name: string | null;
-	}>;
-};
-
-/**
- * A Schema/Column/Term/Table/ColumnAttribute/SqlAttribute/Sql node grafted
+ * A Schema/Column/Term/Table/ColumnAttribute node grafted
  * onto the Data-layer graph by expanding a Table, Term, or Schema node (see
  * `GraphController.addExpansion` in `GraphCanvas.tsx`). Kept separate from
  * `ExplorationNode` — which is the shape of the *base* graph fetched up
@@ -375,15 +320,9 @@ export type SqlExplorationDetails = {
  * ever describes one *not* already present in the base graph (e.g. dropped
  * by `MAX_EXPLORATION_GRAPH_NODES` truncation) — a term/schema expanding
  * onto a table already in `graph.nodes` is shown via `ActiveDataCard`
- * instead. `columnAttribute`/`sqlAttribute` entities are the
- * `ColumnAttribute`/`SqlAttribute` nodes a Term's own expansion grafts on
- * (its `PROPERTY_OF` neighbours), the former distinct from a raw catalog
- * `column`. `sql` is the raw `Sql` query node a SqlAttribute's own
- * expansion grafts on in turn (its `HAS_SQL` neighbour) — see
- * `expandSqlAttributeNode` in `ExplorationView.tsx`. `customAnalysis` is a
- * CustomAnalysis node a `sql` node's own expansion grafts on in turn, for
- * the (uncommon) case where a CustomAnalysis was saved with the exact same
- * SQL text and so shares that same Sql node — see `expandSqlNode`.
+ * instead. `columnAttribute` entities are the `ColumnAttribute` nodes a
+ * Term's own expansion grafts on (its `PROPERTY_OF` neighbours), distinct
+ * from a raw catalog `column`.
  *
  * `connection` is not a graph node at all — it stands in for a clicked
  * term↔term Semantic-layer edge itself (see `activeSemanticConnectionEntity`
@@ -397,9 +336,6 @@ export type ExpansionEntityKind =
 	| 'term'
 	| 'table'
 	| 'columnAttribute'
-	| 'sqlAttribute'
-	| 'sql'
-	| 'customAnalysis'
 	| 'connection';
 
 export type ExpansionEntity = {
@@ -466,12 +402,6 @@ export type ExpansionEntity = {
 	 * `expandTermNode` — only ever carries the attribute's name/description).
 	 */
 	relationshipType?: string;
-	/**
-	 * The raw SQL text behind a `sql` entity (its own `Sql` node's
-	 * `sql_full_query`) — see `expandSqlAttributeNode`. `undefined` for
-	 * every other kind.
-	 */
-	sqlText?: string;
 	/**
 	 * A `connection` entity's own `ExplorationLink.relationshipTypes` — the
 	 * relationship kind(s) (`REPRESENTS`, `HAS_ATTRIBUTE`,

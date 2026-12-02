@@ -27,6 +27,11 @@ guarantees. When you add or change a function:
    `write`, `write_rows`, `delete_nodes`. Reads use `cypher.read` and never
    open a transaction.
 3. **Stamp every node and relationship you create or change** (plan D29).
+   A job publishes only what a step changed, and reads that from these
+   stamps (`store/changes.py`): a change left unstamped is published only
+   with another change, if one follows.
+   A write that leaves a value as it was changes nothing, so do not rewrite
+   a time of the run (a "last seen") on what did not change.
    `merge_node` and `move_node` do it for you. In your own statement:
    - `SET n += $prov` on what it creates; on a `MERGE`,
      `ON CREATE SET r += $prov`.
@@ -38,8 +43,8 @@ guarantees. When you add or change a function:
      keeps only the last clause of each kind.
    - A path whose facts are not the binding's default source says so:
      `with provenance.source(Source.MODEL, model_name):` around a model call,
-     `Source.IMPORT` around an import, `Source.RULE` with the rule id. The
-     query history does it in `catalog/store/queries.py`.
+     `Source.FEATURE_GROUP` with the feature group around an ingest of it,
+     `Source.RULE` with the rule id.
    - A reset followed by a set restamps what did not change. Write the final
      value once per node instead (`_replace_pks` in
      `catalog/store/schemas.py`).

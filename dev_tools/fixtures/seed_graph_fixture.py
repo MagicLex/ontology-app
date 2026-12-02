@@ -23,26 +23,19 @@ Two deliberate choices:
 The replay builds it on a candidate of the test session's graph, bound for
 the read golden alone and discarded afterwards (``test_golden.py``).
 
-The catalog comes from the recording of what ingest takes from pagila and
+The catalog comes from the recording of what ingest took from pagila and
 chinook (:mod:`dev_tools.fixtures.recorded_catalog`), so the fixture needs no
-source database. While the connectors exist it can also be read from the
-sources named in ``CONNECTION_STRINGS`` (``source="connectors"``), which is
-how the recording is checked against them
-(``auto_ontology/dal/tests/test_golden_fixture.py``).
+source database.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from typing import Any, Literal
+from typing import Any
 
 
 logger = logging.getLogger("dev_tools.fixtures.seed_graph_fixture")
-
-#: Where the catalog is read from: the recording, or the fixture databases
-#: through the connectors.
-Source = Literal["recording", "connectors"]
 
 
 # ---------------------------------------------------------------------------
@@ -50,38 +43,25 @@ Source = Literal["recording", "connectors"]
 # ---------------------------------------------------------------------------
 
 
-def catalogs(source: Source) -> Iterator[Any]:
-    """Each fixture database as ingest reads it, pagila then chinook, open
-    until the caller closes it. Only ``connectors`` imports a connector."""
-    if source == "recording":
-        from dev_tools.fixtures import recorded_catalog
+def catalogs() -> Iterator[Any]:
+    """Each fixture database as ingest reads it, pagila then chinook."""
+    from dev_tools.fixtures import recorded_catalog
 
-        for database in recorded_catalog.DATABASES:
-            yield recorded_catalog.load(database)
-        return
-
-    from auto_ontology.connectors.registry import create_connector
-    from dev_tools.fixtures import record_catalog
-
-    for connection_string in record_catalog.connection_strings():
-        yield create_connector(connection_string)
+    for database in recorded_catalog.DATABASES:
+        yield recorded_catalog.load(database)
 
 
-def ingest_catalog(source: Source = "recording") -> None:
+def ingest_catalog() -> None:
     """Write both fixture databases' catalogs into the graph.
 
     Raises :class:`~dev_tools.fixtures.recorded_catalog.RecordingError` when
-    the recording lacks what ingest reads; with ``connectors``, exits when
-    ``CONNECTION_STRINGS`` names no source.
+    the recording lacks what ingest reads.
     """
     from auto_ontology.catalog import ingest_catalog as write_catalog
 
-    for catalog in catalogs(source):
-        try:
-            logger.info("ingesting %s (%s)", catalog.database_name, catalog.dialect)
-            write_catalog(catalog)
-        finally:
-            catalog.close()
+    for catalog in catalogs():
+        logger.info("ingesting %s (%s)", catalog.database_name, catalog.dialect)
+        write_catalog(catalog)
 
 
 # ---------------------------------------------------------------------------
@@ -257,69 +237,6 @@ SEMANTIC_FKS: tuple[tuple[tuple[str, str, str, str], tuple[str, str]], ...] = (
     (("pagila", "public", "inventory", "film_id"), ("Film", "film id")),
 )
 
-# (name, description, expression, term name, source)
-#
-# Every statement must reference at least one column by name. ``parse_query_single``
-# resolves tables *through column references*, so a bare ``SELECT count(*) FROM film``
-# is rejected as "doesn't reference any table known to the catalog" even when the
-# table is catalogued.
-SQL_ATTRIBUTES: tuple[tuple[str, str, str, str, str], ...] = (
-    (
-        "total revenue",
-        "Sum of all payment amounts.",
-        "SELECT sum(amount) FROM payment",
-        "Payment",
-        "manual",
-    ),
-    (
-        "film count",
-        "Number of films in the catalog.",
-        "SELECT count(film_id) FROM film",
-        "Film",
-        "sql",
-    ),
-    (
-        "films per category",
-        "Film count grouped by category, via the bridge table.",
-        "SELECT c.name, count(fc.film_id) FROM film_category fc "
-        "JOIN category c ON c.category_id = fc.category_id GROUP BY c.name",
-        "Film",
-        "bridgeTable",
-    ),
-    (
-        "customer lifetime value",
-        "Total paid by each customer.",
-        "SELECT customer_id, sum(amount) FROM payment GROUP BY customer_id",
-        "Customer",
-        "table",
-    ),
-)
-
-CUSTOM_ANALYSES: tuple[tuple[str, str, str], ...] = (
-    (
-        "Top rented films",
-        "Films ordered by rental count.",
-        "SELECT f.title, count(r.rental_id) AS rentals FROM rental r "
-        "JOIN inventory i ON i.inventory_id = r.inventory_id "
-        "JOIN film f ON f.film_id = i.film_id "
-        "GROUP BY f.title ORDER BY rentals DESC",
-    ),
-    (
-        "Revenue by staff",
-        "Payment totals per staff member.",
-        "SELECT staff_id, sum(amount) AS revenue FROM payment GROUP BY staff_id",
-    ),
-)
-
-PQL_ANALYSES: tuple[tuple[str, str, str, str], ...] = (
-    (
-        "pql-churn",
-        "Customer churn",
-        "Predict which customers stop renting.",
-        "PREDICT COUNT(rental.*, 30, days) = 0 FOR EACH customer.customer_id",
-    ),
-)
-
 
 def seed_terms() -> dict[str, str]:
     from auto_ontology.dal.terms import update_term, upsert_table_term
@@ -375,41 +292,6 @@ def seed_semantic_fks(attr_ids: dict[tuple[str, str], str]) -> None:
 
     for (db, schema, table, column), key in SEMANTIC_FKS:
         merge_semantic_fk(_column_id(db, schema, table, column), attr_ids[key])
-
-
-def seed_sql_attributes(term_ids: dict[str, str]) -> list[str]:
-    from auto_ontology.server.sql_attributes import service
-
-    created: list[str] = []
-    for name, description, expression, term_name, source in SQL_ATTRIBUTES:
-        row = service.create_sql_attribute(
-            name=name,
-            description=description,
-            expression=expression,
-            term_id=term_ids[term_name],
-            source=source,
-        )
-        created.append(row["id"])
-    return created
-
-
-def seed_custom_analyses() -> list[str]:
-    from auto_ontology.server.custom_analyses import service
-
-    created: list[str] = []
-    for name, description, sql in CUSTOM_ANALYSES:
-        row = service.create_custom_analysis(
-            name=name, description=description, sql=sql
-        )
-        created.append(row["id"])
-    return created
-
-
-def seed_pql_analyses() -> None:
-    from auto_ontology.dal.pql_analyses import upsert_pql_analysis_node
-
-    for analysis_id, name, description, pql in PQL_ANALYSES:
-        upsert_pql_analysis_node(analysis_id, name, description, pql)
 
 
 def seed_zones() -> list[dict[str, Any]]:
@@ -484,7 +366,7 @@ def reset_graph() -> None:
     logger.info("store cleared")
 
 
-def build(*, reset: bool, source: Source = "recording") -> None:
+def build(*, reset: bool) -> None:
     """Write the fixture into the bound graph; ``reset`` empties it first.
 
     The caller stubs the embed calls and binds the graph
@@ -493,26 +375,17 @@ def build(*, reset: bool, source: Source = "recording") -> None:
     if reset:
         reset_graph()
 
-    logger.info("ingesting catalogs from the %s...", source)
-    ingest_catalog(source)
+    logger.info("ingesting the recorded catalogs...")
+    ingest_catalog()
 
     logger.info("seeding terms...")
-    term_ids = seed_terms()
+    seed_terms()
 
     logger.info("seeding column attributes...")
     attr_ids = seed_column_attributes()
 
     logger.info("seeding semantic FKs...")
     seed_semantic_fks(attr_ids)
-
-    logger.info("seeding SQL attributes...")
-    seed_sql_attributes(term_ids)
-
-    logger.info("seeding custom analyses...")
-    seed_custom_analyses()
-
-    logger.info("seeding PQL analyses...")
-    seed_pql_analyses()
 
     logger.info("seeding zones...")
     zones = seed_zones()
@@ -528,9 +401,6 @@ def _log_summary(zones: list[dict[str, Any]]) -> None:
     store-specific query, so it counts what the DAL can see.
     """
     from auto_ontology.dal.datasources import fetch_databases, fetch_schemas_by_ids
-    from auto_ontology.dal.custom_analyses import list_custom_analyses
-    from auto_ontology.dal.pql_analyses import list_pql_analyses
-    from auto_ontology.dal.sql_attributes import list_sql_attributes
     from auto_ontology.dal.terms import count_terms
 
     columns = fetch_schemas_by_ids()
@@ -539,9 +409,6 @@ def _log_summary(zones: list[dict[str, Any]]) -> None:
         "tables": len({row["table_id"] for row in columns}),
         "columns": len(columns),
         "terms": count_terms(),
-        "sql_attributes": len(list_sql_attributes()),
-        "custom_analyses": len(list_custom_analyses()),
-        "pql_analyses": len(list_pql_analyses()),
     }
     logger.info("--- fixture ---")
     for name, total in counts.items():

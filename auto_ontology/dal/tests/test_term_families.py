@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 
-from auto_ontology.catalog.store.queries import get_sql_by_full_query
 from auto_ontology.dal import term_families as tf
 from auto_ontology.dal.tests.builders import Ontology
 from auto_ontology.infra.mysql import store_configured
@@ -44,27 +43,6 @@ class Database:
     def term_of(self, table_id: str) -> str:
         return self._terms[table_id]
 
-    def statement(self, label: str, owner: str | None = None) -> str:
-        """A statement of the query history, or of a SqlAttribute or a
-        CustomAnalysis when *owner* says so; returns its id."""
-        sql = f"SELECT 1 -- {self.prefix}-{label}"
-        name = f"{self.prefix}-{label}"
-        if owner == _SQL_ATTRIBUTE:
-            self.ontology.sql_attribute(name, expression=sql)
-        elif owner == _CUSTOM_ANALYSIS:
-            self.ontology.custom_analysis(name, sql=sql)
-        else:
-            return self.ontology.statement(sql)
-        statement_id = get_sql_by_full_query(sql)
-        assert statement_id is not None
-        return statement_id
-
-    def join(self, source: str, target: str, *statements: str) -> None:
-        for statement_id in statements:
-            self.ontology.column_join(
-                self.columns[source], self.columns[target], statement_id=statement_id
-            )
-
     def fk(self, source: str, target: str) -> None:
         self.ontology.foreign_key(self.columns[source], self.columns[target])
 
@@ -75,10 +53,6 @@ def world(ontology: Ontology):
         return Database(ontology, label)
 
     return make
-
-
-_SQL_ATTRIBUTE = "SqlAttribute"
-_CUSTOM_ANALYSIS = "CustomAnalysis"
 
 
 def _pairs(rows: list[dict]) -> set[tuple[str, str, str]]:
@@ -99,26 +73,16 @@ def test_candidates_carry_columns_in_ordinal_order(world) -> None:
     assert rows[0]["term_id"] == db.term_of(rooms)
 
 
-def test_edges_keep_declared_keys_and_customer_joins_only(world) -> None:
+def test_edges_are_the_declared_keys(world) -> None:
     db = world("shop")
-    db.table("ROOMS", ["ROOM_ID", "BUILDING_ID", "STAFF_ID", "VISIT_ID"])
+    db.table("ROOMS", ["ROOM_ID", "BUILDING_ID", "STAFF_ID"])
     db.table("BUILDING", ["BUILDING_ID"])
     db.table("STAFF", ["STAFF_ID"])
-    db.table("VISITS", ["VISIT_ID"])
-    db.table("AUDIT", ["ROOM_ID"])
 
     db.fk("ROOMS.BUILDING_ID", "BUILDING.BUILDING_ID")
-    customer = db.statement("customer")
-    generated = db.statement("generated", owner=_SQL_ATTRIBUTE)
-    analysis = db.statement("analysis", owner=_CUSTOM_ANALYSIS)
-    db.join("ROOMS.STAFF_ID", "STAFF.STAFF_ID", customer)
-    db.join("ROOMS.VISIT_ID", "VISITS.VISIT_ID", generated, analysis)
-    db.join("AUDIT.ROOM_ID", "ROOMS.ROOM_ID", generated, customer)
 
     assert _pairs(tf.fetch_family_edges(db.name)) == {
         ("BUILDING_ID", "BUILDING_ID", "fk"),
-        ("STAFF_ID", "STAFF_ID", "sql"),
-        ("ROOM_ID", "ROOM_ID", "sql"),
     }
 
 
@@ -126,9 +90,9 @@ def test_edges_stay_inside_the_database(world) -> None:
     shop, warehouse = world("shop"), world("warehouse")
     shop.table("ROOMS", ["BUILDING_ID"])
     warehouse.table("BUILDING", ["BUILDING_ID"])
-    # Ingestion records keys within one database; an import may record one
-    # across two.
-    shop.ontology.imported_foreign_key(
+    # Ingestion records keys within one database; a key across two is
+    # written directly.
+    shop.ontology.foreign_key_across(
         shop.columns["ROOMS.BUILDING_ID"], warehouse.columns["BUILDING.BUILDING_ID"]
     )
 
@@ -166,6 +130,30 @@ def test_replace_swaps_out_the_previous_families(world) -> None:
     assert linked == 1
     assert _families(shop) == {"NEW": {(new, "ROOMS")}}
     assert _families(warehouse) == {"V1": {(theirs, "STOCK")}}
+
+
+def test_replace_with_the_stored_families_changes_nothing(world) -> None:
+    """Finding F4: a compile with nothing changed found the same families and
+    recreated them under new ids, a change to publish."""
+    from auto_ontology.store import changes
+
+    shop = world("shop")
+    old = shop.term_of(shop.table("OLD_ROOMS", ["ID"]))
+    new = shop.term_of(shop.table("NEW_ROOMS", ["ID"]))
+    families = [(shop.schema, "ROOMS", {old: "OLD", new: "NEW"})]
+    tf.replace_term_families(shop.name, families)
+    stored = tf.fetch_table_families(shop.name)
+
+    start = changes.mark()
+    assert tf.replace_term_families(shop.name, families) == 2
+    assert changes.since(start) == changes.Changes()
+    assert tf.fetch_table_families(shop.name) == stored
+
+    assert (
+        tf.replace_term_families(shop.name, [(shop.schema, "ROOMS", {old: "OLD"})]) == 1
+    )
+    assert changes.since(start).graph
+    assert _families(shop) == {"ROOMS": {(old, "OLD")}}
 
 
 def test_table_families_map_tables_through_their_terms(world) -> None:

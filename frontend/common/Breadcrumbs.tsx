@@ -20,7 +20,10 @@ const CRUMB_MAX_WIDTH = 'max-w-64';
 
 export const Breadcrumbs = ({ items }: BreadcrumbsProps) => {
 	return (
-		<nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm">
+		<nav
+			aria-label="Breadcrumb"
+			className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground"
+		>
 			{items.map((item, i) => {
 				const isLast = i === items.length - 1;
 
@@ -29,19 +32,17 @@ export const Breadcrumbs = ({ items }: BreadcrumbsProps) => {
 						{i > 0 && (
 							<Icon
 								name={IconName.ChevronRight}
-								className="h-3.5 w-3.5 shrink-0 text-secondary dark:text-zinc-600"
+								className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
 							/>
 						)}
 						{isLast || !item.href ? (
-							<span
-								className={`min-w-0 ${CRUMB_MAX_WIDTH} text-heading dark:text-zinc-100`}
-							>
+							<span className={`min-w-0 ${CRUMB_MAX_WIDTH} text-foreground`}>
 								<Text text={item.label} />
 							</span>
 						) : (
 							<Link
 								to={item.href}
-								className={`min-w-0 ${CRUMB_MAX_WIDTH} text-body transition-colors hover:text-heading dark:text-zinc-400 dark:hover:text-zinc-100`}
+								className={`min-w-0 ${CRUMB_MAX_WIDTH} rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50`}
 							>
 								<Text text={item.label} />
 							</Link>

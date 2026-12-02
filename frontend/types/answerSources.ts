@@ -4,53 +4,11 @@
 
 /** Mirrors `AnswerSources` in `auto_ontology/server/models.py`. Times are ISO 8601 UTC. */
 
-export type SourceFeatureGroup = {
-	name: string;
-	version: number;
-};
+import type { ReviewState } from '@/enums/documents';
+import type { SemanticQuery } from '@/types/semanticQuery';
 
-/** A table a statement read. */
-export type SourceTable = {
-	database: string | null;
-	schema_name: string | null;
-	name: string;
-	/** Read from the source as it was at `read_at`, which no commit names. */
-	read: 'live';
-	read_at: string;
-	/** `unknown` when it could not be looked up. */
-	mount: 'mounted' | 'not_mounted' | 'unknown';
-	feature_group: SourceFeatureGroup | null;
-};
-
-/** One SQL statement the answer sent to a database. */
-export type SourceStatement = {
-	sql: string;
-	/** `answer` for the query whose rows are the answer. */
-	role: 'answer' | 'exploration';
-	database: string | null;
-	/** The Hopsworks data source the database is read through. */
-	connection: string | null;
-	engine: string | null;
-	started_at: string;
-	finished_at: string | null;
-	rows: number | null;
-	error: string | null;
-	tables: SourceTable[];
-};
-
-export type SourceSemanticQuery = {
-	project: string;
-	saved_query: string;
-	build: number | null;
-};
-
-export type SourceAnalysis = {
-	id: string;
-	name: string;
-	fingerprint: string;
-	/** `retrieved`, `reference` or `executed`. */
-	stage: string;
-};
+/** A saved query the semantic layer ran, or the query chat wrote. */
+export type SourceSemanticQuery = SemanticQuery;
 
 export type SourceModels = {
 	reasoning_llm: string | null;
@@ -83,19 +41,54 @@ export type SourceEntityResolution = {
 	omitted: number;
 };
 
+/** A statement of a document an answer rests on. */
+export type SourcePassageItem = {
+	kind: string;
+	id: string;
+	name: string | null;
+	state: ReviewState;
+	/** `answer` when the answer names it, `query` when the query was planned with it. */
+	used_for: 'answer' | 'query';
+};
+
+/** A passage of a document an answer rests on (HWORKS-3942 plan D8). */
+export type SourcePassage = {
+	/** The citation's number in the answer, null for a passage only the query used. */
+	number: number | null;
+	passage_id: string;
+	document_id: string;
+	name: string;
+	path: string;
+	folder: string;
+	/** A PDF's 1-based page. */
+	page: number | null;
+	heading: string | null;
+	sheet: string | null;
+	cell_range: string | null;
+	quote: string;
+	distance: number | null;
+	/** `text`, or `scan` when a vision model read a page without text. */
+	origin: string;
+	found_by: string;
+	items: SourcePassageItem[];
+	project_id: number | null;
+	/** The Hopsworks file browser's address of the file at its page. */
+	link: string | null;
+};
+
 /** Where one answer came from and when. */
 export type AnswerSources = {
 	question: string;
 	/** The published ontology checkpoint; null when none was published. */
 	ontology_generation: string | null;
-	statements: SourceStatement[];
 	semantic_query: SourceSemanticQuery | null;
-	analyses_used: SourceAnalysis[];
 	models: SourceModels;
 	/** The names in the question resolved to entities before the agent ran. */
 	entity_resolutions: SourceEntityResolution[];
 	/** Why that lookup, or its part by embedding, did not run; absent from older answers. */
 	entity_resolution_skipped?: string | null;
+	/** The cited passages by number, then those the query used; absent from older answers. */
+	passages?: SourcePassage[];
 	started_at: string;
 	finished_at: string;
 };

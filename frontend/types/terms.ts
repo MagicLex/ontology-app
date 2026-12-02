@@ -24,7 +24,7 @@ export type Term = {
 	description_certified: boolean;
 	/**
 	 * Aggregate three-state certification status: the term's own
-	 * name/description flags plus every column & sql attribute flag, rolled up
+	 * name/description flags plus every column attribute flag, rolled up
 	 * server-side (see `_certification_flags_clause` in auto_ontology/dal/terms.py). Both
 	 * `/terms` and `/terms/{id}` return it, and every certification PATCH
 	 * returns the recomputed value — never derive it on the client.
@@ -32,6 +32,11 @@ export type Term = {
 	certification: CertificationStatus;
 	/** A user id or a group id. Null when the term is unassigned. */
 	owner_id?: string | null;
+	/**
+	 * In the organisation's glossary: a document made it, or a person
+	 * edited or certified it. Otherwise it stands for a table.
+	 */
+	glossary?: boolean;
 	/**
 	 * Chips on the list card. The paged list resolves them with the page.
 	 * Absent only on a response that predates that, which the card treats as
@@ -84,20 +89,35 @@ export type ColumnAttribute = {
 	certified: boolean;
 } & GlossaryActivity;
 
-export type SqlAttribute = {
+export type MetricType = 'simple' | 'ratio' | 'derived' | 'cumulative' | 'conversion';
+
+/** How a metric entered the semantic layer. */
+export type MetricOrigin = 'generated' | 'drafted' | 'authored';
+
+/** A metric of the semantic project that reads one of a Term's tables. */
+export type TermMetric = {
 	id: string;
 	name: string;
+	label: string | null;
 	description: string | null;
-	expression: string | null;
-	source: string | null;
-	sql: string | null;
-	term_id: string;
-	term_name: string;
-	tags?: TagChip[];
-	certified: boolean;
-	/** A user id or a group id. Null when the attribute is unassigned. */
-	owner_id?: string | null;
-} & GlossaryActivity;
+	type: MetricType | null;
+	origin: MetricOrigin | null;
+};
+
+/** A column of a Term's tables and the semantic layer's group-by over it. */
+export type TermDimension = {
+	column_id: string;
+	column_name: string;
+	table_id: string;
+	table_name: string;
+	/** Such as `order__status`. */
+	dimension: string;
+};
+
+export type TermMetrics = {
+	metrics: TermMetric[];
+	dimensions: TermDimension[];
+};
 
 export type RelatedTerm = {
 	id: string;

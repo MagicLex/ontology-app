@@ -155,6 +155,25 @@ def test_a_search_filters_before_it_takes_the_top_results(
         vectors.search(DATA, [1.0, 2.0], 3)
 
 
+def test_the_writes_count_what_changed_the_store(local_vectors: LocalStore) -> None:
+    """What a job's publication point reads to tell whether a step changed
+    the vectors (finding F4)."""
+    vectors = VectorsStore.on(local_vectors)
+    vectors.prepare(SPACE)
+    made = vectors.writes
+    assert made > 0
+    vectors.prepare(SPACE)
+    vectors.remove(["gone"])
+    vectors.built_for(_head(2))
+    built = vectors.writes
+    assert built == made + 1
+    vectors.built_for(_head(2))
+    assert vectors.writes == built
+    vectors.put([(_document("a"), [1.0] * 16)])
+    vectors.remove(["a"])
+    assert vectors.writes == built + 2
+
+
 def test_the_graph_a_store_is_built_for_only_moves_forward(
     local_vectors: LocalStore,
 ) -> None:

@@ -12,11 +12,17 @@ jobs (plans D16, D50).
   <system dir>/chats/               the app's chat transcripts, and
   <system dir>/analytics/           the questions asked of it
                                     (:mod:`auto_ontology.infra.chat_files`)
+  <system dir>/dashboard/           what the queries of the dashboard's tiles
+                                    returned
+                                    (:mod:`auto_ontology.infra.dashboard_files`)
   /workspace/.ontology/             the app's local directory: its accepted
                                     generations and its candidate
   $HOME/.ontology/<slug>/           a job's local directory: its candidate
   Resources/ontology/<slug>/graph/  the project's copy, which every member
                                     may read
+  Resources/ontology/<slug>/semantic/
+                                    the root of the system's semantic project
+                                    (plan D40), which every member may read
 
 The system directory is the directory of ``ontology.yaml``
 (:func:`auto_ontology.hopsworks.config.config_path`). ``ONTOLOGY_STORE_ROOT``
@@ -40,6 +46,7 @@ from auto_ontology.vectors.schema import VECTORS_MODEL
 STORE_ROOT_VARIABLE = "ONTOLOGY_STORE_ROOT"
 GRAPH = "graph"
 VECTORS = "vectors"
+SEMANTIC = "semantic"
 #: Under ``/workspace``, which outlives a restart of the app's container and
 #: not the pod.
 APP_BASE = Path("/workspace/.ontology")
@@ -140,6 +147,18 @@ def job_base(config: OntologyConfig) -> Path:
     :func:`~auto_ontology.store.writer.writer`: one per system, so two
     systems' jobs on one machine never share a candidate."""
     return Path.home() / ".ontology" / config.name
+
+
+def semantic_root(config: OntologyConfig) -> tuple[Path, str]:
+    """The root of the system's semantic project: where a process writes it,
+    through the HopsFS mount or under ``ONTOLOGY_STORE_ROOT``, and its path
+    in the project, ``Resources/ontology/<slug>/semantic``, which every
+    member can read, as a compile started by any member's query must."""
+    relative = f"{_PROJECT_DATASET}/ontology/{config.name}/{SEMANTIC}"
+    local = _local_root()
+    if local is not None:
+        return local / SEMANTIC, relative
+    return _HOPSFS / relative, relative
 
 
 def project_copy_root(config: OntologyConfig) -> Path:

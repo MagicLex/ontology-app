@@ -16,16 +16,9 @@ export const ViewToggle = ({ layer, onToggle }: ViewToggleProps) => {
 	const isSemantic = layer === ExplorationLayer.Semantic;
 
 	return (
-		<Button
-			theme={ButtonTheme.Primary}
-			size={Size.LARGE}
-			type="button"
-			onClick={onToggle}
-			iconPosition="left"
-			shadow
-		>
-			<Icon name={isSemantic ? IconName.Database : IconName.Terms} className="h-4 w-4" />
-			Switch to {isSemantic ? 'Data Objects' : 'Semantic Objects'}
+		<Button theme={ButtonTheme.Secondary} size={Size.REGULAR} type="button" onClick={onToggle}>
+			<Icon name={isSemantic ? IconName.Database : IconName.Terms} />
+			Switch to {isSemantic ? 'data objects' : 'semantic objects'}
 		</Button>
 	);
 };

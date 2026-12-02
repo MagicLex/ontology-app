@@ -2,9 +2,9 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The search named cases' store: two databases of ``qk`` tables, with
-statements, Terms, attributes and analyses hung on them as the other groups
-write them (:func:`seed`)."""
+"""The search named cases' store: two databases of ``qk`` tables, with Terms,
+attributes and analyses hung on them as the other groups write them
+(:func:`seed`)."""
 
 from __future__ import annotations
 
@@ -114,13 +114,6 @@ TERMS: dict[str, tuple[str | None, str, list[str], bool, bool, str | None]] = {
         None,
     ),
 }
-EMAILS = "SELECT qk_email AS qk_mail FROM qk_customers"
-AMOUNTS = "SELECT sum(qk_amount) AS qk_sum FROM qk_monthly_orders"
-#: Each statement and the columns it reads.
-STATEMENTS = {
-    EMAILS: ("qk_shop.public.qk_customers.qk_email",),
-    AMOUNTS: ("qk_shop.qk_sales.qk_monthly_orders.qk_amount",),
-}
 #: Name to ``(Term or None, column path, certified, description)``.
 COLUMN_ATTRIBUTES: dict[str, tuple[str | None, str, bool, str | None]] = {
     "qk order total": (
@@ -143,22 +136,15 @@ COLUMN_ATTRIBUTES: dict[str, tuple[str | None, str, bool, str | None]] = {
         None,
     ),
 }
-#: Name to ``(Term or None, statement, certified, description)``.
-SQL_ATTRIBUTES: dict[str, tuple[str | None, str, bool, str | None]] = {
-    "qk revenue sum": ("qk Revenue", AMOUNTS, True, "Sum of qk amounts"),
-    "qk email domain": ("qk Customer", EMAILS, False, None),
-    "qk orphan sum": (None, AMOUNTS, False, None),
-}
 CUSTOM_ANALYSES = {
     "qk top customers": "Who orders the most qk amount",
     "qk churn": None,
 }
-PQL_ANALYSES = {"qk forecast": "qk orders next month"}
 
 
 def seed(overlay: Any, ids: dict[str, str]) -> None:
-    """The catalog, statements, Terms, attributes and analyses, ids into
-    *ids*: a catalog node by its dotted path, anything else by name."""
+    """The catalog, Terms, attributes and analyses, ids into *ids*: a catalog
+    node by its dotted path, anything else by name."""
     for database, schemas in CATALOG.items():
         ids[database] = overlay.database_with(database, DATABASE_DESCRIPTIONS[database])
         for schema, tables in schemas.items():
@@ -174,8 +160,6 @@ def seed(overlay: Any, ids: dict[str, str]) -> None:
                         column,
                         {} if text is None else {"description": text},
                     )
-    for text, columns in STATEMENTS.items():
-        ids[text] = overlay.sql(text, [ids[path] for path in columns])
     for name, (table, source, synonyms, by_name, by_text, text) in TERMS.items():
         ids[name] = overlay.term_with(name, source, synonyms, by_name, by_text, text)
         if table is not None:
@@ -183,15 +167,8 @@ def seed(overlay: Any, ids: dict[str, str]) -> None:
     for name, (term, column, certified, text) in COLUMN_ATTRIBUTES.items():
         ids[name] = overlay.column_attribute(name, ids.get(term or ""), ids[column])
         overlay.attribute_facts("ColumnAttribute", ids[name], certified, text)
-    for name, (term, statement, certified, text) in SQL_ATTRIBUTES.items():
-        ids[name] = overlay.statement_attribute(
-            name, ids.get(term or ""), ids[statement]
-        )
-        overlay.attribute_facts("SqlAttribute", ids[name], certified, text)
     for name, text in CUSTOM_ANALYSES.items():
         ids[name] = overlay.custom_analysis(name, text)
-    for name, text in PQL_ANALYSES.items():
-        ids[name] = overlay.pql_analysis(name, text)
 
 
 class RelateSearchOverlay(RelateGovernanceOverlay):
@@ -248,16 +225,19 @@ class RelateSearchOverlay(RelateGovernanceOverlay):
             )
 
     def custom_analysis(self, name: str, description: str | None) -> str:
-        props: Row = {"name": name, "origin": "person", "state": "certified"}
+        from auto_ontology.store import graph_schema
+
+        props = graph_schema.node("CustomAnalysis").stored(
+            {
+                "name": name,
+                "origin": "suggested",
+                "state": "certified",
+                "structured_query": {"database": "qk_shop", "metrics": ["qk_amount"]},
+            }
+        )
         if description is not None:
             props["description"] = description
         return self._create("CustomAnalysis", props)
-
-    def pql_analysis(self, name: str, description: str | None) -> str:
-        props: Row = {"name": name, "pql": name}
-        if description is not None:
-            props["description"] = description
-        return self._create("PqlAnalysis", props)
 
     def rename(self, label: str, node_id: str, name: str) -> None:
         from auto_ontology.store import cypher, graph_schema

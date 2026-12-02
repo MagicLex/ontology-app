@@ -21,20 +21,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from dev_tools.fixtures.write_golden.normalise import MaybeUnstored
 
 #: An id nothing has. Bound to ``<missing>`` so it may appear in an error.
 MISSING_ID = "00000000-0000-4000-8000-00000000dead"
-
-#: Data source name to the database its (stubbed) connector reports.
-SOURCE_DATABASES = {
-    "pagila_source": "pagila",
-    "pagila_copy": "pagila",
-    "crm_source": "crm",
-}
 
 #: Tables whose column listing is read after every step, with any table the
 #: scenario creates. The graph and the export rows carry every column anyway.
@@ -50,12 +43,9 @@ WATCHED_TABLES = frozenset(
     }
 )
 
-#: When the query history of the ``history.*`` steps says its statements ran.
-HISTORY_FIRST_RUN = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
-HISTORY_SECOND_RUN = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
-
-#: Timestamps the scenario passes in itself, which the oracle keeps verbatim.
-LITERAL_TIMESTAMPS = (HISTORY_FIRST_RUN, HISTORY_SECOND_RUN)
+#: Timestamps the scenario passes in itself, which the oracle keeps verbatim:
+#: none since the query history's steps left (plan D47).
+LITERAL_TIMESTAMPS: tuple[datetime, ...] = ()
 
 
 class ScenarioAbort(RuntimeError):
@@ -162,24 +152,6 @@ class Context:
         ]
         return self._only(found, f"attribute {term}/{name}")
 
-    def sql_attribute(self, name: str) -> str:
-        from auto_ontology.dal import sql_attributes
-
-        found = self.call(sql_attributes.find_attr_by_name, name, None)
-        return self._only([found] if found else [], f"sql attribute {name}")["id"]
-
-    def analysis(self, name: str) -> str:
-        from auto_ontology.dal import custom_analyses
-
-        found = self.call(custom_analyses.find_analysis_by_name, name, None)
-        return self._only([found] if found else [], f"analysis {name}")["id"]
-
-    def pql(self, name: str) -> str:
-        from auto_ontology.dal import pql_analyses
-
-        found = self.call(pql_analyses.find_pql_analysis_by_name, name, None)
-        return self._only([found] if found else [], f"pql analysis {name}")["id"]
-
     def tag(self, name: str) -> str:
         from auto_ontology.dal import tags
 
@@ -256,13 +228,12 @@ def step(
 # ---------------------------------------------------------------------------
 #
 # The DAL has no function that deletes a term or a column attribute. They go
-# with a semantic reset, a replacing import, or the table they hang off, all
-# further down.
+# with a semantic reset or the table they hang off, both further down.
 
 
 def _edit_term(c: Context, term_id: str, *, by: str | None, **patch: Any) -> Any:
     """``PATCH /terms/{id}``, as its route composes it."""
-    from auto_ontology.dal import sql_attributes, terms
+    from auto_ontology.dal import terms
     from auto_ontology.server.terms import service
 
     row = c.call(
@@ -281,11 +252,6 @@ def _edit_term(c: Context, term_id: str, *, by: str | None, **patch: Any) -> Any
         return None
     content = "name" in patch or "description" in patch
     renamed = content and (row.get("old_name") or "").strip() != row["name"].strip()
-    if renamed:
-        c.call(
-            sql_attributes.clear_sql_attribute_description_suggestions_for_term,
-            term_id,
-        )
     if content:
         c.call(service.refresh_term_vectors, term_id, refresh_dependent_attrs=renamed)
     return {**row, "certification": c.call(terms.get_term_certification, term_id)}
@@ -354,19 +320,6 @@ def _(c: Context) -> Any:
 def _(c: Context) -> Any:
     return _edit_term(
         c, c.term("Actor"), by="alice", description="A credited performer."
-    )
-
-
-@step("sql_attribute.suggestion.cache")
-def _(c: Context) -> Any:
-    # The suggester asks an LLM and then stores its answer with this call;
-    # only the store's half is driven here.
-    from auto_ontology.dal import sql_attributes
-
-    return c.call(
-        sql_attributes.set_sql_attribute_description_suggestion,
-        c.sql_attribute("film count"),
-        "How many films the catalog holds.",
     )
 
 
@@ -836,410 +789,6 @@ def _(c: Context) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# SQL attributes, and the statements they share with query history
-# ---------------------------------------------------------------------------
-
-RENTAL_COUNT_SQL = "SELECT count(rental_id) FROM rental"
-RENTALS_PER_STORE_SQL = (
-    "SELECT i.store_id, count(r.rental_id) FROM rental r "
-    "JOIN inventory i ON i.inventory_id = r.inventory_id GROUP BY i.store_id"
-)
-
-
-def _create_sql_attribute(
-    c: Context, name: str, expression: str, term_id: str, **more: Any
-) -> Any:
-    from auto_ontology.server.sql_attributes import service
-
-    row = c.call(
-        service.create_sql_attribute,
-        name=name,
-        description=more.pop("description", f"About {name}."),
-        expression=expression,
-        term_id=term_id,
-        **more,
-    )
-    # The parser's id for the statement, which is the stored one only when
-    # this call created the row and not when the text was already there.
-    return {**row, "sql_id": MaybeUnstored(row["sql_id"])}
-
-
-def _update_sql_attribute(c: Context, attr_id: str, **patch: Any) -> Any:
-    from auto_ontology.server.sql_attributes import service
-
-    return c.call(service.update_sql_attribute, attr_id=attr_id, touch=True, **patch)
-
-
-def _ingest_history(c: Context, rows: list[dict[str, Any]]) -> Any:
-    """Query history, through the catalog's own ingestion of a query log."""
-    import pandas as pd
-
-    from auto_ontology.catalog import sql_parse
-    from auto_ontology.server import sql_utils
-
-    return c.call(
-        sql_parse.populate_queries,
-        c.call(sql_utils.get_schemas, "pagila"),
-        pd.DataFrame(rows),
-        1,
-        ["postgres"],
-    )
-
-
-@step("sql_attribute.create")
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c,
-        "actor count",
-        "SELECT count(actor_id) FROM actor",
-        c.term("Actor"),
-        description="How many actors there are.",
-        created_by="alice",
-        owner_id="alice",
-    )
-
-
-@step("sql_attribute.create.name_taken", fails=True)
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "actor count", "SELECT max(actor_id) FROM actor", c.term("Actor")
-    )
-
-
-@step("sql_attribute.create.same_sql_on_the_term", fails=True)
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "actor total", "select  COUNT(actor_id)\nfrom actor", c.term("Actor")
-    )
-
-
-@step("sql_attribute.create.missing_term", fails=True)
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "orphan count", "SELECT count(actor_id) FROM actor", MISSING_ID
-    )
-
-
-@step("sql_attribute.create.unknown_table", fails=True)
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "ghost count", "SELECT count(ghost_id) FROM ghost", c.term("Actor")
-    )
-
-
-@step("sql_attribute.edit.description")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c,
-        c.sql_attribute("actor count"),
-        description="The number of credited actors.",
-        modified_by="bob",
-    )
-
-
-@step("sql_attribute.edit.certify_and_reassign")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c,
-        c.sql_attribute("actor count"),
-        certified=True,
-        owner_id="bob",
-        set_owner=True,
-        modified_by="alice",
-    )
-
-
-@step("sql_attribute.suggestion.cache_again")
-def _(c: Context) -> Any:
-    from auto_ontology.dal import sql_attributes
-
-    return c.call(
-        sql_attributes.set_sql_attribute_description_suggestion,
-        c.sql_attribute("actor count"),
-        "Counts the rows of actor.",
-    )
-
-
-@step("sql_attribute.edit.rename")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c, c.sql_attribute("actor count"), name="number of actors", modified_by="bob"
-    )
-
-
-@step("sql_attribute.edit.nothing_changes")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c, c.sql_attribute("number of actors"), name="number of actors"
-    )
-
-
-@step("sql_attribute.edit.name_taken", fails=True)
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c, c.sql_attribute("number of actors"), name="film count"
-    )
-
-
-@step("sql_attribute.replace.expression")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c,
-        c.sql_attribute("number of actors"),
-        name="number of actors",
-        description="Distinct credited actors.",
-        expression="SELECT count(DISTINCT actor_id) FROM film_actor",
-        term_id=c.term("Actor"),
-        modified_by="alice",
-    )
-
-
-@step("sql_attribute.replace.name_taken", fails=True)
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c,
-        c.sql_attribute("number of actors"),
-        name="film count",
-        expression="SELECT count(actor_id) FROM actor",
-        term_id=c.term("Actor"),
-    )
-
-
-@step("sql_attribute.replace.missing")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c,
-        MISSING_ID,
-        name="nobody",
-        expression="SELECT count(actor_id) FROM actor",
-        term_id=c.term("Actor"),
-    )
-
-
-@step("history.ingest")
-def _(c: Context) -> Any:
-    return _ingest_history(
-        c,
-        [
-            {"query_text": RENTAL_COUNT_SQL, "end_time": HISTORY_FIRST_RUN, "count": 3},
-            {
-                "query_text": RENTALS_PER_STORE_SQL,
-                "end_time": HISTORY_FIRST_RUN,
-                "count": 1,
-            },
-        ],
-    )
-
-
-@step("history.ingest.statement_seen_again")
-def _(c: Context) -> Any:
-    return _ingest_history(
-        c,
-        [{"query_text": RENTAL_COUNT_SQL, "end_time": HISTORY_SECOND_RUN, "count": 2}],
-    )
-
-
-@step("sql_attribute.create.on_a_statement_history_holds")
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "rental count", RENTAL_COUNT_SQL, c.term("Rental"), source="sql"
-    )
-
-
-@step("sql_attribute.delete.statement_stays")
-def _(c: Context) -> Any:
-    from auto_ontology.server.sql_attributes import service
-
-    return c.call(service.delete_sql_attribute, c.sql_attribute("rental count"))
-
-
-@step("sql_attribute.delete.missing")
-def _(c: Context) -> Any:
-    from auto_ontology.server.sql_attributes import service
-
-    return c.call(service.delete_sql_attribute, MISSING_ID)
-
-
-# ---------------------------------------------------------------------------
-# Custom analyses
-# ---------------------------------------------------------------------------
-
-
-def _analyses() -> Any:
-    from auto_ontology.server.custom_analyses import service
-
-    return service
-
-
-@step("analysis.create")
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().create_custom_analysis,
-        "Actors per film",
-        "How many actors each film credits.",
-        "SELECT film_id, count(actor_id) FROM film_actor GROUP BY film_id",
-    )
-
-
-@step("analysis.create.name_taken", fails=True)
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().create_custom_analysis,
-        "Actors per film",
-        "Again.",
-        "SELECT film_id, max(actor_id) FROM film_actor GROUP BY film_id",
-    )
-
-
-@step("analysis.create.sql_taken", fails=True)
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().create_custom_analysis,
-        "Cast size",
-        "The same statement under another name.",
-        "SELECT film_id, count(actor_id) FROM film_actor GROUP BY film_id",
-    )
-
-
-@step("analysis.create.unknown_table", fails=True)
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().create_custom_analysis,
-        "Ghosts",
-        "Reads nothing the catalog has.",
-        "SELECT ghost_id FROM ghost",
-    )
-
-
-@step("analysis.create.on_a_statement_history_holds")
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().create_custom_analysis,
-        "Rentals per store",
-        "Rental counts by store.",
-        RENTALS_PER_STORE_SQL,
-    )
-
-
-@step("sql_attribute.create.on_the_analysis_statement")
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "rentals by store", RENTALS_PER_STORE_SQL, c.term("Rental")
-    )
-
-
-@step("analysis.replace")
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().update_custom_analysis,
-        c.analysis("Actors per film"),
-        "Cast size per film",
-        "The number of actors credited on each film.",
-        "SELECT film_id, count(DISTINCT actor_id) FROM film_actor GROUP BY film_id",
-    )
-
-
-@step("analysis.replace.name_taken", fails=True)
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().update_custom_analysis,
-        c.analysis("Cast size per film"),
-        "Rentals per store",
-        "Clashes.",
-        "SELECT film_id, min(actor_id) FROM film_actor GROUP BY film_id",
-    )
-
-
-@step("analysis.replace.missing")
-def _(c: Context) -> Any:
-    return c.call(
-        _analyses().update_custom_analysis,
-        MISSING_ID,
-        "Nobody",
-        "Nothing.",
-        "SELECT film_id FROM film_actor",
-    )
-
-
-@step("analysis.delete.takes_the_shared_statement")
-def _(c: Context) -> Any:
-    return c.call(_analyses().delete_custom_analysis, c.analysis("Rentals per store"))
-
-
-@step("analysis.delete.missing")
-def _(c: Context) -> Any:
-    return c.call(_analyses().delete_custom_analysis, MISSING_ID)
-
-
-# ---------------------------------------------------------------------------
-# PQL analyses
-# ---------------------------------------------------------------------------
-
-LATE_RETURNS_PQL = "PREDICT COUNT(rental.*, 7, days) > 0 FOR EACH customer.customer_id"
-
-
-def _pql() -> Any:
-    from auto_ontology.server.pql_analyses import service
-
-    return service
-
-
-@step("pql.create")
-def _(c: Context) -> Any:
-    return c.call(
-        _pql().create_pql_analysis,
-        "Late returns",
-        "Which customers will rent next week.",
-        LATE_RETURNS_PQL,
-    )
-
-
-@step("pql.create.name_taken", fails=True)
-def _(c: Context) -> Any:
-    return c.call(
-        _pql().create_pql_analysis,
-        "Late returns",
-        "Again.",
-        "PREDICT SUM(payment.amount, 30, days) FOR EACH customer.customer_id",
-    )
-
-
-@step("pql.create.pql_taken", fails=True)
-def _(c: Context) -> Any:
-    return c.call(
-        _pql().create_pql_analysis, "Next week", "Same query.", LATE_RETURNS_PQL
-    )
-
-
-@step("pql.replace")
-def _(c: Context) -> Any:
-    return c.call(
-        _pql().update_pql_analysis,
-        c.pql("Late returns"),
-        "Rentals next week",
-        "Whether a customer rents in the next seven days.",
-        "PREDICT COUNT(rental.*, 7, days) >= 1 FOR EACH customer.customer_id",
-    )
-
-
-@step("pql.replace.missing")
-def _(c: Context) -> Any:
-    return c.call(
-        _pql().update_pql_analysis, MISSING_ID, "Nobody", "Nothing.", "PREDICT 1"
-    )
-
-
-@step("pql.delete")
-def _(c: Context) -> Any:
-    return c.call(_pql().delete_pql_analysis, c.pql("Customer churn"))
-
-
-@step("pql.delete.missing")
-def _(c: Context) -> Any:
-    return c.call(_pql().delete_pql_analysis, MISSING_ID)
-
-
-# ---------------------------------------------------------------------------
 # Tags
 # ---------------------------------------------------------------------------
 
@@ -1344,13 +893,6 @@ def _(c: Context) -> Any:
     )
 
 
-@step("tag.attach.sql_attribute")
-def _(c: Context) -> Any:
-    return _attach(
-        c, "Finance", "sql_attribute", c.sql_attribute("total revenue"), "alice"
-    )
-
-
 @step("tag.attach.again_by_someone_else")
 def _(c: Context) -> Any:
     return _attach(c, "Finance", "term", c.term("Customer"), "bob")
@@ -1433,13 +975,6 @@ def _(c: Context) -> Any:
     )
 
 
-@step("pii.setup.sql_attribute")
-def _(c: Context) -> Any:
-    return _create_sql_attribute(
-        c, "staff with email", "SELECT count(email) FROM staff", c.term("Staff")
-    )
-
-
 @step("pii.tag_column")
 def _(c: Context) -> Any:
     return _attach(c, "PII", "column", c.column("pagila.public.staff.email"), None)
@@ -1457,18 +992,6 @@ def _(c: Context) -> Any:
     from auto_ontology.dal import pii
 
     return c.call(pii.tag_attributes_of_tagged_columns, c.tag("PII"))
-
-
-@step("pii.sql_attribute_stops_reading_the_column")
-def _(c: Context) -> Any:
-    return _update_sql_attribute(
-        c,
-        c.sql_attribute("staff with email"),
-        name="staff with email",
-        expression="SELECT count(staff_id) FROM staff",
-        term_id=c.term("Staff"),
-        modified_by="alice",
-    )
 
 
 @step("pii.untag_column")
@@ -1991,61 +1514,6 @@ def _(c: Context) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# Sources
-# ---------------------------------------------------------------------------
-#
-# A source is the ``connection`` on a catalog database. The routes also start
-# an ingest or a reset job on Hopsworks, which is not driven here, and the
-# connector that names the database is a stub (:data:`SOURCE_DATABASES`).
-
-
-def _sources() -> Any:
-    from auto_ontology.connectors import sources
-
-    return sources
-
-
-@step("source.add")
-def _(c: Context) -> Any:
-    return c.call(_sources().add_source, "pagila_source", ["public"], "^film")
-
-
-@step("source.add.again_changes_its_filters")
-def _(c: Context) -> Any:
-    return c.call(_sources().add_source, "pagila_source")
-
-
-@step("source.add.database_not_ingested_yet")
-def _(c: Context) -> Any:
-    return c.call(_sources().add_source, "crm_source", ["sales", " "], None)
-
-
-@step("source.add.database_already_read", fails=True)
-def _(c: Context) -> Any:
-    return c.call(_sources().add_source, "pagila_copy")
-
-
-@step("source.add.bad_pattern", fails=True)
-def _(c: Context) -> Any:
-    return c.call(_sources().add_source, "crm_source", None, "(")
-
-
-@step("source.remove")
-def _(c: Context) -> Any:
-    return c.call(_sources().remove_source, "pagila_source")
-
-
-@step("source.remove.again")
-def _(c: Context) -> Any:
-    return c.call(_sources().remove_source, "pagila_source")
-
-
-@step("source.remove.database_without_a_catalog")
-def _(c: Context) -> Any:
-    return c.call(_sources().remove_source, "crm_source")
-
-
-# ---------------------------------------------------------------------------
 # Transactions
 # ---------------------------------------------------------------------------
 
@@ -2102,184 +1570,6 @@ def _(c: Context) -> Any:
         "written_before": MaybeUnstored(before["id"]),
         "written_after": MaybeUnstored(after["id"]),
     }
-
-
-# ---------------------------------------------------------------------------
-# Model import
-# ---------------------------------------------------------------------------
-#
-# The documents are built from the store's own export of ``pagila``, so they
-# name existing objects by their live ids, and are then edited. The route also
-# brings the vectors up to date with an import; ``embed=False`` is the
-# service's own switch for leaving that out.
-
-
-def _export(c: Context, database: str) -> Any:
-    """The native document for one database, as the export route assembles it."""
-    from auto_ontology.dal import model_interchange
-
-    database_ids = [c.database(database)]
-    c.call(model_interchange.validate_database_ids, database_ids)
-    return c.call(
-        model_interchange.assemble_export_document,
-        c.call(model_interchange.fetch_export_rows, database_ids),
-        dialect_by_db_name={},
-        sql_column_resolver=c.call(model_interchange.make_cached_sql_column_resolver),
-    )
-
-
-def _import(c: Context, document: Any, *, replace: bool) -> Any:
-    import yaml
-
-    from auto_ontology.server.model_interchange import service
-
-    text = yaml.safe_dump(document.model_dump(mode="python"), sort_keys=False)
-    return c.call(service.import_model, text, replace=replace, embed=False)
-
-
-def _document_with_additions(c: Context) -> Any:
-    """The export of ``pagila`` plus one of everything a document can carry."""
-    from auto_ontology.server.model_interchange import schemas as m
-
-    document = _export(c, "pagila")
-    customer = c.table("pagila.public.customer")
-    schema = next(
-        schema
-        for database in document.data_layer.databases
-        for schema in database.schemas
-        if schema.name == "public"
-    )
-    schema.tables.append(
-        m.ModelTable(
-            id="doc-table-loyalty",
-            name="loyalty_tier",
-            description="Which tier a customer is in.",
-            pk=["customer_id"],
-            type="base table",
-            columns=[
-                m.ModelColumn(
-                    id="doc-column-loyalty-customer",
-                    name="customer_id",
-                    type="integer",
-                    is_nullable=False,
-                    is_unique=True,
-                ),
-                m.ModelColumn(
-                    id="doc-column-loyalty-tier",
-                    name="tier",
-                    description="gold, silver or bronze.",
-                    type="text",
-                    sample_values=["gold", "silver"],
-                ),
-            ],
-        )
-    )
-    document.data_layer.foreign_keys.append(
-        m.ModelForeignKey(
-            source_column_id="doc-column-loyalty-customer",
-            target_column_id=c.column("pagila.public.customer.customer_id"),
-        )
-    )
-    document.data_layer.joins.append(
-        m.ModelJoin(
-            source_table_id="doc-table-loyalty",
-            target_table_id=customer,
-            join_columns=[{"source": "customer_id", "target": "customer_id"}],
-        )
-    )
-    for term in document.semantic_layer.terms:
-        if term.name == "Client":
-            # An object the store already has is found, not rewritten.
-            term.description = "Changed in the document only."
-    document.semantic_layer.terms.append(
-        m.ModelTerm(
-            id="doc-term-loyalty",
-            name="Loyalty",
-            description="How loyal a customer is.",
-            represents=["doc-table-loyalty", "doc-table-elsewhere"],
-            columns_attributes=[
-                m.ModelColumnAttribute(
-                    id="doc-attribute-tier",
-                    name="loyalty tier",
-                    description="The tier itself.",
-                    column_id="doc-column-loyalty-tier",
-                )
-            ],
-        )
-    )
-    document.semantic_layer.semantic_fks.append(
-        m.ModelSemanticFk(
-            column_attribute_id="doc-attribute-tier",
-            column_id=c.column("pagila.public.customer.active"),
-            use_in_join_paths=False,
-        )
-    )
-    document.semantic_layer.sql_attributes.manual.append(
-        m.ModelSqlAttribute(
-            id="doc-sql-attribute-stores",
-            name="stores served",
-            description="How many stores have customers.",
-            sql="SELECT count(DISTINCT store_id) FROM staff",
-            term_id="doc-term-loyalty",
-        )
-    )
-    document.semantic_layer.custom_analyses.append(
-        m.ModelCustomAnalysis(
-            id="doc-analysis-staff",
-            name="Staff per store",
-            description="Head count by store.",
-            sql="SELECT store_id, count(staff_id) FROM staff GROUP BY store_id",
-            sql_column_is=[c.column("pagila.public.staff.store_id")],
-        )
-    )
-    return document
-
-
-@step("import.merge")
-def _(c: Context) -> Any:
-    return _import(c, _document_with_additions(c), replace=False)
-
-
-@step("import.merge.same_document_again")
-def _(c: Context) -> Any:
-    # Exported afresh, so the objects the first import created are named by
-    # their live ids now and still have to be found, not created.
-    return _import(c, _export(c, "pagila"), replace=False)
-
-
-@step("import.broken_reference", fails=True)
-def _(c: Context) -> Any:
-    from auto_ontology.server.model_interchange import schemas as m
-
-    document = _export(c, "pagila")
-    document.data_layer.foreign_keys.append(
-        m.ModelForeignKey(
-            source_column_id="doc-column-nowhere",
-            target_column_id=c.column("pagila.public.customer.customer_id"),
-        )
-    )
-    document.semantic_layer.terms.append(
-        m.ModelTerm(id="doc-term-never", name="Never written", represents=[])
-    )
-    return _import(c, document, replace=False)
-
-
-@step("import.replace")
-def _(c: Context) -> Any:
-    document = _export(c, "pagila")
-    semantic = document.semantic_layer
-    semantic.terms = [term for term in semantic.terms if term.name != "Rental"]
-    semantic.sql_attributes.manual = [
-        attribute
-        for attribute in semantic.sql_attributes.manual
-        if attribute.name != "total revenue"
-    ]
-    semantic.custom_analyses = [
-        analysis
-        for analysis in semantic.custom_analyses
-        if analysis.name != "Revenue by staff"
-    ]
-    return _import(c, document, replace=True)
 
 
 # ---------------------------------------------------------------------------

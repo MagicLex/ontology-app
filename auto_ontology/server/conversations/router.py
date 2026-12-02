@@ -6,7 +6,8 @@
 
 Upstream served these from the Next.js gateway; the paths and shapes are the
 same. A conversation is visible only to the member who owns it, and one owned
-by somebody else answers 404, as if it did not exist.
+by somebody else answers 404, as if it did not exist. Deleting is the
+exception: a member who may delete any conversation deletes anyone's.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from auto_ontology.hopsworks.identity import Caller
-from auto_ontology.server.authz import current_caller
+from auto_ontology.server.authz import current_caller, has_permission
 from auto_ontology.server.chat import conversation_dal as dal
 
 router = APIRouter()
@@ -82,7 +83,14 @@ def rename_conversation(
 def delete_conversation(
     conversation_id: str, caller: Caller = Depends(current_caller)
 ) -> Response:
-    if not dal.delete_conversation(conversation_id, caller.username):
+    """Delete a conversation and its messages: one of the caller's own, or
+    anyone's for a member who holds ``conversation:delete``. 404 for an
+    unknown conversation, and for another member's to anyone else."""
+    owner = dal.conversation_owner(conversation_id)
+    allowed = owner == caller.username or has_permission(caller, "conversation:delete")
+    if owner is None or not allowed:
+        raise _not_found()
+    if not dal.delete_conversation(conversation_id, owner):
         raise _not_found()
     return Response(status_code=204)
 

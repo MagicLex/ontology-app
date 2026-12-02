@@ -21,9 +21,11 @@ import {
 	isSearchObjectType,
 	totalGlobalSearchCount,
 } from '@/common/GlobalSearchTabs';
-import { Icon, IconName } from '@/common/icons';
+import { IconName } from '@/common/icons';
+import { PageHeader } from '@/common/PageHeader';
 import { RuleTagPopover } from '@/common/RuleTagPopover';
 import { SearchInput } from '@/common/SearchInput';
+import { notify } from '@/common/notifier';
 import { DEFAULT_DISCOVERY_FILTERS } from '@/constants/discovery';
 import {
 	GLOBAL_SEARCH_ALL_TAB,
@@ -338,6 +340,7 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 		});
 		if (response.error) return response.message ?? 'Failed to save the rule.';
 		notifyRulesChanged();
+		notify.success('Rule saved', `${draft.name} tags what this search finds.`);
 		return null;
 	};
 
@@ -371,13 +374,12 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 		(items.length >= GLOBAL_SEARCH_LIST_LIMIT || tabTotal > GLOBAL_SEARCH_LIST_LIMIT);
 
 	return (
-		<div className="flex h-full w-full flex-col bg-white dark:bg-zinc-950">
-			<header className="flex shrink-0 items-center gap-3 border-b border-zinc-200 px-6 py-4 dark:border-zinc-800">
-				<Icon name={IconName.Discovery} className="h-5 w-5 text-body dark:text-zinc-300" />
-				<h1 className="text-lg font-semibold tracking-tight text-heading dark:text-zinc-100">
-					Discovery
-				</h1>
-			</header>
+		<div className="flex h-full w-full flex-col bg-background">
+			<PageHeader
+				title="Discovery"
+				icon={IconName.Discovery}
+				description="Search terms, analyses, tables and columns by name, description or synonym, and tag what a search finds."
+			/>
 			<div className="flex min-h-0 flex-1">
 				<BackPanelLayout
 					panelAriaLabel="Discovery filters"
@@ -400,7 +402,7 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 								event.preventDefault();
 								runSearch();
 							}}
-							className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-6 py-3 dark:border-zinc-800"
+							className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-5 py-3"
 						>
 							<SearchInput
 								value={query}
@@ -408,10 +410,7 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 								placeholder="Search…"
 								aria-label="Search Ontology"
 								autoFocus
-								// `h-9` is `Size.REGULAR`'s height: the field's own
-								// padding would make it 2px taller than the buttons
-								// standing next to it.
-								className="h-9 min-w-0 flex-1"
+								className="min-w-48 flex-1"
 							/>
 							<Button type="submit" disabled={!canSearch}>
 								Apply
@@ -433,11 +432,11 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 							{!loading &&
 								items.length > 0 &&
 								(untaggedSearch ? (
-									<p className="shrink-0 text-xs text-secondary dark:text-zinc-400">
+									<p className="shrink-0 text-xs text-muted-foreground">
 										A search for untagged objects cannot be saved as a rule
 									</p>
 								) : taggableCount === 0 ? (
-									<p className="shrink-0 text-xs text-secondary dark:text-zinc-400">
+									<p className="shrink-0 text-xs text-muted-foreground">
 										These results cannot carry tags, so a rule cannot be saved
 										from them
 									</p>
@@ -451,7 +450,7 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 						</form>
 						{applied !== null &&
 							(hasCounts || loading || countsLoading || countsFailed) && (
-								<div className="shrink-0 border-b border-zinc-100 px-4 pt-2 dark:border-zinc-800">
+								<div className="shrink-0 border-b border-border px-4 pt-2">
 									{hasCounts ? (
 										<GlobalSearchTabs
 											counts={counts}
@@ -459,7 +458,7 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 											onSelect={setSelectedTab}
 										/>
 									) : countsFailed && !countsLoading ? (
-										<div className="flex items-center gap-2 px-2 pb-2 text-sm text-secondary dark:text-zinc-400">
+										<div className="flex items-center gap-2 px-2 pb-2 text-sm text-muted-foreground">
 											<span>Result counts are unavailable.</span>
 											<Button
 												theme={ButtonTheme.Minimal}
@@ -479,7 +478,7 @@ export const DiscoveryView = ({ initialQuery = '', handoverId = '' }: DiscoveryV
 								</div>
 							)}
 						{showLimitBanner && (
-							<p className="shrink-0 px-6 py-2 text-sm text-secondary dark:text-zinc-400">
+							<p className="shrink-0 px-6 py-2 text-sm text-muted-foreground">
 								Viewing the top {GLOBAL_SEARCH_LIST_LIMIT} results. Try filtering
 								for more accurate results.
 							</p>

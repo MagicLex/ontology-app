@@ -124,9 +124,7 @@ def _compile(
     }
     sinks = {name: MagicMock() for name in _SINKS}
     with ExitStack() as stack:
-        stack.enter_context(
-            patch(f"{_MODULE}._resolve_connector", return_value=warehouse)
-        )
+        stack.enter_context(patch(f"{_MODULE}._resolve_reader", return_value=warehouse))
         stack.enter_context(patch(f"{_MODULE}.pii_tagged_column_ids", pii_lookup))
         for name, mock in {**prompts, **sinks}.items():
             stack.enter_context(patch(f"{_MODULE}.{name}", mock))

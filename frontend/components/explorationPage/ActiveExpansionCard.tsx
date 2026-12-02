@@ -8,7 +8,6 @@ import { EmptyState } from '@/common/EmptyState';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { Icon, IconName } from '@/common/icons';
 import { PropertyRow } from '@/common/PropertyRow';
-import { SqlBlock } from '@/common/SqlBlock';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
 import type {
@@ -23,9 +22,6 @@ const TYPE_ICON: Record<ExpansionEntityKind, IconName> = {
 	term: IconName.Terms,
 	table: IconName.Table,
 	columnAttribute: IconName.Key,
-	sqlAttribute: IconName.ChartLine,
-	sql: IconName.CodeBracket,
-	customAnalysis: IconName.ChartBar,
 	connection: IconName.Connection,
 };
 
@@ -35,28 +31,21 @@ const TYPE_LABEL: Record<ExpansionEntityKind, string> = {
 	term: 'Term',
 	table: 'Table',
 	columnAttribute: 'Column Attribute',
-	sqlAttribute: 'SQL Attribute',
-	sql: 'SQL Query',
-	customAnalysis: 'Custom Analysis',
 	connection: 'Connection',
 };
 
 const TYPE_ICON_COLOR: Record<ExpansionEntityKind, string> = {
-	schema: 'text-[#8b7fd6]',
-	column: 'text-[#8a94a6]',
-	term: 'text-accent',
-	table: 'text-[#3b82b6]',
-	columnAttribute: 'text-[#c99a2e]',
-	sqlAttribute: 'text-[#c2577a]',
-	sql: 'text-[#4f83cc]',
-	customAnalysis: 'text-[#d17a3f]',
-	connection: 'text-accent',
+	schema: 'text-(--node-schema)',
+	column: 'text-(--node-column)',
+	term: 'text-primary',
+	table: 'text-(--node-table)',
+	columnAttribute: 'text-(--node-column-attribute)',
+	connection: 'text-primary',
 };
 
 // The graph id `ExplorationView.tsx` gives most expansion node kinds is
-// prefixed (`column:${id}`, `attribute:${id}` for both `columnAttribute`
-// and `sqlAttribute`, `sql:${id}`, `customAnalysis:${id}`, `schema:${id}`)
-// so it can't collide with a Table/Term's own raw catalog id sharing the
+// prefixed (`column:${id}`, `attribute:${id}`, `schema:${id}`) so it
+// can't collide with a Table/Term's own raw catalog id sharing the
 // graph — meaningless to a user reading the "ID" row below, which wants
 // the raw catalog/Term id alone. `table`/`term` ids are never prefixed to
 // begin with, so they're simply absent here.
@@ -64,9 +53,6 @@ const TYPE_ID_PREFIX: Partial<Record<ExpansionEntityKind, string>> = {
 	schema: 'schema:',
 	column: 'column:',
 	columnAttribute: 'attribute:',
-	sqlAttribute: 'attribute:',
-	sql: 'sql:',
-	customAnalysis: 'customAnalysis:',
 };
 
 const displayId = (node: ExpansionEntity): string => {
@@ -84,9 +70,6 @@ const TYPE_VIEW_LABEL: Record<Exclude<ExpansionEntityKind, 'connection'>, string
 	term: 'View Term',
 	table: 'View in Data',
 	columnAttribute: 'View in Data',
-	sqlAttribute: 'View Term',
-	sql: 'View Term',
-	customAnalysis: 'View in Analysis',
 };
 
 // Matches `ExplorationLinkPathNodeDto.type`/this file's own `TYPE_ICON`/
@@ -100,10 +83,10 @@ const PATH_NODE_ICON: Record<string, IconName> = {
 };
 
 const PATH_NODE_ICON_COLOR: Record<string, string> = {
-	term: 'text-accent',
-	table: 'text-[#3b82b6]',
-	column: 'text-[#8a94a6]',
-	columnAttribute: 'text-[#c99a2e]',
+	term: 'text-primary',
+	table: 'text-(--node-table)',
+	column: 'text-(--node-column)',
+	columnAttribute: 'text-(--node-column-attribute)',
 };
 
 /** One Term/Table/Column/ColumnAttribute stop, connected to the next by its own relationship type. */
@@ -120,14 +103,14 @@ const PathChain = ({ hops }: { hops: ExplorationLinkPathHopDto[] }) => {
 					<div className="flex items-center gap-2">
 						<Icon
 							name={PATH_NODE_ICON[node.type] ?? IconName.Connection}
-							className={`h-4 w-4 shrink-0 ${PATH_NODE_ICON_COLOR[node.type] ?? 'text-secondary'}`}
+							className={`h-4 w-4 shrink-0 ${PATH_NODE_ICON_COLOR[node.type] ?? 'text-muted-foreground'}`}
 						/>
 						<Text as="p" text={node.name ?? node.id} variant={TextVariant.Label} />
 					</div>
 					{index < hops.length && (
 						<div className="ml-2 flex items-center gap-1.5 py-1 pl-[7px]">
-							<div className="h-4 w-px bg-zinc-300 dark:bg-zinc-600" />
-							<span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-secondary dark:bg-zinc-800 dark:text-zinc-400">
+							<div className="h-4 w-px bg-input" />
+							<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
 								{hops[index].relationship}
 							</span>
 						</div>
@@ -181,14 +164,11 @@ type ActiveExpansionCardProps = {
 /**
  * Trimmed sibling of `ActiveTermCard`/`ActiveDataCard` for the Schema/Column/Term
  * nodes grafted onto the graph by expanding a Table node, and the Table/
- * ColumnAttribute/SqlAttribute nodes grafted on in turn by expanding one of
- * those Terms — see `expandTableNode`/`expandTermNode` in
- * `ExplorationView.tsx`. These aren't part of the base graph payload, so
- * all that's known about them is their name/description/id, not the full
- * stats the other two cards show. A `sql` node — grafted by expanding a
- * SqlAttribute in turn (see `expandSqlAttributeNode`) — shows its own raw
- * query text via `SqlBlock` instead of the plain-text Description row
- * every other kind gets. A `connection` entity is the odd one out — not a
+ * ColumnAttribute nodes grafted on in turn by expanding one of those Terms
+ * (see `expandTableNode`/`expandTermNode` in `ExplorationView.tsx`). These
+ * aren't part of the base graph payload, so all that's known about them is
+ * their name/description/id, not the full stats the other two cards show.
+ * A `connection` entity is the odd one out: not a
  * graph node, but a clicked Semantic-layer term↔term *edge* itself (see
  * `activeSemanticConnectionEntity` in `ExplorationView.tsx`); it shows the
  * real hop chain connecting the two terms in place of a Description, ends
@@ -197,9 +177,9 @@ type ActiveExpansionCardProps = {
  * button entirely since it doesn't name a single entity to view.
  */
 export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCardProps) => (
-	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
-		<header className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-700">
-			<p className="text-xs font-semibold text-body dark:text-zinc-300">
+	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
+		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
+			<p className="text-xs font-semibold text-foreground">
 				Showing info on this {TYPE_LABEL[node.kind]}
 			</p>
 			<Button
@@ -246,9 +226,7 @@ export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCa
 				{node.kind === 'columnAttribute' && node.relationshipType != null && (
 					<PropertyRow label="Relationship" value={node.relationshipType} monospace />
 				)}
-				{node.kind === 'sql' ? (
-					<SqlBlock sql={node.sqlText ?? ''} />
-				) : node.kind === 'connection' ? (
+				{node.kind === 'connection' ? (
 					<ConnectionDetails hops={node.connectionHops} />
 				) : (
 					<PropertyRow

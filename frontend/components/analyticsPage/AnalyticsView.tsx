@@ -9,6 +9,7 @@ import { EmptyState } from '@/common/EmptyState';
 import { Size, ButtonTheme } from '@/enums/button';
 import { ToastVariant } from '@/enums/toast';
 import { Icon, IconName } from '@/common/icons';
+import { PageHeader } from '@/common/PageHeader';
 import { SkeletonTable } from '@/common/Skeleton';
 import { Table } from '@/common/Table';
 import { Toast } from '@/common/Toast';
@@ -27,7 +28,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 		header: 'Timestamp',
 		width: 'w-44',
 		nowrap: true,
-		className: 'text-body dark:text-zinc-300',
+		className: 'text-foreground',
 		cell: (row) => formatDate(row.question_timestamp),
 	},
 	{
@@ -36,7 +37,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 		width: 'w-40',
 		nowrap: true,
 		truncate: true,
-		className: 'text-body dark:text-zinc-300',
+		className: 'text-foreground',
 		cell: (row) => row.username,
 		title: (row) => row.username,
 	},
@@ -45,7 +46,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 		header: 'Source',
 		width: 'w-24',
 		nowrap: true,
-		className: 'text-body dark:text-zinc-300 uppercase',
+		className: 'text-foreground uppercase',
 		cell: (row) => row.source ?? '—',
 		title: (row) => row.source ?? '',
 	},
@@ -53,7 +54,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 		key: 'question',
 		header: 'Question',
 		truncate: true,
-		className: 'text-body dark:text-zinc-300',
+		className: 'text-foreground',
 		cell: (row) => row.question,
 		title: (row) => row.question ?? '',
 	},
@@ -61,7 +62,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 		key: 'response',
 		header: 'Reasoning',
 		truncate: true,
-		className: 'text-body dark:text-zinc-300',
+		className: 'text-foreground',
 		cell: (row) => row.response,
 		title: (row) => row.response ?? '',
 	},
@@ -153,25 +154,25 @@ export const AnalyticsView = () => {
 	};
 
 	return (
-		<div className="flex h-full w-full flex-col bg-white dark:bg-zinc-950">
-			<header className="flex items-center gap-3 border-b border-zinc-200 px-6 py-4 dark:border-zinc-800">
-				<Icon name={IconName.ChartLine} className="h-5 w-5 text-body dark:text-zinc-300" />
-				<h1 className="text-lg font-semibold tracking-tight text-heading dark:text-zinc-100">
-					Analytics
-				</h1>
-				<div className="ml-auto">
+		<div className="flex h-full w-full flex-col bg-background">
+			<PageHeader
+				title="Analytics"
+				icon={IconName.ChartLine}
+				description="Every question asked in the chat, with its reasoning and SQL."
+				actions={
 					<Button
-						theme={ButtonTheme.Primary}
+						theme={ButtonTheme.Secondary}
 						size={Size.REGULAR}
 						type="button"
 						onClick={handleDownload}
-						disabled={total === 0 || downloading}
-						shadow
+						loading={downloading}
+						disabled={total === 0}
 					>
-						{downloading ? 'Preparing download…' : 'Download'}
+						<Icon name={IconName.Download} />
+						Download CSV
 					</Button>
-				</div>
-			</header>
+				}
+			/>
 
 			<div className="flex-1 overflow-y-auto px-6 py-6">
 				{loading && (

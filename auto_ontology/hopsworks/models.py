@@ -28,7 +28,12 @@ LLM roles and the embedding model. ``llm`` is the strong role (``REASONING``),
   the project on CPU, which answers KServe ``:predict`` rather than the
   OpenAI API, so ``EMBED_DEPLOYMENT`` names it and
   :func:`auto_ontology.utils.embedding.embed_texts` calls its ``predict``
-  through the Hopsworks SDK, which authenticates.
+  through the Hopsworks SDK, which authenticates;
+* cpu, for the embedding model only: a sentence-transformers model of the
+  project's Model Registry, which the app and the jobs load themselves
+  (:mod:`auto_ontology.hopsworks.embedding_cpu`), so ``EMBED_CPU`` is set,
+  ``EMBED_ENDPOINT`` is where the model version's files are and
+  ``EMBED_MODEL`` is ``<registry name>/<version>``.
 
 The serving token is the execution's own API key (``SERVING_API_KEY``), which
 Hopsworks mints without an expiry and deletes when the execution ends, so a
@@ -46,7 +51,11 @@ import os
 from pathlib import Path
 from typing import Any
 
-from auto_ontology.hopsworks.config import ModelConfig, OntologyConfig
+from auto_ontology.hopsworks.config import (
+    EmbeddingConfig,
+    ModelConfig,
+    OntologyConfig,
+)
 
 #: An endpoint, its key, the model name and the extra request headers.
 Resolved = tuple[str, str, str, dict[str, str]]
@@ -150,7 +159,6 @@ def _set(
     os.environ[f"{role}_ENDPOINT"] = endpoint
     os.environ[f"{role}_API_KEY"] = api_key
     os.environ[f"{role}_MODEL"] = model
-    os.environ[f"{role}_PROVIDER"] = "openai"
     os.environ[f"{role}_HEADERS"] = json.dumps(headers)
 
 
@@ -186,7 +194,19 @@ def _embedding_deployment(config: ModelConfig) -> Resolved:
     return endpoint, "", config.model or config.deployment, {}
 
 
+def _embedding_cpu(config: EmbeddingConfig) -> Resolved:
+    """Where the files of the Model Registry model ``config`` names are,
+    which is only logged, no key, and the model's name and version, which
+    name the vectors store's space."""
+    from auto_ontology.hopsworks import embedding_cpu
+
+    files = embedding_cpu.check(config)
+    return files, "", f"{config.model}/{config.model_version}", {}
+
+
 def _resolve(config: ModelConfig, name: str, prefix: str, gateway: Gateway) -> Resolved:
+    if isinstance(config, EmbeddingConfig) and config.mode == "cpu":
+        return _embedding_cpu(config)
     if config.mode == "local":
         return _local(config, name)
     if config.mode == "gateway":
@@ -238,14 +258,56 @@ def _resolve_fast(config: OntologyConfig, gateway: Gateway) -> Resolved:
     return endpoint, api_key, model, {}
 
 
+def _vision(config: OntologyConfig) -> Resolved:
+    model = config.vision_model
+    if config.llm.mode == "gateway":
+        model = model or config.llm.model
+        return _on_gateway(_gateway({"llm.vision_model": model}), model)
+    if config.llm.mode == "local":
+        return _local(
+            ModelConfig(mode="local", deployment=model or config.llm.deployment),
+            "llm.vision_model",
+        )
+    endpoint = _env("LLM_URL")
+    model = model or _env("LLM_MODEL") or config.llm.model
+    if not endpoint or not model:
+        raise ModelConfigError(
+            "llm mode is external but LLM_URL is not set, or neither "
+            "llm.vision_model nor LLM_MODEL names a model"
+        )
+    return endpoint, _env("LLM_API_KEY"), model, {}
+
+
+def vision_model(config: OntologyConfig) -> str:
+    """The model that would read a rendered page, as :func:`configure_vision`
+    resolves it, without setting anything. Raises what it raises."""
+    return _vision(config)[2]
+
+
+def configure_vision(config: OntologyConfig) -> str:
+    """Set the ``VISION`` environment triplet to the model that reads a
+    rendered page: ``llm.vision_model``, or ``llm``'s model, on the strong
+    role's endpoint (the gateway, the external endpoint, or a deployment of
+    the project in local mode). Returns the model's name.
+
+    Raises :class:`ModelConfigError` when the gateway does not serve that
+    model to the project, its deployment does not exist or the external
+    endpoint is not set. Whether the model reads images only its answer
+    tells (:class:`~auto_ontology.documents.scan.VisionReader`).
+    """
+    endpoint, api_key, model, headers = _vision(config)
+    _set("VISION", endpoint=endpoint, api_key=api_key, model=model, headers=headers)
+    return model
+
+
 def configure(config: OntologyConfig) -> dict[str, Any]:
     """Set the model environment for this process; returns the mode, endpoint and
     model of ``llm``, ``llm_fast`` and ``embedding``, never a key.
 
     Raises :class:`ModelConfigError` when a configured deployment is missing,
     an embedding deployment is not a Python predictor, an external endpoint is
-    not set, or the project's LLM gateway does not serve a model set to
-    gateway.
+    not set, the project's LLM gateway does not serve a model set to
+    gateway, or the cpu mode's model or the packages it needs are missing.
     """
     fast = config.llm_fast or config.llm
     on_gateway = {
@@ -287,10 +349,16 @@ def configure(config: OntologyConfig) -> dict[str, Any]:
         os.environ["EMBED_DEPLOYMENT"] = config.embedding.deployment
     else:
         os.environ.pop("EMBED_DEPLOYMENT", None)
-    # The deployment's predictor writes the prefix from the input type itself.
+    on_cpu = config.embedding.mode == "cpu"
+    if on_cpu:
+        os.environ["EMBED_CPU"] = "true"
+    else:
+        os.environ.pop("EMBED_CPU", None)
+    # The deployment's predictor and the cpu mode write the prefix from the
+    # input type themselves.
     os.environ["EMBED_TEXT_PREFIX"] = (
         "true"
-        if config.embedding.request == "v1-prefix" and not on_deployment
+        if config.embedding.request == "v1-prefix" and not (on_deployment or on_cpu)
         else "false"
     )
     # Every request asks for the size the vectors store holds (plan D17).

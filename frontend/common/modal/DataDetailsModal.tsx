@@ -9,22 +9,19 @@ import { datasources } from '@/api/datasources';
 import { explorationApi } from '@/api/exploration';
 import { Icon, IconName } from '@/common/icons';
 import { Button } from '@/common/Button';
-import { EmptyState } from '@/common/EmptyState';
 import { Size, ButtonTheme } from '@/enums/button';
-import { EmptyStateVariant } from '@/enums/emptyState';
 import { catalogPathFromFocusId } from '@/lib/data/data-catalog-path';
 import type { Column } from '@/types/datasources';
 import type { TableExplorationDetails } from '@/types/exploration';
 import type { TableColumn } from '@/types/table';
-import { SkeletonSqlBlocks, SkeletonTable } from '@/common/Skeleton';
-import { SqlBlock } from '@/common/SqlBlock';
+import { SkeletonTable } from '@/common/Skeleton';
 import { Table } from '@/common/Table';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
 import { usePagination } from '@/hooks/usePagination';
 import { Modal } from './Modal';
 
-export type DataDetailsType = 'columns' | 'queries' | 'terms';
+export type DataDetailsType = 'columns' | 'terms';
 
 /** Minimal data-object reference — decoupled from any specific page's node shape. */
 export type DataDetailsModalTarget = {
@@ -40,11 +37,10 @@ type DataDetailsModalProps = {
 	onClose: () => void;
 };
 
-/** Generic modal for a Table/View's columns, SQL queries, or related Terms. */
+/** Generic modal for a Table/View's columns or related Terms. */
 export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProps) => {
 	const [columns, setColumns] = useState<Column[]>([]);
 	const [details, setDetails] = useState<TableExplorationDetails>({
-		queries: [],
 		terms: [],
 		terms_total: 0,
 	});
@@ -116,7 +112,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 		};
 	}, [type, target, termsPage.skip, termsPage.pageSize]);
 
-	const title = type === 'columns' ? 'Columns' : type === 'queries' ? 'SQL Queries' : 'Terms';
+	const title = type === 'columns' ? 'Columns' : 'Terms';
 
 	const tableColumns: TableColumn<Column>[] = [
 		{
@@ -136,7 +132,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 						to={catalogPathFromFocusId(
 							`${target.databaseId}|${target.schemaId}|${target.id}|${row.id}`,
 						)}
-						className="flex h-6 w-6 items-center justify-center rounded text-secondary transition-colors hover:bg-zinc-100 hover:text-accent dark:hover:bg-zinc-700"
+						className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
 						aria-label={`Open ${row.column_name} in Data`}
 						title={`Open ${row.column_name} in Data`}
 					>
@@ -162,7 +158,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 			cell: (row) => (
 				<Link
 					to={`/terms?focus=${encodeURIComponent(row.id)}`}
-					className="flex h-6 w-6 items-center justify-center rounded text-secondary transition-colors hover:bg-zinc-100 hover:text-accent dark:hover:bg-zinc-700"
+					className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
 					aria-label={`Open ${row.name} term`}
 					title={`Open ${row.name} term`}
 				>
@@ -180,24 +176,9 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 					rows={columns}
 					rowKey={(row) => row.id}
 					pagination={columnsPage.pagination}
-					containerClassName="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-700"
+					containerClassName="overflow-hidden rounded-lg border border-border"
 					emptyMessage="No Columns"
 				/>
-			);
-		}
-
-		if (type === 'queries') {
-			if (details.queries.length === 0) {
-				return <EmptyState variant={EmptyStateVariant.Inline} title="No SQL Queries" />;
-			}
-			return (
-				<ul className="space-y-4">
-					{details.queries.map((query, index) => (
-						<li key={query.id || `${index}`}>
-							<SqlBlock sql={query.sql} label={`Query ${index + 1}`} />
-						</li>
-					))}
-				</ul>
 			);
 		}
 
@@ -207,36 +188,26 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 				rows={details.terms}
 				rowKey={(row) => row.id}
 				pagination={termsPage.pagination}
-				containerClassName="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-700"
+				containerClassName="overflow-hidden rounded-lg border border-border"
 				emptyMessage="No Terms"
 			/>
 		);
 	};
 
-	// Queries arrive as a list of SQL cards, the other two tabs as a table, so
-	// the placeholder follows whichever one is about to appear.
-	const renderSkeleton = () => {
-		if (type === 'queries') return <SkeletonSqlBlocks />;
-		return type === 'columns' ? (
+	const renderSkeleton = () =>
+		type === 'columns' ? (
 			<SkeletonTable columns={tableColumns.length} rows={columnsPage.pageRowCount} />
 		) : (
 			<SkeletonTable columns={termTableColumns.length} rows={termsPage.pageRowCount} />
 		);
-	};
 
 	return (
 		<Modal open={target != null && type != null} onClose={onClose} className="w-full max-w-4xl">
-			<header className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-700">
+			<header className="flex items-center justify-between gap-3 border-b border-border px-4 pt-4 pb-3">
 				<div className="flex min-w-0 items-center gap-2">
 					<Icon
-						name={
-							type === 'columns'
-								? IconName.Column
-								: type === 'terms'
-									? IconName.Terms
-									: IconName.Link
-						}
-						className="h-5 w-5 shrink-0 text-body dark:text-zinc-300"
+						name={type === 'columns' ? IconName.Column : IconName.Terms}
+						className="size-4 shrink-0 text-muted-foreground"
 					/>
 					<Text as="h2" variant={TextVariant.Heading}>
 						{target?.name} ({title})
@@ -259,7 +230,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 						{renderSkeleton()}
 					</div>
 				) : error != null ? (
-					<p className="text-sm text-red-600 dark:text-red-300">{error}</p>
+					<p className="text-sm text-destructive-foreground">{error}</p>
 				) : (
 					renderTable()
 				)}

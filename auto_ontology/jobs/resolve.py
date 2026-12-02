@@ -5,9 +5,9 @@
 """Resolve the entities that the certified entity columns name.
 
 For every entity type (a Term) with certified NAMES links, the distinct values
-of each linked column are read with their counts through the source's
-connector, at most ``--max-values`` per column (said in the log when a column
-has more), and resolved together (:func:`~auto_ontology.entities.engine.resolve_type`),
+of each linked column are read with their counts through Trino, as the member
+who runs the job (:mod:`auto_ontology.hopsworks.trino_reader`), at most
+``--max-values`` per column (said in the log when a column has more), and resolved together (:func:`~auto_ontology.entities.engine.resolve_type`),
 so two sources resolve into the same entities. The rows that changed are
 written to the type's alias feature group, and the rows of spellings that are
 gone are removed; a row a person decided is never written over or removed.
@@ -70,7 +70,7 @@ from auto_ontology.entities.personal import PersonalColumns, personal_columns
 from auto_ontology.jobs.runtime import JOB_LEASE_WAIT_SECONDS, pipeline
 
 if TYPE_CHECKING:
-    from auto_ontology.connectors.base import SQLDatabase
+    from auto_ontology.hopsworks.trino_reader import TrinoReader
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +83,9 @@ CONTEXT_BATCH = 500
 
 _KEY_NAME = re.compile(r"(?i:(?:^|_)id)$|[a-z]I[dD]$")
 
-#: ``(database, schema, table) -> (feature group, version)`` of the table's
-#: mount, or ``None`` when it is not mounted. Raises when it cannot tell.
+#: ``(database, schema, table) -> (feature group, version)`` of the table, or
+#: ``None`` when it is not a feature group the job reads. Raises when it
+#: cannot tell.
 MountFinder = Callable[[str, str | None, str], tuple[str, int] | None]
 
 
@@ -111,7 +112,7 @@ def raw_text(value: Any) -> str | None:
 
 
 def read_values(
-    connector: SQLDatabase,
+    reader: TrinoReader,
     schema: str | None,
     table: str,
     column: str,
@@ -119,13 +120,13 @@ def read_values(
 ) -> tuple[list[tuple[str, int, Any]], bool]:
     """The distinct values of ``column``, most frequent first:
     ``(spelling, rows, value as stored)``, and whether that is all of them.
-    Raises what the connector raises."""
+    Raises what the reader raises."""
     from auto_ontology.utils.sql_identifiers import quoted_identifier
 
-    quoted = quoted_identifier(column, getattr(connector, "dialect", None))
-    frame = connector.execute(
+    quoted = quoted_identifier(column, getattr(reader, "dialect", None))
+    frame = reader.execute(
         f"SELECT {quoted} AS entity_value, COUNT(*) AS entity_count "
-        f"FROM {connector.qualify(schema, table)} WHERE {quoted} IS NOT NULL "
+        f"FROM {reader.qualify(schema, table)} WHERE {quoted} IS NOT NULL "
         f"GROUP BY {quoted} ORDER BY 2 DESC, 1 LIMIT {limit + 1}"
     )
     found: list[tuple[str, int, Any]] = []
@@ -160,7 +161,7 @@ class ColumnRead:
     """The values one certified column holds this run."""
 
     ref: ColumnRef
-    connector: Any
+    reader: Any
     values: list[tuple[str, int, Any]]
     complete: bool
     personal: bool
@@ -211,15 +212,15 @@ def _rows(read: ColumnRead, values: Sequence[Any]) -> list[tuple[str, dict[str, 
 
     from auto_ontology.utils.sql_identifiers import quoted_identifier
 
-    connector = read.connector
-    dialect = getattr(connector, "dialect", None)
+    reader = read.reader
+    dialect = getattr(reader, "dialect", None)
     quoted = quoted_identifier(read.ref.column, dialect)
-    others = [quoted_identifier(name, dialect) for name in read.context]
+    others = ", ".join(quoted_identifier(name, dialect) for name in read.context)
     literals = ", ".join(exp.convert(value).sql(dialect=dialect) for value in values)
-    frame = connector.execute(
-        f"SELECT * FROM (SELECT {quoted} AS entity_value, {', '.join(others)}, "
-        f"ROW_NUMBER() OVER (PARTITION BY {quoted} ORDER BY {quoted}) AS entity_row "
-        f"FROM {connector.qualify(read.ref.schema, read.ref.table)} "
+    frame = reader.execute(
+        f"SELECT entity_value, {others} FROM (SELECT {quoted} AS entity_value, "
+        f"{others}, ROW_NUMBER() OVER (PARTITION BY {quoted} ORDER BY {quoted}) "
+        f"AS entity_row FROM {reader.qualify(read.ref.schema, read.ref.table)} "
         f"WHERE {quoted} IN ({literals})) ranked WHERE entity_row = 1"
     )
     rows: list[tuple[str, dict[str, str]]] = []
@@ -254,7 +255,7 @@ def _embeddable(rows: Iterable[AliasRow], personal: PersonalColumns) -> set[str]
 class Resolver:
     """Resolves every entity type with certified columns into ``store``.
 
-    ``connector_for`` finds a catalog database's connector, ``mounted`` a
+    ``reader_for`` finds a catalog database's Trino reader, ``mounted`` a
     table's feature group. ``embed`` and ``adjudicate`` may be ``None``:
     uncertain pairs then stay apart. ``thresholds`` are those of the model
     ``embed`` uses. ``fence`` runs right before each write
@@ -263,7 +264,7 @@ class Resolver:
     """
 
     store: AliasStore
-    connector_for: Callable[[str], Any]
+    reader_for: Callable[[str], Any]
     mounted: MountFinder
     embed: Embed | None = None
     adjudicate: Adjudicate | None = None
@@ -367,14 +368,14 @@ class Resolver:
         from auto_ontology.dal.pii import pii_tagged_column_ids
 
         where = f"{link['database_name']}.{link['table_name']}.{link['column_name']}"
-        connector = self.connector_for(link["database_name"])
-        if connector is None:
-            logger.error("%s: no connector reads %s", where, link["database_name"])
+        reader = self.reader_for(link["database_name"])
+        if reader is None:
+            logger.error("%s: no reader reads %s", where, link["database_name"])
             return None
         try:
             ref = self._ref(link)
             values, complete = read_values(
-                connector, ref.schema, ref.table, ref.column, self.max_values
+                reader, ref.schema, ref.table, ref.column, self.max_values
             )
         except Exception:
             logger.exception(
@@ -396,7 +397,7 @@ class Resolver:
             ) or []
             tagged = pii_tagged_column_ids([column["id"] for column in columns])
             shown = context_columns(columns, link["column_name"], tagged)
-        return ColumnRead(ref, connector, values, complete, personal, shown)
+        return ColumnRead(ref, reader, values, complete, personal, shown)
 
     def resolve(
         self,
@@ -506,53 +507,16 @@ class Resolver:
 
 
 def mount_finder() -> MountFinder:
-    """Finds a table's feature group through its source's data source, as
-    the process's Hopsworks login; finds none when ``ontology.yaml`` mounts
-    no tables."""
-    from auto_ontology.hopsworks.config import load
-
-    config = load()
-    if not config.mount_tables:
-        return lambda database, schema, table: None
-
-    from auto_ontology.dal.connections import list_connections
-    from auto_ontology.hopsworks.client import feature_store
-    from auto_ontology.hopsworks.mount import Mounter
-    from auto_ontology.hopsworks.mounting import data_source, feature_class
-
-    sources = {
-        source["database_name"]: source["data_source"]
-        for source in list_connections()
-        if source.get("data_source")
-    }
-    store = feature_store(config.feature_store)
-    mounters: dict[str, Mounter] = {}
+    """Finds a table's feature group among the bindings the job's reader of
+    its database holds (:func:`~auto_ontology.hopsworks.trino_reader.reader_for`)."""
+    from auto_ontology.hopsworks.trino_reader import reader_for
 
     def find(database: str, schema: str | None, table: str) -> tuple[str, int] | None:
-        name = sources.get(database)
-        if name is None:
-            return None
-        if name not in mounters:
-            mounters[name] = Mounter(
-                store, data_source(store, name), feature_class(), describe=False
-            )
-        return mounters[name].listed_as(schema, table)
+        reader = reader_for(database)
+        binding = None if reader is None else reader.binding(schema, table)
+        return None if binding is None else (binding.name, binding.version)
 
     return find
-
-
-def _connector_for(database_name: str) -> Any:
-    from auto_ontology.connectors import get_connectors
-
-    key = database_name.casefold()
-    return next(
-        (
-            connector
-            for connector in get_connectors()
-            if str(getattr(connector, "database_name", "")).casefold() == key
-        ),
-        None,
-    )
 
 
 def embed_names(
@@ -578,12 +542,13 @@ def _ask(messages: list[Any], schema: type[Any]) -> Any:
 
 
 def configured_resolver() -> Resolver:
-    """A :class:`Resolver` on the system's feature store, connectors, embedder
-    and model, as the process's Hopsworks login."""
+    """A :class:`Resolver` on the system's feature store, Trino, embedder and
+    model, as the process's Hopsworks login."""
     from auto_ontology.entities.adjudicate import ModelAdjudicator
     from auto_ontology.hopsworks.client import feature_store
     from auto_ontology.hopsworks.config import load
     from auto_ontology.hopsworks.entity_aliases import HopsworksAliasStore
+    from auto_ontology.hopsworks.trino_reader import reader_for
     from auto_ontology.infra.feature_flags import is_entity_resolution_pii_enabled
     from auto_ontology.store.context import confirm_writer
     from auto_ontology.store.lease import default_holder
@@ -604,7 +569,7 @@ def configured_resolver() -> Resolver:
             prefix=config.feature_group_stem,
             dimension=config.embedding.dimension,
         ),
-        connector_for=_connector_for,
+        reader_for=reader_for,
         mounted=mount_finder(),
         embed=embed_names,
         adjudicate=ModelAdjudicator(_ask),

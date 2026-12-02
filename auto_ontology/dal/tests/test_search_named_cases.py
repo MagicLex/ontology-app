@@ -174,13 +174,8 @@ def test_a_term_is_shown_only_when_semantic_and_represented(ids: Ids) -> None:
 
 
 def test_an_attribute_is_shown_only_through_a_visible_term(ids: Ids) -> None:
-    found = _find("qk", {"ColumnAttribute", "SqlAttribute"})
-    assert sorted(_names(found)) == [
-        "qk customer email",
-        "qk email domain",
-        "qk order total",
-        "qk revenue sum",
-    ]
+    found = _find("qk", {"ColumnAttribute"})
+    assert sorted(_names(found)) == ["qk customer email", "qk order total"]
     crumbs = {row["name"]: row["breadcrumbs"] for row in found}
     assert crumbs["qk order total"] == [
         {"id": ids["qk Order"], "name": "qk Order", "type": "Term"}
@@ -442,7 +437,6 @@ def test_the_breadcrumbs_and_the_replay_read_by_id(job: Writer, ids: Ids) -> Non
                 "Table": [ids["qk_shop.public.qk_orders"]],
                 "Schema": [ids["qk_shop.public"]],
                 "ColumnAttribute": [ids["qk order total"]],
-                "SqlAttribute": [ids["qk revenue sum"]],
             }
         ),
         "schemas under": lambda: search._schemas_under([ids["qk_shop"]]),

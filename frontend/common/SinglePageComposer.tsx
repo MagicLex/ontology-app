@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useRef, useState, useCallback, type ReactNode } 
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { Spinner } from '@/common/Spinner';
+import { TEXTAREA_CLASS } from '@/common/fieldClasses';
 import type { Breadcrumb } from '@/types/breadcrumbs';
 import { ComposerColumnType, ComposerSectionKind } from '@/enums/datasources';
 import {
@@ -26,7 +27,6 @@ import { Icon, IconName } from '@/common/icons';
 import { TagInput } from '@/common/TagInput';
 import { Table } from '@/common/Table';
 import { Text } from '@/common/Text';
-import { SqlBlock } from '@/common/SqlBlock';
 import { catalogPathFromFocusId } from '@/lib/data/data-catalog-path';
 import { datasources } from '@/api/datasources';
 import type { NodePatch } from '@/api/types';
@@ -40,6 +40,7 @@ import { Toast } from '@/common/Toast';
 import { Label } from '@/common/Label';
 import { PopoverMenu } from '@/common/PopoverMenu';
 import { Button } from '@/common/Button';
+import { notify } from '@/common/notifier';
 import { Size, ButtonTheme } from '@/enums/button';
 import { TextVariant } from '@/enums/text';
 import { ToastVariant } from '@/enums/toast';
@@ -102,7 +103,6 @@ export type SinglePageComposerProps = {
 	onSave?: (edits: Record<string, ComposerEditValue>) => void;
 	onCancel?: () => void;
 	onDataTableRowClick?: (sectionId: string, rowId: string) => void;
-	onEditSql?: (sectionId: string, sql: string) => void;
 	/**
 	 * Called when a certification dropdown changes. `id` is `'name'` for the
 	 * title/header field or the section id (e.g. `'description'`) for a text card.
@@ -130,8 +130,6 @@ export type SinglePageComposerProps = {
 	 * row's `owner_id`, or null when that cell is empty.
 	 */
 	canCertifyDataTableRow?: (sectionId: string, rowId: string, ownerId: string | null) => boolean;
-	/** Returns an AI-suggested body for a `suggestable` text-card section, or null when none is available. */
-	onSuggestDescription?: (sectionId: string) => Promise<string | null>;
 	inlineSaveSectionId?: string;
 	hideEditToolbar?: boolean;
 	headerActions?: ReactNode;
@@ -152,101 +150,19 @@ function composerSectionHeading(section: ComposerSection): string {
 	}
 }
 
-const DescriptionSuggestion = ({
-	onSuggest,
-	onApply,
-}: {
-	onSuggest: () => Promise<string | null>;
-	onApply: (suggestion: string) => void;
-}) => {
-	const [suggestion, setSuggestion] = useState<string | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
-	const onSuggestRef = useRef(onSuggest);
-
-	useEffect(() => {
-		onSuggestRef.current = onSuggest;
-	}, [onSuggest]);
-
-	// Fetch exactly once per mount — this component only exists while the
-	// description card is in edit mode, so mounting *is* "entering edit mode".
-	// `loading`/`error` already start at their correct values above, so no
-	// setState is needed before the async call resolves.
-	useEffect(() => {
-		let cancelled = false;
-		onSuggestRef
-			.current()
-			.then((result) => {
-				if (cancelled) return;
-				if (result == null || result.trim() === '') {
-					setError('No suggestion available');
-					return;
-				}
-				setSuggestion(result);
-			})
-			.catch(() => {
-				if (!cancelled) setError('Failed to generate a suggestion');
-			})
-			.finally(() => {
-				if (!cancelled) setLoading(false);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
-
-	if (!loading && suggestion == null && error == null) return null;
-
-	return (
-		<div className="mt-3 rounded-lg border border-accent/40 bg-accent/[0.06] p-4 dark:border-accent/30 dark:bg-accent/10">
-			<div className="flex items-center justify-between gap-3">
-				<h3 className="text-xs font-semibold uppercase tracking-wide text-accent-deep dark:text-accent-soft">
-					Description Suggestion
-				</h3>
-				{suggestion != null && (
-					<Button
-						theme={ButtonTheme.Soft}
-						size={Size.SMALL}
-						type="button"
-						onClick={() => onApply(suggestion)}
-					>
-						Apply as Description
-					</Button>
-				)}
-			</div>
-			<div className="mt-2 text-sm leading-relaxed text-body dark:text-zinc-300">
-				{loading ? (
-					<span className="flex items-center gap-2 italic text-accent-deep/70 dark:text-accent-soft/70">
-						<Spinner aria-label="Generating suggestion" className="h-3.5 w-3.5" />
-						Generating suggestion…
-					</span>
-				) : suggestion != null ? (
-					suggestion
-				) : (
-					<span className="italic text-accent-deep/70 dark:text-accent-soft/70">
-						{error}
-					</span>
-				)}
-			</div>
-		</div>
-	);
-};
-
 const EditableTextCard = ({
 	section,
 	onChange,
 	onSave,
 	saving = false,
 	autoFocus = false,
-	onSuggest,
 	certificationSlot,
 }: {
-	section: { id: string; title: string; body: string; suggestable?: boolean };
+	section: { id: string; title: string; body: string };
 	onChange: (sectionId: string, value: string) => void;
 	onSave?: () => void;
 	saving?: boolean;
 	autoFocus?: boolean;
-	onSuggest?: () => Promise<string | null>;
 	certificationSlot?: ReactNode;
 }) => {
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -261,17 +177,10 @@ const EditableTextCard = ({
 		onChange(section.id, e.target.value);
 	};
 
-	const handleApplySuggestion = (suggestion: string) => {
-		setValue(suggestion);
-		onChange(section.id, suggestion);
-	};
-
 	return (
-		<div className="rounded-lg border border-accent/60 bg-white/90 p-5 ring-1 ring-accent/10 dark:bg-zinc-950/50">
+		<div className="rounded-lg border border-primary/60 bg-card p-5 ring-3 ring-primary/10">
 			<div className="flex items-start justify-between gap-3">
-				<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-					{section.title}
-				</h2>
+				<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 				{certificationSlot}
 			</div>
 			<textarea
@@ -279,11 +188,8 @@ const EditableTextCard = ({
 				value={value}
 				onChange={handleChange}
 				rows={4}
-				className="mt-3 w-full resize-y rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm leading-relaxed text-body outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-300"
+				className={`mt-3 resize-y leading-relaxed ${TEXTAREA_CLASS}`}
 			/>
-			{section.suggestable === true && onSuggest != null && (
-				<DescriptionSuggestion onSuggest={onSuggest} onApply={handleApplySuggestion} />
-			)}
 			{onSave != null && (
 				<div className="mt-3 flex justify-end">
 					<Button
@@ -292,7 +198,6 @@ const EditableTextCard = ({
 						type="button"
 						disabled={saving}
 						onClick={onSave}
-						iconPosition="left"
 					>
 						{saving ? (
 							<>
@@ -326,10 +231,8 @@ const EditableTagListCard = ({
 	};
 
 	return (
-		<div className="rounded-lg border border-accent/60 bg-white/90 p-5 ring-1 ring-accent/10 dark:bg-zinc-950/50">
-			<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-				{section.title}
-			</h2>
+		<div className="rounded-lg border border-primary/60 bg-card p-5 ring-3 ring-primary/10">
+			<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 			<div className="mt-3">
 				<TagInput
 					value={tags}
@@ -339,7 +242,7 @@ const EditableTagListCard = ({
 					ariaLabel={section.title}
 				/>
 			</div>
-			<p className="mt-2 text-[11px] text-secondary dark:text-zinc-400">
+			<p className="mt-2 text-[11px] text-muted-foreground">
 				{section.hint ??
 					'Press Enter or comma to add. Backspace to remove the last tag. Paste comma-separated values to add many at once.'}
 			</p>
@@ -363,11 +266,11 @@ const ReadOnlyTagList = ({
 	return (
 		<div
 			id={sectionId === 'sample_values' ? 'sample-values-section' : undefined}
-			className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50"
+			className="rounded-lg border border-border bg-card p-5"
 		>
-			<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">{title}</h2>
+			<h2 className="text-sm font-semibold text-foreground">{title}</h2>
 			{nonEmptyValues.length === 0 ? (
-				<p className="mt-3 text-sm italic text-secondary dark:text-zinc-400">—</p>
+				<p className="mt-3 text-sm italic text-muted-foreground">—</p>
 			) : (
 				<ul className="mt-3 flex flex-wrap gap-1.5">
 					{nonEmptyValues.map((v, i) => (
@@ -377,9 +280,7 @@ const ReadOnlyTagList = ({
 					))}
 				</ul>
 			)}
-			{hint ? (
-				<p className="mt-3 text-[11px] text-secondary dark:text-zinc-400">{hint}</p>
-			) : null}
+			{hint ? <p className="mt-3 text-[11px] text-muted-foreground">{hint}</p> : null}
 		</div>
 	);
 };
@@ -420,9 +321,9 @@ const EditableEntityTagsCard = ({
 	const unassigned = section.options.filter((tag) => !assigned.has(tag.id));
 
 	return (
-		<div className="rounded-lg border border-accent/60 bg-white/90 p-5 ring-1 ring-accent/10 dark:bg-zinc-950/50">
+		<div className="rounded-lg border border-primary/60 bg-card p-5 ring-3 ring-primary/10">
 			<div className="flex items-center justify-between gap-3">
-				<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
+				<h2 className="text-sm font-semibold text-foreground">
 					{section.title} ({tags.length})
 				</h2>
 				<PopoverMenu
@@ -432,7 +333,7 @@ const EditableEntityTagsCard = ({
 					}))}
 					header={
 						unassigned.length === 0 ? (
-							<p className="px-3 py-1.5 text-xs text-secondary dark:text-zinc-400">
+							<p className="px-3 py-1.5 text-xs text-muted-foreground">
 								{section.options.length === 0
 									? 'No tags exist yet'
 									: 'Every tag is already applied'}
@@ -445,7 +346,6 @@ const EditableEntityTagsCard = ({
 							size={Size.SMALL}
 							type="button"
 							onClick={toggle}
-							iconPosition="left"
 						>
 							<Icon name={IconName.Plus} className="h-3.5 w-3.5" />
 							Add Tag
@@ -454,7 +354,7 @@ const EditableEntityTagsCard = ({
 				/>
 			</div>
 			{tags.length === 0 ? (
-				<p className="mt-3 text-sm italic text-secondary dark:text-zinc-400">—</p>
+				<p className="mt-3 text-sm italic text-muted-foreground">—</p>
 			) : (
 				<ul className="mt-3 flex flex-wrap gap-2">
 					{tags.map((tag) => (
@@ -495,10 +395,8 @@ const OwnerSection = ({ section }: { section: ComposerOwnerSection }) => {
 	const options = useLiveOwnerOptions(section);
 	const owner = options.find((option) => option.id === section.ownerId);
 	return (
-		<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-			<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-				{section.title}
-			</h2>
+		<div className="rounded-lg border border-border bg-card p-5">
+			<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 			<div className="mt-3">
 				<OwnerLabel owner={owner} />
 			</div>
@@ -516,10 +414,8 @@ const EditableOwnerCard = ({
 	const options = useLiveOwnerOptions(section);
 	const [ownerId, setOwnerId] = useState(section.ownerId ?? '');
 	return (
-		<div className="rounded-lg border border-accent/60 bg-white/90 p-5 ring-1 ring-accent/10 dark:bg-zinc-950/50">
-			<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-				{section.title}
-			</h2>
+		<div className="rounded-lg border border-primary/60 bg-card p-5 ring-3 ring-primary/10">
+			<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 			<div className="mt-3">
 				<OwnersSelect
 					owners={options}
@@ -535,12 +431,12 @@ const EditableOwnerCard = ({
 };
 
 const EntityTagsSection = ({ section }: { section: ComposerEntityTagsSection }) => (
-	<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-		<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
+	<div className="rounded-lg border border-border bg-card p-5">
+		<h2 className="text-sm font-semibold text-foreground">
 			{section.title} ({section.tags.length})
 		</h2>
 		{section.tags.length === 0 ? (
-			<p className="mt-3 text-sm italic text-secondary dark:text-zinc-400">—</p>
+			<p className="mt-3 text-sm italic text-muted-foreground">—</p>
 		) : (
 			<ul className="mt-3 flex flex-wrap gap-2">
 				{section.tags.map((tag) => (
@@ -558,7 +454,6 @@ function renderComposerSection(
 	onTermClick?: (termId: string) => void,
 	onDataTableRowClick?: (sectionId: string, rowId: string) => void,
 	isEditingActive = false,
-	onEditSql?: (sectionId: string, sql: string) => void,
 	onEntityClick?: (focusId: string) => void,
 	onDataTableCertificationChange?: (
 		sectionId: string,
@@ -572,12 +467,10 @@ function renderComposerSection(
 			return (
 				<div
 					id={section.id === 'description' ? 'description-section' : undefined}
-					className="space-y-3 rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50"
+					className="space-y-3 rounded-lg border border-border bg-card p-5"
 				>
 					<div className="flex items-start justify-between gap-3">
-						<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-							{section.title}
-						</h2>
+						<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 						{section.certification ? (
 							<CertificationBadge
 								status={fieldStatus(section.certification.certified)}
@@ -601,22 +494,18 @@ function renderComposerSection(
 			);
 		case ComposerSectionKind.INFO_GRID:
 			return (
-				<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-					<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-						{section.title}
-					</h2>
+				<div className="rounded-lg border border-border bg-card p-5">
+					<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 					<dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
 						{section.items.map((item) => (
 							<div
 								key={item.label}
-								className="rounded-lg border border-zinc-100/90 bg-zinc-50/80 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/60"
+								className="rounded-lg border border-border bg-muted/40 p-3.5"
 							>
-								<dt className="text-[11px] font-semibold uppercase tracking-wide text-secondary">
+								<dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
 									{item.label}
 								</dt>
-								<dd className="mt-1.5 text-sm text-heading dark:text-zinc-100">
-									{item.value}
-								</dd>
+								<dd className="mt-1.5 text-sm text-foreground">{item.value}</dd>
 							</div>
 						))}
 					</dl>
@@ -626,18 +515,16 @@ function renderComposerSection(
 			const isClickable =
 				section.rowIdKey != null && onDataTableRowClick != null && section.rowIdKey !== '';
 			return (
-				<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-					<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
-						{section.title}
-					</h2>
+				<div className="rounded-lg border border-border bg-card p-5">
+					<h2 className="text-sm font-semibold text-foreground">{section.title}</h2>
 					<Table
 						className="mt-4"
-						containerClassName="overflow-x-auto rounded-md border border-zinc-200/90 dark:border-zinc-700"
+						containerClassName="overflow-x-auto rounded-md border border-border"
 						layout={section.layout ?? 'auto'}
 						minWidthClass="min-w-[28rem]"
 						cellClassName="px-3 py-2"
-						bodyClassName="text-heading dark:text-zinc-200"
-						rowClassName="border-b border-zinc-100 transition-colors hover:bg-zinc-50/80 dark:border-zinc-800 dark:hover:bg-zinc-900/50"
+						bodyClassName="text-foreground"
+						rowClassName="border-b border-border transition-colors hover:bg-muted/40"
 						columns={section.columns.map((col) => {
 							const alignClass =
 								col.align === 'center'
@@ -752,13 +639,11 @@ function renderComposerSection(
 		case ComposerSectionKind.LOADING_PANEL:
 			return (
 				<div
-					className="flex min-h-[min(50dvh,420px)] flex-col items-center justify-center gap-4 rounded-lg border border-zinc-200/80 bg-white/70 px-8 py-12 dark:border-zinc-700/80 dark:bg-zinc-950/40"
+					className="flex min-h-[min(50dvh,420px)] flex-col items-center justify-center gap-4 rounded-lg border border-border bg-card px-8 py-12"
 					role="status"
 				>
 					<Spinner aria-label="Loading" className="h-8 w-8" />
-					<p className="text-sm font-medium text-secondary dark:text-zinc-400">
-						{section.message}
-					</p>
+					<p className="text-sm font-medium text-muted-foreground">{section.message}</p>
 				</div>
 			);
 		case ComposerSectionKind.ENTITY_TAGS:
@@ -767,12 +652,12 @@ function renderComposerSection(
 			return <OwnerSection section={section} />;
 		case ComposerSectionKind.RELATED_TERMS_CHIPS:
 			return (
-				<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-					<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
+				<div className="rounded-lg border border-border bg-card p-5">
+					<h2 className="text-sm font-semibold text-foreground">
 						{section.title} ({section.terms.length})
 					</h2>
 					{section.terms.length === 0 ? (
-						<p className="mt-3 text-sm italic text-secondary dark:text-zinc-400">—</p>
+						<p className="mt-3 text-sm italic text-muted-foreground">—</p>
 					) : (
 						<ul className="mt-3 flex flex-wrap gap-2">
 							{section.terms.map((term) => (
@@ -791,12 +676,12 @@ function renderComposerSection(
 			);
 		case ComposerSectionKind.ENTITY_CHIPS:
 			return (
-				<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-					<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
+				<div className="rounded-lg border border-border bg-card p-5">
+					<h2 className="text-sm font-semibold text-foreground">
 						{section.title} ({section.entities.length})
 					</h2>
 					{section.entities.length === 0 ? (
-						<p className="mt-3 text-sm italic text-secondary dark:text-zinc-400">—</p>
+						<p className="mt-3 text-sm italic text-muted-foreground">—</p>
 					) : (
 						<ul className="mt-3 flex flex-wrap gap-2">
 							{section.entities.map((entity) => (
@@ -812,39 +697,6 @@ function renderComposerSection(
 								</li>
 							))}
 						</ul>
-					)}
-				</div>
-			);
-		case ComposerSectionKind.SQL_BLOCK:
-			return (
-				<div className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50">
-					{isEditingActive && section.editable === true && (
-						<div className="mb-3 flex justify-end">
-							<div className="flex shrink-0 items-center gap-1">
-								<Button
-									theme={ButtonTheme.Icon}
-									size={Size.SMALL}
-									iconOnly
-									type="button"
-									onClick={() => {
-										if (onEditSql) {
-											onEditSql(section.id, section.sql);
-											return;
-										}
-										console.log('edit sql section', section.id);
-									}}
-									aria-label={`Edit ${section.title}`}
-									title="Edit"
-								>
-									<Icon name={IconName.Pencil} className="h-4 w-4" />
-								</Button>
-							</div>
-						</div>
-					)}
-					{section.sql.trim() !== '' ? (
-						<SqlBlock sql={section.sql} />
-					) : (
-						<p className="mt-3 text-sm italic text-secondary dark:text-zinc-400">—</p>
 					)}
 				</div>
 			);
@@ -876,8 +728,6 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 			onSave,
 			onCancel,
 			onDataTableRowClick,
-			onEditSql,
-			onSuggestDescription,
 			onCertificationChange,
 			onDataTableCertificationChange,
 			canCertifyDataTableRow,
@@ -1011,6 +861,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 			}
 
 			setLocalEditingMode(false);
+			notify.success('Changes saved');
 			onSave?.(edits);
 		};
 
@@ -1031,21 +882,23 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 			return (
 				<div
 					ref={ref}
-					className="flex min-h-[50vh] w-full flex-col gap-6 rounded-lg border border-zinc-200 bg-white p-8 text-heading shadow-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-50"
+					className="flex min-h-[50vh] w-full flex-col gap-6 rounded-lg border border-border bg-background p-8 text-foreground shadow-sm"
 				>
-					<div className="border-b border-zinc-200 pb-4 dark:border-zinc-700">
-						<p className="text-xs font-medium uppercase tracking-wide text-secondary">
+					<div className="border-b border-border pb-4">
+						<p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
 							PDF preview
 							{pdfPageName ? (
-								<span className="ml-2 font-normal normal-case text-body dark:text-zinc-400">
+								<span className="ml-2 font-normal normal-case text-foreground">
 									{pdfPageName}
 								</span>
 							) : null}
 						</p>
-						<div className="mt-2 flex flex-wrap gap-1 text-sm text-body dark:text-zinc-400">
+						<div className="mt-2 flex flex-wrap gap-1 text-sm text-foreground">
 							{breadcrumbs.map((b, i) => (
 								<span key={b.id ?? `${b.path}-${i}`}>
-									{i > 0 ? <span className="mx-1 text-secondary">/</span> : null}
+									{i > 0 ? (
+										<span className="mx-1 text-muted-foreground">/</span>
+									) : null}
 									{b.name}
 								</span>
 							))}
@@ -1054,7 +907,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 					</div>
 					<ol className="list-decimal space-y-4 pl-5 text-sm">
 						{sections.map((s, i) => (
-							<li key={i} className="text-body dark:text-zinc-300">
+							<li key={i} className="text-foreground">
 								<span className="font-medium">
 									{isComposerSection(s) ? composerSectionHeading(s) : 'Section'}
 								</span>
@@ -1091,7 +944,6 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 								setSaveError(null);
 								setLocalEditingMode(true);
 							}}
-							iconPosition="left"
 						>
 							<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
 							Edit
@@ -1122,7 +974,6 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 									onClick={() => {
 										void handleSave();
 									}}
-									iconPosition="left"
 								>
 									{saving ? (
 										<>
@@ -1151,10 +1002,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 		const titleBlock = (
 			<div className="flex min-w-0 flex-1 items-center gap-2">
 				{headerIcon ? (
-					<Icon
-						name={headerIcon}
-						className="h-6 w-6 shrink-0 text-body dark:text-zinc-300"
-					/>
+					<Icon name={headerIcon} className="size-5 shrink-0 text-muted-foreground" />
 				) : null}
 				{isEditingActive && titleEditable ? (
 					<input
@@ -1166,7 +1014,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 						onChange={(e) => {
 							pendingEditsRef.current.name = e.target.value;
 						}}
-						className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-2xl font-semibold tracking-tight text-heading outline-none transition-colors focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+						className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-muted px-2.5 text-lg font-semibold text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
 						aria-label="Name"
 					/>
 				) : (
@@ -1181,15 +1029,15 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 		return (
 			<div
 				ref={ref}
-				className="box-border flex h-full min-h-0 w-full min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-white dark:bg-zinc-950"
+				className="box-border flex h-full min-h-0 w-full min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-background"
 			>
 				{header.errorBanner ? (
-					<div className="border-b border-amber-200/90 bg-amber-50 px-7 py-4 text-sm text-amber-950 sm:px-10 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
+					<div className="border-b border-warning/40 bg-warning/10 px-5 py-3 text-sm text-warning-foreground">
 						{String(header.errorBanner)}
 					</div>
 				) : null}
 
-				<header className="flex shrink-0 items-center gap-3 border-b border-zinc-200 px-7 py-4 sm:px-10 dark:border-zinc-800">
+				<header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card px-5 py-3">
 					{titleBlock}
 					{statusBadge ? <div className="shrink-0">{statusBadge}</div> : null}
 					{editControls != null || headerActions != null ? (
@@ -1205,7 +1053,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 					style={{ gridTemplateColumns: gridTemplate }}
 				>
 					{leftPanel ? (
-						<aside className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-zinc-200/80 bg-gradient-to-b from-zinc-50/95 to-white dark:border-zinc-700/80 dark:from-zinc-950 dark:to-zinc-950/90">
+						<aside className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-r border-border bg-card">
 							{leftPanel.slot ? (
 								<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-0">
 									{leftPanel.slot}
@@ -1222,13 +1070,13 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 						</aside>
 					) : null}
 
-					<main className="min-h-0 min-w-0 overflow-y-auto overflow-x-clip bg-[linear-gradient(180deg,rgba(255,255,255,1)_0%,rgba(250,250,250,0.6)_100%)] px-7 py-6 sm:px-10 sm:py-7 dark:bg-[linear-gradient(180deg,rgba(9,9,11,1)_0%,rgba(24,24,27,0.5)_100%)]">
+					<main className="min-h-0 min-w-0 overflow-y-auto overflow-x-clip bg-background px-5 py-5">
 						<div className="space-y-5">
 							{sections.length === 0 ? (
 								<EmptyState
 									illustration={
 										<div
-											className="flex h-12 w-12 items-center justify-center rounded-lg bg-accent/15 text-xl"
+											className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/15 text-xl"
 											aria-hidden
 										>
 											◇
@@ -1243,9 +1091,9 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 										return (
 											<section
 												key={i}
-												className="rounded-lg border border-zinc-200/90 bg-white/90 p-5 dark:border-zinc-700/90 dark:bg-zinc-950/50"
+												className="rounded-lg border border-border bg-card p-5"
 											>
-												<h2 className="text-sm font-semibold text-heading dark:text-zinc-100">
+												<h2 className="text-sm font-semibold text-foreground">
 													{typeof section === 'object' &&
 													section !== null &&
 													'title' in section &&
@@ -1254,7 +1102,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 														? (section as { title: string }).title
 														: 'Section'}
 												</h2>
-												<pre className="mt-2 max-h-40 overflow-auto rounded bg-zinc-100 p-2 text-xs text-body dark:bg-zinc-900 dark:text-zinc-300">
+												<pre className="mt-2 max-h-40 overflow-auto rounded bg-muted p-2 text-xs text-foreground">
 													{JSON.stringify(section, null, 2)}
 												</pre>
 											</section>
@@ -1297,12 +1145,6 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 															: undefined
 													}
 													saving={saving}
-													onSuggest={
-														section.suggestable === true &&
-														onSuggestDescription != null
-															? () => onSuggestDescription(section.id)
-															: undefined
-													}
 													certificationSlot={
 														section.certification
 															? renderCertControl(
@@ -1343,7 +1185,6 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 													handleTermClick,
 													onDataTableRowClick,
 													isEditingActive,
-													onEditSql,
 													handleEntityClick,
 													onDataTableCertificationChange,
 													canCertifyDataTableRow,
@@ -1357,17 +1198,15 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 
 						{entityUpdatingProperties &&
 						Object.keys(entityUpdatingProperties).length > 0 ? (
-							<div className="mt-6 rounded-lg border border-dashed border-zinc-300 p-3 dark:border-zinc-600">
-								<p className="mb-2 text-xs font-semibold uppercase text-secondary">
+							<div className="mt-6 rounded-lg border border-dashed border-input p-3">
+								<p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
 									Entity updates (preview)
 								</p>
-								<ul className="space-y-1 text-xs text-body dark:text-zinc-400">
+								<ul className="space-y-1 text-xs text-foreground">
 									{Object.entries(entityUpdatingProperties).map(([k, v]) => (
 										<li key={k}>
-											<span className="font-mono text-heading dark:text-zinc-200">
-												{k}
-											</span>
-											: {Array.isArray(v) ? v.join(', ') : v}
+											<span className="font-mono text-foreground">{k}</span>:{' '}
+											{Array.isArray(v) ? v.join(', ') : v}
 										</li>
 									))}
 								</ul>
@@ -1376,7 +1215,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 					</main>
 
 					{rightPanel ? (
-						<aside className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-l border-zinc-200/80 bg-gradient-to-b from-zinc-50/95 to-white dark:border-zinc-700/80 dark:from-zinc-950 dark:to-zinc-950/90">
+						<aside className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-l border-border bg-card">
 							{rightPanel.slot ? (
 								<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-4 py-4 sm:px-5">
 									{rightPanel.slot}

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -51,7 +51,7 @@ def require_store() -> None:
 
 
 @pytest.fixture
-def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def database(monkeypatch: pytest.MonkeyPatch) -> str:
     name = f"retail_{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(
         semantic_suggest,
@@ -60,9 +60,7 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
             "sales.customer: People who buy.\n  - country (text) e.g. 'SE', 'DE'"
         ],
     )
-    yield name
-    for row in ca.list_suggestions(name):
-        ca.delete_custom_analysis_node(row["id"])
+    return name
 
 
 class FakeProject:

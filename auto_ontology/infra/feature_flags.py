@@ -42,16 +42,6 @@ PII_DETECTION_ENABLED_KEY = "pii_detection_enabled"
 # keyword, and never to a model or an embedding.
 ENTITY_RESOLUTION_PII_KEY = "entity_resolution_pii_enabled"
 
-# Written by the SQL Query Timeout field on Settings > Agent Settings: how long
-# a statement the text-to-SQL agent issues may run before it is cancelled. An
-# instance without the frontend never writes the row and gets the default.
-SQL_QUERY_TIMEOUT_SECONDS_KEY = "sql_query_timeout_seconds"
-DEFAULT_SQL_QUERY_TIMEOUT_SECONDS = 30
-# Mirrored by the frontend's input bounds; a stored value outside them is
-# treated like junk rather than clamped, so both sides agree on what it means.
-MIN_SQL_QUERY_TIMEOUT_SECONDS = 1
-MAX_SQL_QUERY_TIMEOUT_SECONDS = 3600
-
 
 def _read_configuration_row(key: str) -> tuple[object, ...] | None:
     """Return the ``(value,)`` row for *key*, or ``None`` if it is absent."""
@@ -124,21 +114,6 @@ def is_semantic_fk_db_query_prevented() -> bool:
     return value.strip().lower() in {"true", "1", "yes"}
 
 
-#: An environment variable rather than a ``configurations`` row, like
-#: :data:`PREVENT_SEMANTIC_FK_DB_QUERIES_ENV`: it is a deploy-time choice.
-TABLE_SQL_ATTRIBUTES_ENABLED_ENV = "ENABLE_TABLE_SQL_ATTRIBUTES"
-
-
-def is_table_sql_attribute_extraction_enabled() -> bool:
-    """Whether compilation proposes SqlAttributes from each term's columns.
-
-    These are LLM-derived row-level metrics (``source="table"``), one LLM call
-    per term with at least two mapped columns. Opt-in: unset means off.
-    """
-    value = os.environ.get(TABLE_SQL_ATTRIBUTES_ENABLED_ENV, "")
-    return value.strip().lower() in {"true", "1", "yes"}
-
-
 def is_pii_detection_enabled() -> bool:
     """Whether ingest may classify catalog columns and attach the ``PII`` tag.
 
@@ -154,53 +129,6 @@ def is_entity_resolution_pii_enabled() -> bool:
     """Whether entity resolution may resolve the values of columns tagged
     ``PII``. A missing row or any DB error reads as off."""
     return read_configuration_flag(ENTITY_RESOLUTION_PII_KEY, default=False)
-
-
-def read_configuration_int(
-    key: str, *, default: int, minimum: int, maximum: int
-) -> int:
-    """Return the integer value of *key*, or *default* when it cannot be used.
-
-    Best-effort in the same way as :func:`read_configuration_flag`: a DB error,
-    a missing row, a non-integer value or one outside ``[minimum, maximum]``
-    all fall back to *default*.
-    """
-    try:
-        row = _read_configuration_row(key)
-    except Exception:
-        logger.exception("Failed to read %s; falling back to %s", key, default)
-        return default
-
-    if not row:
-        return default
-    try:
-        value = int(str(row[0]).strip())
-    except ValueError:
-        value = None
-    if value is not None and minimum <= value <= maximum:
-        return value
-    logger.warning(
-        "Configuration %s holds unusable value %r; using default %s",
-        key,
-        row[0],
-        default,
-    )
-    return default
-
-
-def get_sql_query_timeout_seconds() -> int:
-    """How long one agent-issued SQL statement may run, in seconds.
-
-    Read per statement, so a change on Settings > Agent Settings applies to the
-    next query without a restart. Defaults to
-    :data:`DEFAULT_SQL_QUERY_TIMEOUT_SECONDS` when nobody has set it.
-    """
-    return read_configuration_int(
-        SQL_QUERY_TIMEOUT_SECONDS_KEY,
-        default=DEFAULT_SQL_QUERY_TIMEOUT_SECONDS,
-        minimum=MIN_SQL_QUERY_TIMEOUT_SECONDS,
-        maximum=MAX_SQL_QUERY_TIMEOUT_SECONDS,
-    )
 
 
 def seed_from_config(config: OntologyConfig) -> list[str]:

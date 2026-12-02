@@ -2,29 +2,22 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""API route handlers for datasources and connectors."""
+"""API route handlers for the catalog and the suggested questions."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from auto_ontology.server.custom_analyses import service as custom_analyses_dal
+from auto_ontology.dal import custom_analyses as custom_analyses_dal
 from auto_ontology.server.datasources import service as dal
 from auto_ontology.server.pagination import LIMIT_QUERY, SKIP_QUERY
-from auto_ontology.server.pql_analyses import service as pql_analyses_dal
-from auto_ontology.server.sql_utils import SqlParseError
 from auto_ontology.server.models import NodeUpdateResult
 from auto_ontology.server.owners import enforce_edit_of, owner_from_body
 from auto_ontology.server.responses import (
     CustomAnalysisPageResponse,
-    CustomAnalysisResponse,
     DatabaseListResponse,
-    IdResponse,
-    PqlAnalysisPageResponse,
-    PqlAnalysisResponse,
     SchemasPayload,
-    SqlValidationResponse,
     TableColumnsPageResponse,
     TableListResponse,
 )
@@ -35,22 +28,6 @@ class NodeUpdate(BaseModel):
     sample_values: list[str] | None = None
     description_certified: bool | None = None
     owner_id: str | None = None
-
-
-class CustomAnalysisValidate(BaseModel):
-    sql: str = Field(..., min_length=1)
-
-
-class CustomAnalysisCreate(BaseModel):
-    name: str = Field(..., min_length=1)
-    description: str
-    sql: str = Field(..., min_length=1)
-
-
-class PqlAnalysisCreate(BaseModel):
-    name: str = Field(..., min_length=1)
-    description: str
-    pql: str = Field(..., min_length=1)
 
 
 router = APIRouter()
@@ -160,217 +137,25 @@ def list_custom_analyses(
     skip: int = SKIP_QUERY,
     limit: int | None = LIMIT_QUERY,
 ) -> dict:
-    """CustomAnalysis nodes joined with their HAS_SQL neighbour.
-
-    The questions the ontology suggested are listed too, with no SQL and
-    their ``origin``, ``state`` and ``structured_query``; a rejected one is
-    left out. *query*, when given, keeps the analyses whose name contains it
-    (case-insensitive).
+    """The questions the ontology suggested, with their ``origin``, ``state``
+    and ``structured_query``; a rejected one is left out. *query*, when
+    given, keeps the analyses whose name contains it (case-insensitive).
 
     Analyses come back ordered by name, and *skip*/*limit* select one page of
     that order; ``total`` counts every match, so a caller knows when to stop
     asking. Omitting *limit* returns every matching analysis.
     """
     rows = custom_analyses_dal.list_custom_analyses(
-        zone_ids=None, search=query, skip=skip, limit=limit
+        search=query, skip=skip, limit=limit
     )
     # The count is a second read, so it is worth skipping for the request that
     # asked for everything: a whole unpaged list already is its own total.
     total = (
-        custom_analyses_dal.count_custom_analyses(zone_ids=None, search=query)
+        custom_analyses_dal.count_custom_analyses(search=query)
         if skip or limit is not None
         else len(rows)
     )
     return {**_count_payload(rows), "total": total}
-
-
-@router.post("/custom-analyses/validate", response_model=SqlValidationResponse)
-def validate_custom_analysis_sql(body: CustomAnalysisValidate) -> dict:
-    """Validate a SQL expression against the full catalog.
-
-    Does not create a CustomAnalysis. Returns 422 when the SQL can't be
-    parsed or doesn't resolve to a known table.
-    """
-    try:
-        result = custom_analyses_dal.validate_custom_analysis_sql(body.sql)
-    except SqlParseError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"data": result}
-
-
-@router.post("/custom-analyses", status_code=201, response_model=CustomAnalysisResponse)
-def create_custom_analysis(body: CustomAnalysisCreate) -> dict:
-    """Create a new CustomAnalysis with its Sql node.
-
-    Strict insert: input shape is enforced by :class:`CustomAnalysisCreate`
-    and the frontend is responsible for trimming and rejecting blank
-    values before sending. Updating an existing analysis goes through
-    ``PUT /custom-analyses/{analysis_id}``.
-
-    Returns 409 when ``name`` or ``sql`` is already used by another
-    CustomAnalysis (both are unique natural keys), and 422 when the SQL
-    can't be parsed against the current catalog (no recognised tables) —
-    without those references the analysis would be invisible to
-    retrieval.
-    """
-    try:
-        row = custom_analyses_dal.create_custom_analysis(
-            name=body.name,
-            description=body.description,
-            sql=body.sql,
-        )
-    except (
-        custom_analyses_dal.CustomAnalysisNameConflict,
-        custom_analyses_dal.CustomAnalysisSqlConflict,
-    ) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except SqlParseError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"data": row}
-
-
-@router.put("/custom-analyses/{analysis_id}", response_model=CustomAnalysisResponse)
-def update_custom_analysis(analysis_id: str, body: CustomAnalysisCreate) -> dict:
-    """Replace a CustomAnalysis (matched by id) and re-link its Sql node.
-
-    Returns 404 when no CustomAnalysis with ``analysis_id`` exists, 409
-    when ``name`` or ``sql`` is already taken by a different
-    CustomAnalysis, and 422 when the SQL can't be parsed against the
-    current catalog — all surface the failure to the UI without
-    producing an inconsistent graph.
-    """
-    try:
-        row = custom_analyses_dal.update_custom_analysis(
-            analysis_id=analysis_id,
-            name=body.name,
-            description=body.description,
-            sql=body.sql,
-        )
-    except (
-        custom_analyses_dal.CustomAnalysisNameConflict,
-        custom_analyses_dal.CustomAnalysisSqlConflict,
-    ) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except SqlParseError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    if row is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"CustomAnalysis {analysis_id!r} not found",
-        )
-    return {"data": row}
-
-
-@router.delete("/custom-analyses/{analysis_id}", response_model=IdResponse)
-def delete_custom_analysis(analysis_id: str) -> dict:
-    """Delete a CustomAnalysis (with its Sql node and VDB embedding).
-
-    Returns 404 when no CustomAnalysis with ``analysis_id`` exists.
-    On success the deleted ``{"id": ...}`` is echoed so the UI can
-    confirm the targeted record was removed.
-    """
-    row = custom_analyses_dal.delete_custom_analysis(analysis_id)
-    if row is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"CustomAnalysis {analysis_id!r} not found",
-        )
-    return {"data": row}
-
-
-# ---------------------------------------------------------------------------
-# PQL analyses (/api/pql-analyses) — verified PQL few-shots for prediction
-# ---------------------------------------------------------------------------
-
-
-@router.get("/pql-analyses", response_model=PqlAnalysisPageResponse)
-def list_pql_analyses(
-    query: str | None = Query(
-        default=None,
-        description="Case-insensitive substring filter on the analysis name.",
-    ),
-    skip: int = SKIP_QUERY,
-    limit: int | None = LIMIT_QUERY,
-) -> dict:
-    """PqlAnalysis nodes ``{id, name, description, pql}``.
-
-    *query*, ``skip`` and ``limit`` behave as they do on ``/custom-analyses``:
-    a name filter over a page of the name order, with ``total`` counting
-    every match rather than the rows on this page.
-    """
-    rows = pql_analyses_dal.list_pql_analyses(search=query, skip=skip, limit=limit)
-    total = (
-        pql_analyses_dal.count_pql_analyses(search=query)
-        if skip or limit is not None
-        else len(rows)
-    )
-    return {**_count_payload(rows), "total": total}
-
-
-@router.post("/pql-analyses", status_code=201, response_model=PqlAnalysisResponse)
-def create_pql_analysis(body: PqlAnalysisCreate) -> dict:
-    """Create a new PqlAnalysis (verified PQL example) and embed it.
-
-    Returns 409 when ``name`` or ``pql`` is already used by another PqlAnalysis.
-    The PQL text is stored as-is — it is validated against the prediction graph at
-    predict time, not here.
-    """
-    try:
-        row = pql_analyses_dal.create_pql_analysis(
-            name=body.name,
-            description=body.description,
-            pql=body.pql,
-        )
-    except (
-        pql_analyses_dal.PqlAnalysisNameConflict,
-        pql_analyses_dal.PqlAnalysisPqlConflict,
-    ) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"data": row}
-
-
-@router.put("/pql-analyses/{analysis_id}", response_model=PqlAnalysisResponse)
-def update_pql_analysis(analysis_id: str, body: PqlAnalysisCreate) -> dict:
-    """Replace a PqlAnalysis (matched by id) and re-embed it.
-
-    Returns 404 when no PqlAnalysis with ``analysis_id`` exists, and 409 when
-    ``name`` or ``pql`` is already taken by a different PqlAnalysis.
-    """
-    try:
-        row = pql_analyses_dal.update_pql_analysis(
-            analysis_id=analysis_id,
-            name=body.name,
-            description=body.description,
-            pql=body.pql,
-        )
-    except (
-        pql_analyses_dal.PqlAnalysisNameConflict,
-        pql_analyses_dal.PqlAnalysisPqlConflict,
-    ) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    if row is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"PqlAnalysis {analysis_id!r} not found",
-        )
-    return {"data": row}
-
-
-@router.delete("/pql-analyses/{analysis_id}", response_model=IdResponse)
-def delete_pql_analysis(analysis_id: str) -> dict:
-    """Delete a PqlAnalysis (with its VDB embedding).
-
-    Returns 404 when no PqlAnalysis with ``analysis_id`` exists.
-    """
-    row = pql_analyses_dal.delete_pql_analysis(analysis_id)
-    if row is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"PqlAnalysis {analysis_id!r} not found",
-        )
-    return {"data": row}
 
 
 # ---------------------------------------------------------------------------

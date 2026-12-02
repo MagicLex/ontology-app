@@ -3,12 +3,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@/common/Button';
+import { Icon, IconName } from '@/common/icons';
+import { notify } from '@/common/notifier';
 import { Spinner } from '@/common/Spinner';
+import { ButtonTheme, Size } from '@/enums/button';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useChat } from '@/lib/useChat';
 import { analyses } from '@/api/analyses';
+import { dashboardApi } from '@/api/dashboard';
 import type { CustomAnalysis } from '@/types/analysis';
 import type { ChatMessage, Conversation } from '@/types/chat';
+import type { DashboardTile } from '@/types/dashboard';
 import {
 	conversationsApi,
 	toConversation,
@@ -19,7 +25,6 @@ import { semanticCompilationApi } from '@/api/settings';
 import { ChatSidebar } from './ChatSidebar';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
-import { DatabaseSelect } from './DatabaseSelect';
 import { SemanticNotReady } from './SemanticNotReady';
 import { StartingQuestions } from './StartingQuestions';
 
@@ -54,6 +59,8 @@ export const ChatView = () => {
 	const [searchParams] = useSearchParams();
 	const rawFocus = searchParams.get('focus');
 	const focusId = rawFocus != null && rawFocus.trim() !== '' ? rawFocus.trim() : null;
+	// A message of the focused conversation that a dashboard tile links to.
+	const focusMessageId = searchParams.get('message');
 
 	const [activeConvId, setActiveConvId] = useState<string | null>(focusId);
 	const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -62,9 +69,9 @@ export const ChatView = () => {
 	const [messageListLoading, setMessageListLoading] = useState<boolean>(focusId != null);
 	// null = still checking; false = semantic layer missing (block the chat area).
 	const [semanticReady, setSemanticReady] = useState<boolean | null>(null);
-	// The database questions are scoped to; null asks every database.
-	const [database, setDatabase] = useState<string | null>(null);
 	const [runningSavedQuery, setRunningSavedQuery] = useState(false);
+	// The answers that are tiles of the dashboard, by their message's id.
+	const [tiles, setTiles] = useState<ReadonlySet<string>>(new Set());
 	const loadedFocusRef = useRef<string | null>(null);
 
 	const {
@@ -87,10 +94,12 @@ export const ChatView = () => {
 			} else {
 				params.delete('focus');
 			}
+			// The message belongs to the conversation the link named.
+			if (id !== focusId) params.delete('message');
 			const query = params.toString();
 			navigate(query ? `${pathname}?${query}` : pathname, { replace: true });
 		},
-		[navigate, pathname, searchParams],
+		[navigate, pathname, searchParams, focusId],
 	);
 
 	const refreshConversations = useCallback(async () => {
@@ -118,6 +127,30 @@ export const ChatView = () => {
 			.then((res) => setSemanticReady(res.calculated))
 			.catch(() => setSemanticReady(false));
 	}, [refreshConversations]);
+
+	useEffect(() => {
+		let active = true;
+		// Without the list an answer only offers to be added; the dashboard
+		// refuses one that is a tile already.
+		void dashboardApi.get(false).then((res) => {
+			if (!active || res.error) return;
+			setTiles(
+				new Set(
+					res.data.tiles.flatMap((tile) =>
+						tile.source?.message_id ? [tile.source.message_id] : [],
+					),
+				),
+			);
+		});
+		return () => {
+			active = false;
+		};
+	}, []);
+
+	const handleTileAdded = useCallback((tile: DashboardTile) => {
+		const messageId = tile.source?.message_id;
+		if (messageId) setTiles((prev) => new Set(prev).add(messageId));
+	}, []);
 
 	useEffect(() => {
 		if (!focusId) {
@@ -194,9 +227,10 @@ export const ChatView = () => {
 		async (id: string, title: string) => {
 			try {
 				await conversationsApi.rename(id, title);
+				notify.success('Conversation renamed', title);
 				await refreshConversations();
 			} catch {
-				// ignore
+				notify.error('Could not rename the conversation');
 			}
 		},
 		[refreshConversations],
@@ -206,6 +240,7 @@ export const ChatView = () => {
 		async (id: string) => {
 			try {
 				await conversationsApi.delete(id);
+				notify.success('Conversation deleted');
 				if (activeConvId === id) {
 					clearConversation();
 					setActiveConvId(null);
@@ -214,7 +249,7 @@ export const ChatView = () => {
 				}
 				await refreshConversations();
 			} catch {
-				// ignore
+				notify.error('Could not delete the conversation');
 			}
 		},
 		[activeConvId, clearConversation, refreshConversations, updateFocusInUrl],
@@ -236,9 +271,9 @@ export const ChatView = () => {
 					return false;
 				}
 			}
-			return sendMessage(text, convId, database);
+			return sendMessage(text, convId);
 		},
-		[activeConvId, sendMessage, refreshConversations, updateFocusInUrl, database],
+		[activeConvId, sendMessage, refreshConversations, updateFocusInUrl],
 	);
 
 	// Not a chat turn: the transcript shows it, the conversation does not keep it.
@@ -262,7 +297,7 @@ export const ChatView = () => {
 	);
 
 	return (
-		<div className="flex h-full bg-white dark:bg-zinc-950">
+		<div className="flex h-full bg-background">
 			<ChatSidebar
 				conversations={conversations}
 				activeId={activeConvId}
@@ -276,32 +311,53 @@ export const ChatView = () => {
 			/>
 
 			<main className="flex min-w-0 flex-1 flex-col">
+				<div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 lg:hidden">
+					<Button
+						theme={ButtonTheme.Secondary}
+						size={Size.SMALL}
+						onClick={() => setSidebarOpen(true)}
+						aria-expanded={sidebarOpen}
+					>
+						<Icon name={IconName.ChatBubble} />
+						Conversations
+					</Button>
+					<Button theme={ButtonTheme.Secondary} size={Size.SMALL} onClick={handleNewChat}>
+						<Icon name={IconName.Plus} />
+						New chat
+					</Button>
+				</div>
 				{semanticReady == null ? (
 					<div className="flex flex-1 items-center justify-center">
-						<Spinner aria-label="Checking semantic layer" className="h-10 w-10" />
+						<Spinner
+							aria-label="Checking semantic layer"
+							className="size-6 text-primary"
+						/>
 					</div>
 				) : !semanticReady ? (
 					<SemanticNotReady />
 				) : (
 					<>
-						<div className="flex justify-end border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
-							<DatabaseSelect value={database} onChange={setDatabase} />
-						</div>
-
 						<MessageList
 							messages={messages}
 							isLoading={isLoading || runningSavedQuery}
 							steps={steps}
 							liveSql={liveSql}
 							messageListLoading={messageListLoading}
+							focusMessageId={focusMessageId}
+							dashboard={
+								activeConvId != null
+									? {
+											conversationId: activeConvId,
+											tiles,
+											onAdded: handleTileAdded,
+										}
+									: undefined
+							}
 							starter={
-								database != null ? (
-									<StartingQuestions
-										database={database}
-										disabled={isLoading || runningSavedQuery}
-										onPick={(question) => void handlePickQuestion(question)}
-									/>
-								) : undefined
+								<StartingQuestions
+									disabled={isLoading || runningSavedQuery}
+									onPick={(question) => void handlePickQuestion(question)}
+								/>
 							}
 						/>
 

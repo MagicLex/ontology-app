@@ -12,11 +12,12 @@ import hmac
 import os
 import time
 import uuid
-from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from auto_ontology.server.models import SourceSemanticQuery
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -27,6 +28,7 @@ from auto_ontology.server.custom_analyses import router as module
 
 KEY = "app-secret"
 SYSTEM = "sales-ontology"
+SEMANTIC_PROJECT = "sales_ontology"
 
 
 def _signed(username: str) -> dict[str, str]:
@@ -87,11 +89,8 @@ def require_store() -> None:
 
 
 @pytest.fixture
-def database() -> Iterator[str]:
-    name = f"retail_{uuid.uuid4().hex[:8]}"
-    yield name
-    for row in ca.list_suggestions(name):
-        ca.delete_custom_analysis_node(row["id"])
+def database() -> str:
+    return f"retail_{uuid.uuid4().hex[:8]}"
 
 
 @pytest.fixture
@@ -121,7 +120,13 @@ def projects(monkeypatch: pytest.MonkeyPatch) -> dict[str, Project]:
     monkeypatch.setattr(
         client, "login", lambda: SimpleNamespace(get_semantic_layer_api=lambda: layer)
     )
-    monkeypatch.setattr(config, "load", lambda: SimpleNamespace(name=SYSTEM))
+    monkeypatch.setattr(
+        config,
+        "load",
+        lambda: SimpleNamespace(
+            name=SYSTEM, semantic_project=SimpleNamespace(name=SEMANTIC_PROJECT)
+        ),
+    )
     return found
 
 
@@ -183,7 +188,6 @@ def test_members_who_chat_list_a_databases_suggestions(
     ).json()
     assert [row["id"] for row in certified["data"]] == [second["id"]]
     assert certified["count"] == 1
-    ca.delete_custom_analysis_node(ca.list_suggestions(f"{database}_other")[0]["id"])
 
 
 def test_an_observer_cannot_list_certify_reject_or_run(
@@ -265,11 +269,9 @@ def test_only_a_suggestion_is_certified(
 def test_running_one_returns_its_saved_querys_rows(
     client: TestClient, database: str, projects: dict[str, Project], monkeypatch
 ) -> None:
-    from auto_ontology.hopsworks.semantic_bridge import project_name
-
     monkeypatch.setattr(module, "MAX_ROWS", 2)
     row = _suggest(database)
-    name = project_name(f"{SYSTEM}_{database}")
+    name = SEMANTIC_PROJECT
     project = projects[name] = Project(
         [{"country": "SE", "total_revenue": 3}, {"country": "DE", "total_revenue": 2}]
         + [{"country": "FR", "total_revenue": 1}]
@@ -294,12 +296,10 @@ def test_running_one_returns_its_saved_querys_rows(
     }
     assert project.asked == [{"saved_query": "by_country", "dataframe_type": "python"}]
     assert sources["question"] == "Revenue by country?"
-    assert sources["semantic_query"] == {
-        "project": name,
-        "saved_query": "by_country",
-        "build": 7,
-    }
-    assert (sources["statements"], sources["analyses_used"]) == ([], [])
+    assert sources["semantic_query"] == SourceSemanticQuery(
+        project=name, saved_query="by_country", build=7
+    ).model_dump(mode="json")
+    assert "statements" not in sources and "analyses_used" not in sources
     assert set(sources["models"].values()) == {None}
     assert sources["started_at"] <= sources["finished_at"]
 
@@ -307,10 +307,8 @@ def test_running_one_returns_its_saved_querys_rows(
 def test_a_run_whose_build_cannot_be_read_still_names_its_project(
     client: TestClient, database: str, projects: dict[str, Project]
 ) -> None:
-    from auto_ontology.hopsworks.semantic_bridge import project_name
-
     row = _suggest(database)
-    name = project_name(f"{SYSTEM}_{database}")
+    name = SEMANTIC_PROJECT
     projects[name] = Project([{"country": "SE", "total_revenue": 3}], build=None)
 
     response = client.post(
@@ -318,24 +316,20 @@ def test_a_run_whose_build_cannot_be_read_still_names_its_project(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["sources"]["semantic_query"] == {
-        "project": name,
-        "saved_query": "by_country",
-        "build": None,
-    }
+    assert response.json()["data"]["sources"]["semantic_query"] == SourceSemanticQuery(
+        project=name, saved_query="by_country"
+    ).model_dump(mode="json")
 
 
 def test_running_one_fails_plainly(
     client: TestClient, database: str, projects: dict[str, Project]
 ) -> None:
-    from auto_ontology.hopsworks.semantic_bridge import project_name
-
     row = _suggest(database)
     url = f"/api/custom-analyses/{row['id']}/run"
 
     assert client.post(url, headers=_signed(SCIENTIST)).status_code == 404
 
-    projects[project_name(f"{SYSTEM}_{database}")] = Project(RuntimeError("Trino down"))
+    projects[SEMANTIC_PROJECT] = Project(RuntimeError("Trino down"))
     failed = client.post(url, headers=_signed(SCIENTIST))
     assert failed.status_code == 502
     assert "Trino down" in failed.json()["detail"]

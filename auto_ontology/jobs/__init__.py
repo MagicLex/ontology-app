@@ -6,8 +6,9 @@
 
 ``ingest`` reads the sources into the catalog, ``compile`` builds the semantic
 layer, ``embed`` reconciles the vectors with the graph's head, ``reset``
-removes a layer, ``import_model`` loads a model export, ``resolve`` resolves the
-entities the certified entity columns name, and ``graph`` publishes the
+removes a layer, ``resolve`` resolves the entities the certified entity
+columns name, ``documents`` reads the documents ``ontology.yaml`` names into
+passages (and writes no graph yet), and ``graph`` publishes the
 ontology as a relate graph while the ontology is in RonDB. Each module's
 ``main(argv) -> int`` runs after :func:`auto_ontology.hopsworks.launch.bootstrap`
 and returns the process exit code. Every step runs in a

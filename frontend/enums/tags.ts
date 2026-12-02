@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which of the five things a tag points at.
+ * Which of the four things a tag points at.
  *
  * The values are the backend's — see the `TARGET_*` constants in
  * `auto_ontology/dal/tags.py`, which is what puts them in the `type` field, and the
@@ -14,5 +14,4 @@ export enum TagItemType {
 	Table = 'table',
 	Column = 'column',
 	ColumnAttribute = 'column_attribute',
-	SqlAttribute = 'sql_attribute',
 }

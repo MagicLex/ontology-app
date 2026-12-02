@@ -7,7 +7,10 @@ import { ResultChart } from './ResultChart';
 import type { ChartCarouselSpec } from './types';
 
 /** A pageable set of related line charts (e.g. several peers' trends over time). */
-export const ResultChartCarousel: FC<{ spec: ChartCarouselSpec }> = ({ spec }) => {
+export const ResultChartCarousel: FC<{ spec: ChartCarouselSpec; dataToggle?: boolean }> = ({
+	spec,
+	dataToggle = true,
+}) => {
 	const [index, setIndex] = useState(0);
 	const count = spec.charts.length;
 
@@ -46,7 +49,7 @@ export const ResultChartCarousel: FC<{ spec: ChartCarouselSpec }> = ({ spec }) =
 					</button>
 				</div>
 			</div>
-			<ResultChart spec={spec.charts[active]} />
+			<ResultChart spec={spec.charts[active]} dataToggle={dataToggle} />
 		</section>
 	);
 };

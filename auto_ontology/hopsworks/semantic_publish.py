@@ -2,168 +2,457 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A database's ontology published as a Hopsworks semantic project.
+"""The system's semantic project, published from the ontology (plan D40).
 
-:func:`publish_database` runs the steps of
-:mod:`auto_ontology.hopsworks.semantic_bridge` for one database: upstream's
-Ossie export, :func:`~auto_ontology.hopsworks.semantic_bridge.prepare`, Apache
-Ossie's dbt converter, :func:`~auto_ontology.hopsworks.semantic_bridge.finish`
-with the feature groups the tables are mounted as, and
-:func:`~auto_ontology.hopsworks.semantic_bridge.publish`. It returns their
-reports as one, a line for each thing changed or left out on the way. The
-compile job runs :func:`publish_compiled` after its pass.
+One semantic project per system, in the dbt format, rooted at
+``Resources/ontology/<slug>/semantic``, which every member can read, named as
+``ontology.yaml`` says (the system's name made valid by default) and
+``FOLLOW`` unless it says ``PINNED``. It is created on first use
+(:func:`ensure_project`), with ``dbt_project.yml`` and the day time spine's
+``models:`` entry written once, and recorded in ``system.yaml``.
 
-With a :class:`~auto_ontology.hopsworks.semantic_suggest.Suggester`, the
-project also carries the questions the ontology suggested and members
-certified, as saved queries (D26). The first publication carries the stored
-ones whose metrics the new build still has; once it serves, the suggester
-checks each against it and adds new ones, and the project is published again
-when what it should carry changed.
+Its files, and who writes them:
 
-Each database is a semantic project of its own, named after the system and
-the database, with its ``semantic_manifest.json`` in
-``<system directory>/semantic/<semantic project>``: a semantic project reads
-one manifest, and a system can have several sources.
+  dbt_project.yml, models/time_spine.yml  this module, once
+  models/generated.yml                    this module, replaced whole
+  models/drafted/<metric>.yml             the app, on a confirmed draft
+  anything else under models/             people, in Hopsworks; never touched
+
+A publication (:func:`publish`) is one save, so that no background compile
+can serve half of one: the generated file is validated as an unsaved buffer
+over the stored files, what the layer refuses is left out and said, the file
+is saved with the ETag read (``If-None-Match: *`` the first time), and the
+project is compiled. Its three ways of failing are handled apart:
+
+  412 on the save     someone else wrote the file: read it again and start
+                      over
+  INVALID build       restore what the file held, only when its ETag is still
+                      the one this run saved, and compile again
+  unknown outcome     a compile that timed out or failed in flight: the
+                      project's builds are read before anything is decided
+
+In ``PINNED`` nothing is served until a build is promoted, so the first valid
+build is promoted once; after that only people promote. Once the build is
+served, each generated metric must answer one query of one row, and the
+ones that do not are left out by a second publication. Then the suggested
+questions are checked against it and carried as saved queries
+(:class:`~auto_ontology.hopsworks.semantic_suggest.Suggester`), and the
+graph mirrors the served build
+(:func:`~auto_ontology.hopsworks.semantic_mirror.mirror`).
+
+A system whose generated file would pass the 1 MiB a definition file may
+hold stops with that message (:class:`TooLarge`).
 """
 
 from __future__ import annotations
 
-import copy
-import json
 import logging
-import re
-import tempfile
 import time
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
-import yaml
-
-from auto_ontology.hopsworks.mount import Mounter, Table
-from auto_ontology.hopsworks.semantic_bridge import (
-    Binding,
-    Suggestion,
-    finish,
-    prepare,
-    project_name,
-    publish,
-    saved_query,
+from auto_ontology.hopsworks.semantic_bridge import Suggestion, saved_query
+from auto_ontology.hopsworks.semantic_generate import (
+    GENERATED,
+    MAX_FILE_BYTES,
+    Ask,
+    Generated,
+    Previous,
+    Reserved,
+    Schema,
+    generate,
+    reserved,
+)
+from auto_ontology.hopsworks.semantic_project import (
+    FINAL,
+    Build,
+    FileChanged,
+    Project,
+    status_of,
 )
 from auto_ontology.hopsworks.semantic_suggest import Suggester
 
 logger = logging.getLogger(__name__)
 
 SKIPPED = "skipped: "
+DBT_PROJECT = "dbt_project.yml"
+TIME_SPINE = "models/time_spine.yml"
+#: The day time spine's ``models:`` entry (``DOCS/sl/time_spine.md``): a
+#: cumulative or offset metric needs it (plan fact 11). The feature group
+#: ``time_spine_day`` is the factory's to create.
+TIME_SPINE_YML = """\
+models:
+  - name: time_spine_day
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day
+"""
+_DBT_PROJECT_YML = """\
+name: {name}
+version: "1.0.0"
+config-version: 2
+profile: hopsworks
+model-paths: ["models"]
+"""
+HEADER = (
+    "# Generated from the ontology of system {system}. Each publication replaces\n"
+    "# this file whole: write your own definitions in another file under models/.\n"
+)
 
-_HOPSFS = PurePosixPath("/hopsfs")
-#: Hopsworks' limit on the part of a catalog name after ``<project>__``.
-_CATALOG_SUFFIX_LIMIT = 63
-#: How long a new build may take to reach this process's view of the project:
-#: the gateway keeps each caller's view for up to a minute.
+#: Saves tried when someone else keeps writing the file.
+SAVE_ATTEMPTS = 3
+#: Validations of one publication, each leaving out what the last refused.
+VALIDATE_ROUNDS = 8
+#: Validations refused as busy (HTTP 429) before the publication gives up.
+BUSY_ATTEMPTS = 4
+_BUSY = 429
+#: How long a compile whose outcome is unknown is waited for, read from the
+#: project's builds.
+OUTCOME_WAIT_SECONDS = 180.0
+#: How long a new build may take to reach this process: the gateway keeps
+#: each caller's view of a project for up to a minute.
 SERVING_WAIT_SECONDS = 90.0
-_SERVING_POLL_SECONDS = 5.0
+POLL_SECONDS = 5.0
+
+
+class TooLarge(Exception):
+    """The generated file would pass what one definition file may hold."""
+
+
+@dataclass
+class Clock:
+    sleep: Callable[[float], None] = time.sleep
+    now: Callable[[], float] = time.monotonic
+
+
+@dataclass
+class Published:
+    """What a publication did: the build it made, ``None`` when it made
+    none, and the generated file as it saved it."""
+
+    build: Build | None
+    generated: Generated | None = None
+    report: list[str] = field(default_factory=list)
+
+    @property
+    def valid(self) -> bool:
+        return self.build is not None and self.build.status == "VALID"
+
+
+Make = Callable[[Reserved, Previous], Generated]
+
+
+def _issues(build: Build, limit: int = 20) -> list[str]:
+    lines = [f"  {issue}" for issue in build.issues[:limit]]
+    if len(build.issues) > limit:
+        lines.append(f"  and {len(build.issues) - limit} more")
+    return lines
+
+
+def _validate(project: Project, text: str, clock: Clock) -> Build:
+    for attempt in range(BUSY_ATTEMPTS):
+        try:
+            return project.validate({GENERATED: text})
+        except Exception as error:
+            if status_of(error) != _BUSY or attempt == BUSY_ATTEMPTS - 1:
+                raise
+            clock.sleep(2.0 * 2**attempt)
+    raise AssertionError("unreachable")
+
+
+def _validated(
+    project: Project, generated: Generated, report: list[str], clock: Clock
+) -> str | None:
+    """The generated file once the layer accepts it as an unsaved buffer
+    over the stored files, its refused elements left out; ``None`` when the
+    layer refuses something outside it, which this cannot fix."""
+    for _ in range(VALIDATE_ROUNDS):
+        text = generated.render()
+        checked = _validate(project, text, clock)
+        problems = [
+            issue
+            for issue in checked.issues
+            if issue.level == "ERROR"
+            or (issue.rule == "UNSUPPORTED" and issue.file == GENERATED)
+        ]
+        if not problems:
+            return text
+        dropped = False
+        foreign = []
+        for issue in problems:
+            ours = issue.file == GENERATED or (issue.file is None and issue.element)
+            if ours and issue.element:
+                dropped |= generated.drop(
+                    issue.element, f"{issue.rule}: {issue.message}"
+                )
+            elif issue.level == "ERROR":
+                foreign.append(issue)
+        if foreign or not dropped:
+            report.append(
+                "nothing published: the semantic layer refuses what the generated "
+                "file cannot leave out"
+            )
+            report += [f"  {issue}" for issue in (foreign or problems)[:20]]
+            return None
+    report.append(f"nothing published: still refused after {VALIDATE_ROUNDS} rounds")
+    return None
+
+
+def _others(project: Project) -> dict[str, str]:
+    """The text of every definition file but the generated one."""
+    found = {}
+    for stored in project.list_files():
+        if stored.path == GENERATED or not stored.path.endswith((".yml", ".yaml")):
+            continue
+        read = project.read_file(stored.path)
+        if read is not None and read.content is not None:
+            found[stored.path] = read.content
+    return found
+
+
+def _newest(project: Project) -> int | None:
+    builds = [b.id for b in project.builds() if b.id is not None]
+    return max(builds) if builds else None
+
+
+def _compiled(
+    project: Project, before: int | None, report: list[str], clock: Clock
+) -> Build | None:
+    """The build a compile made, or the newest build after ``before`` once it
+    is final when the compile's outcome is unknown; ``None`` when none
+    appears in :data:`OUTCOME_WAIT_SECONDS`."""
+    try:
+        return project.compile()
+    except Exception as error:
+        report.append(f"the compile's outcome is unknown ({error}); reading the builds")
+    started = clock.now()
+    while True:
+        try:
+            newer = [
+                b
+                for b in project.builds()
+                if b.id is not None and (before is None or b.id > before)
+            ]
+        except Exception as error:
+            report.append(f"cannot read the builds: {error}")
+            newer = []
+        if newer:
+            newest = max(newer, key=lambda b: b.id or 0)
+            if newest.status in FINAL:
+                return project.build(newest.id) if newest.status != "VALID" else newest
+        if clock.now() - started >= OUTCOME_WAIT_SECONDS:
+            return None
+        clock.sleep(POLL_SECONDS)
+
+
+def publish(project: Project, make: Make, clock: Clock | None = None) -> Published:
+    """Generate the file (``make`` of the other files' names and the stored
+    file), validate, save and compile it, as the module says.
+
+    Raises :class:`TooLarge` for a file past :data:`MAX_FILE_BYTES`, and what
+    the client raises for a read, a save or a validation; never for the
+    compile, whose failures are in the report.
+    """
+    clock = clock or Clock()
+    report: list[str] = []
+    for _ in range(SAVE_ATTEMPTS):
+        stored = project.read_file(GENERATED)
+        generated = make(
+            reserved(_others(project)),
+            Previous.parse(stored.content if stored is not None else None),
+        )
+        text = _validated(project, generated, report, clock)
+        if text is None:
+            return Published(None, generated, [*generated.report, *report])
+        size = len(text.encode("utf-8"))
+        if size > MAX_FILE_BYTES:
+            raise TooLarge(
+                f"the generated semantic project is {size} bytes, past the "
+                f"{MAX_FILE_BYTES} bytes one definition file may hold; this version "
+                "stops here (about 155 tables of 25 columns, or 480 narrow ones, fit)"
+            )
+        before = _newest(project)
+        if stored is not None and stored.content == text:
+            saved = stored
+        else:
+            try:
+                saved = project.save_file(
+                    GENERATED, text, stored.etag if stored is not None else None
+                )
+            except FileChanged:
+                report.append(
+                    f"{GENERATED} changed while it was being published; reading it again"
+                )
+                continue
+        build = _compiled(project, before, report, clock)
+        report = [*generated.report, *report]
+        if build is None:
+            report.append(
+                f"no build of {GENERATED} appeared in {OUTCOME_WAIT_SECONDS:.0f} s; "
+                "the next compile decides"
+            )
+            return Published(None, generated, report)
+        if build.status == "INVALID":
+            report.append(f"build {build.id} is INVALID:")
+            report += _issues(build)
+            if saved is stored:
+                report.append(
+                    f"{GENERATED} is what it was before this run: nothing to restore"
+                )
+            else:
+                _restore(project, stored, saved.etag, build, report, clock)
+            return Published(build, generated, report)
+        if build.status == "FAILED":
+            report.append(
+                f"build {build.id} FAILED; the file stays and the next compile "
+                "tries it again:"
+            )
+            report += _issues(build)
+            return Published(build, generated, report)
+        report.append(f"published {GENERATED} as build {build.id}")
+        if project.deployment_mode == "PINNED" and project.current_build_id is None:
+            project.promote(build.id)
+            report.append(
+                f"build {build.id} promoted: the first valid build of a PINNED "
+                "project; from now on people promote"
+            )
+        return Published(build, generated, report)
+    report.append(f"nothing published: {GENERATED} kept changing")
+    return Published(None, None, report)
+
+
+def _restore(
+    project: Project,
+    stored: Any,
+    saved: str | None,
+    build: Build,
+    report: list[str],
+    clock: Clock,
+) -> None:
+    """Put back what the generated file held before this run saved it, when
+    it still holds what this run saved, and compile that."""
+    current = project.read_file(GENERATED)
+    if current is None or current.etag != saved or saved is None:
+        report.append(
+            f"{GENERATED} changed since this run saved it: left as it is; the "
+            "project keeps serving its last valid build"
+        )
+        return
+    try:
+        if stored is None:
+            project.delete_file(GENERATED, saved)
+        else:
+            project.save_file(GENERATED, stored.content, saved)
+    except FileChanged:
+        report.append(f"{GENERATED} changed while it was restored: left as it is")
+        return
+    again = _compiled(project, build.id, report, clock)
+    report.append(
+        f"{GENERATED} restored to what it held before"
+        + (f"; build {again.id} is {again.status}" if again is not None else "")
+    )
+
+
+def await_serving(project: Project, build: Build, clock: Clock) -> str | None:
+    """Wait until ``project`` answers from ``build``, at most
+    :data:`SERVING_WAIT_SECONDS`; a report line when it did not."""
+    started = clock.now()
+    while True:
+        try:
+            if project.serving_build() == build.id:
+                return None
+        except Exception as error:
+            return f"cannot tell which build answers: {error}"
+        if clock.now() - started >= SERVING_WAIT_SECONDS:
+            return (
+                f"build {build.id} was not answering after "
+                f"{SERVING_WAIT_SECONDS:.0f} s; its metrics were not checked"
+            )
+        clock.sleep(POLL_SECONDS)
+
+
+def refused_metrics(project: Project, generated: Generated) -> dict[str, str]:
+    """The generated metrics the served build cannot answer one query of,
+    with why."""
+    found = {}
+    for name in generated.metric_names():
+        why = project.refuses(name)
+        if why is not None:
+            found[name] = why
+    return found
+
+
+def without_refused(make: Make, refused: Mapping[str, str]) -> Make:
+    """``make`` with the metrics ``refused`` left out, and the measure of a
+    simple one, so that the next publication does not define it again."""
+
+    def made(names: Reserved, previous: Previous) -> Generated:
+        generated = make(names, previous)
+        for name, why in refused.items():
+            metric = next((m for m in generated.metrics if m.name == name), None)
+            model = generated.model_of_measure(metric.measure or "") if metric else None
+            reason = f"it does not answer a query: {why}"
+            if metric is not None and model is not None:
+                generated.drop(
+                    f"semantic_model:{model.name}.measure:{metric.measure}", reason
+                )
+            else:
+                generated.drop_metrics({name}, reason)
+        return generated
+
+    return made
+
+
+# ---------------------------------------------------------------------------
+# The system's semantic project
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Target:
-    """The Hopsworks project a database is published in, as objects of the
-    ``hopsworks`` client."""
+    """Where the system's semantic project is, as objects of the
+    ``hopsworks`` client and of the ontology."""
 
-    #: The Hopsworks project's name, which its Trino catalogs are named after.
-    project: str
-    feature_store: Any
+    #: The client's ``SemanticLayerApi``.
     semantic_layer: Any
-    datasets: Any
-    trino_catalogs: Any
-    #: The client's feature class, which a :class:`Mounter` is built with.
-    feature: Callable[..., Any]
-    #: The feature store ``ontology.yaml`` names; ``None`` for the project's own.
-    feature_store_name: str | None = None
+    #: The system's feature store (``HopsworksFeatureStore``), for the event
+    #: times, which the graph does not hold.
+    feature_store: Any
+    name: str
+    mode: str
+    #: The root as the project names it, and where this process writes it.
+    root: str
+    directory: Path
+    record: Any
+    system: str
 
 
 def login_target() -> Target:
-    """The project of the process's Hopsworks login, with the feature store
-    ``ontology.yaml`` names. Raises what the client raises."""
-    from auto_ontology.hopsworks.client import feature_store, login
+    """The system's, as ``ontology.yaml`` places it and the process's login
+    reaches it. Raises what the client and the config raise."""
+    from auto_ontology.hopsworks.client import login
     from auto_ontology.hopsworks.config import load
-    from auto_ontology.hopsworks.mounting import feature_class
+    from auto_ontology.hopsworks.feature_groups import configured_feature_store
+    from auto_ontology.hopsworks.ontology_store import semantic_root
+    from auto_ontology.hopsworks.system_record import configured_record
 
-    project = login()
-    name = load().feature_store
+    config = load()
+    assert config.semantic_project is not None
+    directory, root = semantic_root(config)
     return Target(
-        project=project.name,
-        feature_store=feature_store(name),
-        semantic_layer=project.get_semantic_layer_api(),
-        datasets=project.get_dataset_api(),
-        trino_catalogs=project.get_trino_catalog_api(),
-        feature=feature_class(),
-        feature_store_name=name,
+        semantic_layer=login().get_semantic_layer_api(),
+        feature_store=configured_feature_store(),
+        name=config.semantic_project.name,
+        mode=config.semantic_project.mode,
+        root=root,
+        directory=directory,
+        record=configured_record(),
+        system=config.name,
     )
-
-
-def system_directory() -> str:
-    """The directory of ``ontology.yaml``, relative to the Hopsworks project.
-
-    Raises ``ValueError`` when the config path does not name it, as a bare
-    ``ontology.yaml`` in the working directory does: only a job names its
-    config by its path in the project.
-    """
-    from auto_ontology.hopsworks.config import config_path
-
-    path = PurePosixPath(config_path())
-    if path.is_relative_to(_HOPSFS):
-        path = path.relative_to(_HOPSFS)
-    if str(path.parent) == ".":
-        raise ValueError(f"the config path {config_path()} names no directory")
-    return str(path.parent)
-
-
-def export_ossie(database_name: str) -> str:
-    """The Ossie semantic model of ``database_name`` as upstream's export
-    writes it. Raises ``LookupError`` for a database the catalog does not
-    have, and what the export raises."""
-    from auto_ontology.dal.datasources import fetch_databases
-    from auto_ontology.server.model_interchange.schemas import (
-        ExportRequest,
-        ModelFormat,
-    )
-    from auto_ontology.server.model_interchange.service import export_model
-
-    ids = [str(db["id"]) for db in fetch_databases() if db["name"] == database_name]
-    if not ids:
-        raise LookupError(f"the catalog has no database {database_name!r}")
-    return export_model(ExportRequest(databases=ids, format=ModelFormat.OSSIE))
-
-
-def convert(ossie: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """``ossie`` through Apache Ossie's dbt converter: the manifest, and a
-    report line for each issue, worded as the converter's CLI prints it.
-    Raises the converter's validation error for a model it cannot read."""
-    from ossie import OssieSemanticModel
-    from ossie_dbt.ossie_to_msi import OssieToMSIConverter
-
-    # The CLI's own words, so a line reads as `ossie-dbt ossie-to-msi`
-    # prints it. Private, and safe while the converter is pinned to a commit.
-    from ossie_dbt.cli import _DROPPED_ISSUE_TYPES, _ISSUE_REASON
-
-    result = OssieToMSIConverter().convert(OssieSemanticModel.model_validate(ossie))
-    report = []
-    for issue in result.issues:
-        verb = (
-            "was dropped"
-            if issue.issue_type in _DROPPED_ISSUE_TYPES
-            else "was converted with loss"
-        )
-        reason = _ISSUE_REASON.get(issue.issue_type, issue.issue_type.value)
-        report.append(
-            f"{issue.issue_type.value}: {issue.element_name} {verb} during "
-            f"conversion because {reason}"
-        )
-    # A pydantic v1 model, whose JSON is .json() and not .model_dump_json().
-    manifest = json.loads(result.output.json(by_alias=True, exclude_none=True))
-    return manifest, report
 
 
 def _semantic_layer_on(semantic_layer: Any) -> bool:
@@ -171,282 +460,233 @@ def _semantic_layer_on(semantic_layer: Any) -> bool:
     request with 404 while it is switched off."""
     try:
         semantic_layer.get_projects()
-    except Exception as exc:
-        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+    except Exception as error:
+        if status_of(error) == 404:
             return False
         raise
     return True
 
 
-def catalog_name(project: str, data_source: str) -> str:
-    """The name a Trino catalog made from ``data_source`` gets unless its
-    creator chose another: ``create_trino_catalog()`` and the UI propose it
-    (``TrinoCatalogTemplates.suggestedName`` in hopsworks-ee)."""
-    suffix = re.sub(r"[^a-z0-9_]", "_", data_source.lower())
-    if not suffix or not "a" <= suffix[0] <= "z":
-        suffix = f"ds_{suffix}"
-    return f"{project.lower()}__{suffix[:_CATALOG_SUFFIX_LIMIT]}"
+def find_project(target: Target) -> Any | None:
+    """The system's semantic project as the client has it: the one
+    ``system.yaml`` records, else the one of its name; ``None`` before it
+    exists."""
+    recorded = target.record.semantic_project() or {}
+    if recorded.get("id") is not None:
+        for found in target.semantic_layer.get_projects() or ():
+            if found.id == recorded["id"]:
+                return found
+    return target.semantic_layer.get_project(target.name)
 
 
-def _serves(catalog: Mapping[str, Any]) -> bool:
-    """Whether Trino serves ``catalog`` to every member, as the semantic
-    layer requires (``SemanticBuildController.loaded`` in hopsworks-ee)."""
-    status, operation = catalog.get("status"), catalog.get("operation")
-    return (
-        catalog.get("scope") != "PRIVATE"
-        and status != "FAILED"
-        and operation != "REMOVE"
-        and (status == "SYNCED" or operation == "UPDATE")
+def _write_once(path: Path, text: str) -> None:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def ensure_project(target: Target, report: list[str]) -> Project:
+    """The system's semantic project, created on first use under
+    ``target.root`` in the dbt format, after its first files are written
+    there, since the root has to exist; recorded in ``system.yaml``. A
+    ``dbt_project.yml`` missing from it is written again: without it the
+    parser reads every YAML file under the root."""
+    found = find_project(target)
+    created = found is None
+    if found is None:
+        _write_once(
+            target.directory / DBT_PROJECT, _DBT_PROJECT_YML.format(name=target.name)
+        )
+        _write_once(target.directory / TIME_SPINE, TIME_SPINE_YML)
+        found = target.semantic_layer.create_project(
+            target.name, target.root, format="DBT", deployment_mode=target.mode
+        )
+        report.append(
+            f"created semantic project {target.name} ({target.mode}) at {target.root}"
+        )
+    project = Project(found)
+    target.record.record_semantic_project(
+        project.id, project.name, target.root, created
     )
+    if not created and DBT_PROJECT not in {f.path for f in project.list_files()}:
+        project.save_file(DBT_PROJECT, _DBT_PROJECT_YML.format(name=target.name), None)
+        report.append(f"{DBT_PROJECT} was missing and is written again")
+    return project
 
 
-def _has_catalog(target: Target, data_source: str) -> bool:
-    """Whether Trino serves a catalog of the project made from ``data_source``,
-    the one the semantic layer reads a mounted table through.
-
-    A catalog the listing says was made from a data source
-    (``createdFromDataSource``) is matched on that, and on the feature store
-    the data source is in (``createdFromFeaturestoreId``, ``target``'s) when
-    the listing gives it, since two feature stores can each have a data
-    source of the name; any other by the name such a catalog gets by default,
-    which is all an older backend gives, so there a renamed catalog is not
-    seen.
-    """
-    wanted = catalog_name(target.project, data_source)
-    for catalog in target.trino_catalogs.get_catalogs() or []:
-        made_from = catalog.get("createdFromDataSource")
-        if made_from is not None:
-            store_id = catalog.get("createdFromFeaturestoreId")
-            matches = made_from == data_source and (
-                store_id is None or store_id == target.feature_store.id
-            )
-        else:
-            matches = catalog.get("name") == wanted
-        if matches and _serves(catalog):
-            return True
-    return False
-
-
-def _key(database_name: str, table: Table) -> str:
-    """The table as the export's dataset names its source."""
-    return ".".join(part for part in (database_name, table.schema, table.name) if part)
-
-
-def _refused(error: Exception) -> bool:
-    """Whether ``error`` is the client's ``SemanticBuildException``, which
-    carries the build and its issues."""
-    return hasattr(error, "build") and isinstance(getattr(error, "issues", None), list)
-
-
-def _publish(
-    target: Target, name: str, root: str, manifest: Mapping[str, Any]
-) -> tuple[Any, list[str]]:
-    """The build, or ``None`` and the report lines of a manifest the semantic
-    layer refused. Raises any other error of the client."""
-    with tempfile.TemporaryDirectory() as scratch:
+def _event_times(target: Target, schema: Schema) -> dict[str, str | None]:
+    times: dict[str, str | None] = {}
+    for table in schema.tables:
         try:
-            return (
-                publish(
-                    target.semantic_layer,
-                    target.datasets,
-                    name,
-                    root,
-                    manifest,
-                    Path(scratch),
-                ),
-                [],
-            )
-        except Exception as error:
-            if not _refused(error):
-                raise
-            headline = next(iter(str(error).splitlines()), "")
-            return None, [
-                f"semantic project {name} did not compile and serves its last "
-                f"valid build, if it has one: {headline}",
-                *(f"  {issue}" for issue in error.issues),
-            ]
+            info = target.feature_store.feature_group(table.name, table.version)
+        except Exception:
+            logger.exception("Cannot read feature group %s", table.name)
+            info = None
+        times[table.name] = info.event_time if info is not None else None
+    return times
 
 
-def _await_serving(project: Any, build: Any) -> str | None:
-    """Wait until ``project`` answers from ``build``, at most
-    :data:`SERVING_WAIT_SECONDS`; a report line when it did not."""
-    waited = time.monotonic()
-    while True:
-        try:
-            if project.serving().build_id == build.id:
-                return None
-        except Exception as error:
-            return f"cannot tell which build answers: {error}"
-        if time.monotonic() - waited >= SERVING_WAIT_SECONDS:
-            return (
-                f"build {build.id} was not answering after "
-                f"{SERVING_WAIT_SECONDS:.0f} s; questions were checked against "
-                "the build that was"
-            )
-        time.sleep(_SERVING_POLL_SECONDS)
+def _carried(
+    questions: Sequence[Suggestion], generated: Generated
+) -> list[dict[str, Any]]:
+    metrics = set(generated.metric_names())
+    return [saved_query(q) for q in questions if set(q.metrics) <= metrics]
 
 
-def publish_database(
-    database_name: str,
+def publish_system(
     target: Target,
+    database_name: str,
     *,
-    system: str,
-    directory: str,
-    export: Callable[[str], str] = export_ossie,
-    suggester: Suggester | None = None,
-) -> list[str]:
-    """Publish the ontology of ``database_name`` as a semantic project of
-    ``target``; returns the report.
+    ask: Ask | None,
+    suggester: Suggester | None,
+    clock: Clock | None = None,
+) -> tuple[Project | None, list[str]]:
+    """Publish the system's semantic project from the bound graph's
+    ``database_name``, the system's feature store; returns the project, when
+    there is one, and the report.
 
-    ``system`` is the system's slug and ``directory`` its directory, relative
-    to the Hopsworks project. The semantic project, its folder and the
-    manifest in it are created or replaced, and the project is compiled.
-
-    Skips with a single report line, and changes nothing, when the semantic
-    layer is switched off, when no source reads the database, when its data
-    source has no Trino catalog that Trino serves (the semantic layer reads a
-    mounted table only through one; none is created here), or when no table
-    of it is mounted. A manifest that does not compile is reported with the
-    compiler's issues, and the semantic project keeps serving its last valid
-    build. Raises what the export, the converter and the client raise
-    otherwise. Blocks while the semantic layer compiles, ten minutes at most
-    each time.
-
-    With ``suggester``, the manifest carries the suggested and certified
-    questions as saved queries. When the stored ones make the manifest fail
-    to compile, it is published again without them. After a valid build the
-    suggester runs against it (:meth:`Suggester.run`), and the project is
-    published again with what it returns when that differs; a refusal then
-    leaves the first build serving.
+    Skips with one report line when the semantic layer is switched off.
+    Raises :class:`TooLarge`, and what the client and the graph raise.
     """
-    from auto_ontology.connectors.sources import list_sources
-    from auto_ontology.hopsworks.mounting import catalog_tables, data_source
+    from auto_ontology.hopsworks.semantic_generate import read_schema
 
+    clock = clock or Clock()
     if not _semantic_layer_on(target.semantic_layer):
-        return [f"{SKIPPED}the semantic layer is not switched on in this cluster"]
-    source = next(
-        (s["name"] for s in list_sources() if s["database_name"] == database_name),
-        None,
+        return None, [f"{SKIPPED}the semantic layer is not switched on in this cluster"]
+    report: list[str] = []
+    project = ensure_project(target, report)
+    schema = read_schema(database_name)
+    times = _event_times(target, schema)
+    schema = Schema(
+        tuple(replace(t, event_time=times.get(t.name)) for t in schema.tables),
+        schema.joins,
     )
-    if source is None:
-        return [f"{SKIPPED}no source reads database {database_name}"]
-    if not _has_catalog(target, source):
-        return [
-            f"{SKIPPED}data source {source} has no Trino catalog "
-            f"{catalog_name(target.project, source)} that Trino serves, and the "
-            "semantic layer reads a mounted table only through one"
-        ]
-    mounter = Mounter(
-        target.feature_store,
-        data_source(target.feature_store, source),
-        target.feature,
-        describe=False,
-    )
-    bindings = {}
-    for found in catalog_tables(database_name):
-        mount = mounter.find(found.table)
-        if mount is not None:
-            bindings[_key(database_name, found.table)] = Binding(
-                mount.name, mount.version, mount.features, target.feature_store_name
+    header = HEADER.format(system=target.system)
+    questions = suggester.published(database_name) if suggester is not None else []
+
+    def make_with(saved: Sequence[Suggestion]) -> Make:
+        def made(names: Reserved, previous: Previous) -> Generated:
+            generated = generate(
+                schema, reserved_names=names, previous=previous, ask=ask, header=header
             )
-    if not bindings:
-        return [f"{SKIPPED}no table of {database_name} is mounted as a feature group"]
+            generated.saved_queries = _carried(saved, generated)
+            return generated
 
-    ossie = yaml.safe_load(export(database_name))
-    report = prepare(ossie)
-    converted, issues = convert(ossie)
-    report += issues
+        return made
 
-    def finished(saved: list[Suggestion]) -> dict[str, Any]:
-        """The manifest with ``saved`` as its saved queries; its report is
-        the one already taken."""
-        manifest = copy.deepcopy(converted)
-        finish(manifest, ossie, bindings, saved_queries=[saved_query(q) for q in saved])
-        return manifest
-
-    manifest = copy.deepcopy(converted)
-    report += finish(manifest, ossie, bindings)
-    carried: list[Suggestion] = []
-    if suggester is not None:
-        metrics = {metric["name"] for metric in manifest.get("metrics") or []}
-        for question in suggester.published(database_name):
-            if set(question.metrics) <= metrics:
-                carried.append(question)
-            else:
-                report.append(
-                    f"saved query {question.name} left out: the project has no "
-                    f"metric {', '.join(sorted(set(question.metrics) - metrics))}"
-                )
-
-    name = project_name(f"{system}_{database_name}")
-    parent = f"{directory}/semantic"
-    root = f"{parent}/{name}"
-    if not target.datasets.exists(parent):
-        target.datasets.mkdir(parent)
-    if carried:
-        build, refusal = _publish(target, name, root, finished(carried))
-        if build is None:
-            report += refusal
-            report.append(
-                f"publishing {name} again without its {len(carried)} saved queries"
-            )
-            carried = []
-            build, refusal = _publish(target, name, root, manifest)
-    else:
-        build, refusal = _publish(target, name, root, manifest)
-    if build is None:
-        return report + refusal
-    report.append(f"published as semantic project {name}, build {build.id}")
-    if suggester is None:
-        return report
-
-    project = target.semantic_layer.get_project(name)
-    waited = _await_serving(project, build)
+    make = make_with(questions)
+    published = publish(project, make, clock)
+    report += published.report
+    if not published.valid or published.build is None:
+        return project, report
+    if project.current_build_id != published.build.id:
+        report.append(
+            f"build {published.build.id} is not served until a person promotes it; "
+            "its metrics are checked once it is"
+        )
+        return project, report
+    waited = await_serving(project, published.build, clock)
     if waited is not None:
-        report.append(waited)
-    outcome = suggester.run(project, database_name)
+        return project, [*report, waited]
+    assert published.generated is not None
+    refused = refused_metrics(project, published.generated)
+    if refused:
+        report += [
+            f"metric {name} does not answer: {why}" for name, why in refused.items()
+        ]
+        make = without_refused(make, refused)
+        again = publish(project, make, clock)
+        report += again.report
+        if not again.valid or again.build is None:
+            return project, report
+        published = again
+        waited = await_serving(project, again.build, clock)
+        if waited is not None:
+            return project, [*report, waited]
+    if suggester is None:
+        return project, report
+    outcome = suggester.run(project.sdk, database_name)
     report += outcome.report
-    wanted = [saved_query(q) for q in outcome.published]
-    if wanted == [saved_query(q) for q in carried]:
-        return report
-    build, refusal = _publish(target, name, root, finished(outcome.published))
-    if build is None:
-        return report + refusal
-    report.append(f"published again with {len(wanted)} saved queries, build {build.id}")
-    return report
+    if [saved_query(q) for q in outcome.published] == [
+        saved_query(q) for q in questions
+    ]:
+        return project, report
+    final = without_refused(make_with(outcome.published), refused)
+    last = publish(project, final, clock)
+    report += last.report
+    if last.valid and last.build is not None:
+        report.append(f"published again with {len(outcome.published)} saved queries")
+        waited = await_serving(project, last.build, clock)
+        if waited is not None:
+            report.append(waited)
+    return project, report
 
 
 def publish_compiled(
-    databases: Iterable[str], *, suggester: Suggester | None = None
-) -> None:
-    """Publish each of ``databases`` with the process's Hopsworks login and
-    ``suggester`` (:func:`publish_database`), and log its report. Never
-    raises: a database that fails is logged and the others go on."""
+    databases: Sequence[str], *, suggester: Suggester | None = None
+) -> Project | None:
+    """Publish the system's semantic project from the bound graph with the
+    process's Hopsworks login and the strong model, and log the report;
+    returns the project, for :func:`mirror_served`. ``databases`` are the
+    compiled ones; only the system's feature store is a source of the
+    project. Never raises: a failure is logged and the job goes on."""
     databases = list(databases)
     if not databases:
-        return
-    try:
-        from auto_ontology.hopsworks.config import load
+        return None
+    from auto_ontology.hopsworks.semantic_generate import default_ask
 
+    try:
         target = login_target()
-        system = load().name
-        directory = system_directory()
+        store = target.feature_store.name
     except Exception:
         logger.exception("Cannot publish to the semantic layer")
-        return
-    for database_name in databases:
-        try:
-            report = publish_database(
-                database_name,
-                target,
-                system=system,
-                directory=directory,
-                suggester=suggester,
-            )
-        except Exception:
-            logger.exception(
-                "Could not publish %s to the semantic layer", database_name
-            )
-            continue
-        for line in report:
-            logger.info("Semantic layer, %s: %s", database_name, line)
+        return None
+    if store not in databases:
+        logger.info(
+            "Semantic layer: nothing to publish, feature store %s was not compiled",
+            store,
+        )
+        return None
+    try:
+        project, report = publish_system(
+            target, store, ask=default_ask, suggester=suggester
+        )
+    except TooLarge as stop:
+        logger.error("Semantic layer: %s", stop)
+        return None
+    except Exception:
+        logger.exception("Could not publish to the semantic layer")
+        return None
+    for line in report:
+        logger.info("Semantic layer: %s", line)
+    return project
+
+
+def mirror_served(project: Project) -> bool:
+    """Make the bound graph mirror the build ``project`` serves
+    (:func:`~auto_ontology.hopsworks.semantic_mirror.mirror`); whether it
+    wrote. Never raises: a failure is logged, and the app or the next job
+    mirrors the build."""
+    from auto_ontology.dal.metrics import semantic_mirror_state
+    from auto_ontology.hopsworks.semantic_mirror import mirror
+
+    try:
+        before = semantic_mirror_state()["digest"]
+        for line in mirror(project):
+            logger.info("Semantic layer: %s", line)
+        return semantic_mirror_state()["digest"] != before
+    except Exception:
+        logger.exception("Could not mirror the served build")
+        return False
+
+
+def system_project() -> Project | None:
+    """The system's semantic project with the process's login, ``None``
+    before it exists; for the app's look at the served build, which reads
+    ``system.yaml`` as it is now (:func:`~auto_ontology.hopsworks.
+    system_record.current_record`)."""
+    from auto_ontology.hopsworks.system_record import current_record
+
+    target = replace(login_target(), record=current_record())
+    found = find_project(target)
+    return Project(found) if found is not None else None

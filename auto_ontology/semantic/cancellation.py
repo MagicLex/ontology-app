@@ -16,9 +16,9 @@ So the pass checks a flag at the points where stopping is safe and cheap:
 
 * before each table is processed, so queued tables become no-ops and the pool
   drains in about the time one table takes rather than one database;
-* between the post-compile stages (FK resolution, SqlAttribute suggestion,
-  bridge tables), which are the long tail — FK resolution alone has been
-  measured at over 300s on a single database.
+* between the post-compile stages (FK resolution, term families, unmatched
+  keys, attribute descriptions), which are the long tail: FK resolution
+  alone has been measured at over 300s on a single database.
 
 Tables already executing when the flag is set still finish; that is bounded by
 the pool width, which is the price of not orphaning a writer.

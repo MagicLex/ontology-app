@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import Any, Generic, TypeVar
 
+from pydantic import Field
+
 from auto_ontology.server.models import (
     ApiModel as _Payload,  # extra="allow" base — see the module docstring
 )
@@ -28,30 +30,30 @@ from auto_ontology.server.models import (
     ColumnAttributeExplorationDetails,
     ColumnExplorationDetails,
     CustomAnalysis,
+    Dashboard,
+    DashboardTile,
+    MetricDraftState,
     SavedQueryRows,
     SuggestionDecision,
     DataExplorationGraph,
     DatabaseSummary,
     GlobalSearchItem,
+    DocumentGraph,
+    DocumentItem,
+    DocumentProcess,
+    DocumentSummary,
     EntityColumn,
     EntityCoverageResult,
     ExplorationEdge,
     ExplorationLinkPath,
     ExplorationRelatedNodes,
     IdRef,
-    PqlAnalysis,
-    PublicConnection,
     ResolvedEntity,
     Rule,
     SchemaSummary,
     SemanticCompilationRun,
     SemanticExplorationGraph,
-    SqlAttribute,
-    SqlAttributeExplorationDetails,
-    SqlExplorationDetails,
-    SqlExpressionValidationResult,
-    SqlValidationResult,
-    SsoFederationState,
+    SystemFileState,
     TableColumns,
     TableExplorationDetails,
     TableSummary,
@@ -63,6 +65,7 @@ from auto_ontology.server.models import (
     Term,
     TermCountEntry,
     TermDetail,
+    TermMetrics,
     TermExplorationDetails,
     TermListItem,
     Zone,
@@ -80,18 +83,23 @@ __all__ = [
     "ColumnAttributePatchResponse",
     "ColumnAttributeResponse",
     "ColumnExplorationDetailsResponse",
-    "ConnectionListResponse",
-    "ConnectionResponse",
-    "ConnectionTestResponse",
     "CustomAnalysisListResponse",
     "CustomAnalysisPageResponse",
     "CustomAnalysisResponse",
+    "DashboardResponse",
+    "DashboardTileResponse",
+    "MetricDraftResponse",
     "SavedQueryRowsResponse",
     "SuggestionDecisionResponse",
     "DataExplorationGraphResponse",
     "DataResponse",
     "DatabaseListResponse",
-    "DescriptionSuggestionResponse",
+    "DocumentGraphResponse",
+    "DocumentItemListResponse",
+    "DocumentItemResponse",
+    "DocumentListResponse",
+    "DocumentProcessListResponse",
+    "DocumentResponse",
     "EntityColumnListResponse",
     "EntityColumnResponse",
     "EntityCoverageResponse",
@@ -108,26 +116,14 @@ __all__ = [
     "IdResponse",
     "JsonObject",
     "ListResponse",
-    "ModelImportResponse",
     "ObjectPageResponse",
     "PagedListResponse",
-    "PqlAnalysisPageResponse",
-    "PqlAnalysisResponse",
     "RulePageResponse",
     "RuleResponse",
     "SchemasPayload",
     "SemanticExplorationGraphResponse",
     "SemanticRunningResponse",
     "SemanticStatusResponse",
-    "SqlAttributeExplorationDetailsResponse",
-    "SqlAttributeListResponse",
-    "SqlAttributePageResponse",
-    "SqlAttributePatchResponse",
-    "SqlAttributeResponse",
-    "SqlExplorationDetailsResponse",
-    "SqlExpressionValidationResponse",
-    "SqlValidationResponse",
-    "SsoFederationResponse",
     "StatusResponse",
     "TableColumnsPageResponse",
     "TableExplorationDetailsResponse",
@@ -138,6 +134,7 @@ __all__ = [
     "TagPageResponse",
     "TagResponse",
     "TermDetailResponse",
+    "TermMetricsResponse",
     "TermExplorationDetailsResponse",
     "TermResponse",
     "TermsPageResponse",
@@ -220,6 +217,8 @@ class SemanticStatusResponse(_Payload):
     last_success_at: str | None
     last_failure_at: str | None
     run: SemanticCompilationRun | None = None
+    #: The app's reads of ``ontology.yaml`` and ``system.yaml``.
+    configuration: list[SystemFileState] = Field(default_factory=list)
 
 
 class SemanticRunningResponse(_Payload):
@@ -241,16 +240,11 @@ class ChatCancelResponse(_Payload):
 # ---------------------------------------------------------------------------
 
 
-class ConnectionTestResponse(_Payload):
-    """``schemas`` is empty for connectors that cannot enumerate schemas."""
+class DocumentProcessListResponse(ListResponse[DocumentProcess]):
+    """The processes, and ``rules``: the business rules their documents
+    state, each once, whose ``documents`` say which."""
 
-    success: bool
-    schemas: list[str]
-
-
-class ModelImportResponse(_Payload):
-    success: bool
-    summary: JsonObject
+    rules: list[DocumentItem]
 
 
 class SchemasPayload(_Payload):
@@ -258,12 +252,6 @@ class SchemasPayload(_Payload):
 
     schemas_count: int
     schemas: list[SchemaSummary]
-
-
-class DescriptionSuggestionResponse(_Payload):
-    """``data`` is null when no description could be suggested."""
-
-    data: str | None
 
 
 class ColumnAttributePatchResponse(_Payload):
@@ -278,13 +266,6 @@ class ColumnAttributePatchResponse(_Payload):
     term_certification: str | None
 
 
-class SqlAttributePatchResponse(_Payload):
-    """``term_certification`` is recomputed only when the patch names a term."""
-
-    data: SqlAttribute
-    term_certification: str | None
-
-
 class TermsPageResponse(_Payload):
     """One page of the Terms list with its per-term count breakdowns.
 
@@ -294,8 +275,10 @@ class TermsPageResponse(_Payload):
 
     terms: list[TermListItem]
     total: int
+    #: How many Terms the ``glossary`` and ``data`` views hold.
+    view_totals: dict[str, int] = Field(default_factory=dict)
     column_attribute_counts: list[TermCountEntry]
-    sql_attribute_counts: list[TermCountEntry]
+    metric_counts: list[TermCountEntry]
     related_counts: list[TermCountEntry]
 
 
@@ -344,21 +327,23 @@ CustomAnalysisPageResponse = PagedListResponse[CustomAnalysis]
 CustomAnalysisListResponse = ListResponse[CustomAnalysis]
 SuggestionDecisionResponse = DataResponse[SuggestionDecision]
 SavedQueryRowsResponse = DataResponse[SavedQueryRows]
-SqlValidationResponse = DataResponse[SqlValidationResult]
-PqlAnalysisResponse = DataResponse[PqlAnalysis]
-PqlAnalysisPageResponse = PagedListResponse[PqlAnalysis]
+MetricDraftResponse = DataResponse[MetricDraftState]
+DashboardResponse = DataResponse[Dashboard]
+DashboardTileResponse = DataResponse[DashboardTile]
 
 # Terms and attributes
 TermResponse = DataResponse[Term]
 TermDetailResponse = DataResponse[TermDetail]
+TermMetricsResponse = DataResponse[TermMetrics]
 ColumnAttributeResponse = DataResponse[ColumnAttribute]
 ColumnAttributePageResponse = PagedListResponse[ColumnAttribute]
-SqlAttributeResponse = DataResponse[SqlAttribute]
-SqlAttributeListResponse = ListResponse[SqlAttribute]
-SqlAttributePageResponse = PagedListResponse[SqlAttribute]
-SqlExpressionValidationResponse = DataResponse[SqlExpressionValidationResult]
 
 # Entity resolution
+DocumentItemResponse = DataResponse[DocumentItem]
+DocumentItemListResponse = ListResponse[DocumentItem]
+DocumentListResponse = ListResponse[DocumentSummary]
+DocumentGraphResponse = DataResponse[DocumentGraph]
+DocumentResponse = DataResponse[DocumentSummary]
 EntityColumnResponse = DataResponse[EntityColumn]
 EntityColumnListResponse = ListResponse[EntityColumn]
 EntityResponse = DataResponse[ResolvedEntity]
@@ -374,16 +359,9 @@ ColumnExplorationDetailsResponse = DataResponse[ColumnExplorationDetails]
 ColumnAttributeExplorationDetailsResponse = DataResponse[
     ColumnAttributeExplorationDetails
 ]
-SqlAttributeExplorationDetailsResponse = DataResponse[SqlAttributeExplorationDetails]
-SqlExplorationDetailsResponse = DataResponse[SqlExplorationDetails]
 ExplorationLinkPathResponse = DataResponse[ExplorationLinkPath]
 ExplorationRelatedNodesResponse = DataResponse[ExplorationRelatedNodes]
 TableZonesResponse = DataResponse[dict[str, list[ZoneChip]]]
-
-# Connections
-ConnectionResponse = DataResponse[PublicConnection]
-ConnectionListResponse = ListResponse[PublicConnection]
-SsoFederationResponse = DataResponse[SsoFederationState]
 
 # Metadata
 EntityCoverageResponse = DataResponse[EntityCoverageResult]

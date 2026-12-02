@@ -3,25 +3,16 @@
     "acronym:delete"
   ],
   "DELETE /api/conversations/{}": [
-    "conversation:delete"
-  ],
-  "DELETE /api/custom-analyses/{}": [
-    "analysis:manage"
+    "conversation:write"
   ],
   "DELETE /api/custom-prompts/{}": [
     "prompt:delete"
   ],
-  "DELETE /api/pql-analyses/{}": [
-    "analysis:manage"
+  "DELETE /api/dashboard/tiles/{}": [
+    "chat:use"
   ],
   "DELETE /api/rules/{}": [
     "tag:manage"
-  ],
-  "DELETE /api/sources/{}": [
-    "connection:manage"
-  ],
-  "DELETE /api/sql-attributes/{}": [
-    "catalog:edit"
   ],
   "DELETE /api/tags/{}": [
     "tag:manage"
@@ -53,9 +44,6 @@
   "GET /api/configurations/semantic-compilation": [
     "semanticCompilation:read"
   ],
-  "GET /api/configurations/sql-query-timeout": [
-    "visualization:read"
-  ],
   "GET /api/configurations/visualization": [
     "visualization:read"
   ],
@@ -77,7 +65,22 @@
   "GET /api/custom-prompts/{}": [
     "prompt:read"
   ],
+  "GET /api/dashboard": [
+    "chat:use"
+  ],
   "GET /api/datasources/dbs": [
+    "catalog:read"
+  ],
+  "GET /api/documents": [
+    "catalog:read"
+  ],
+  "GET /api/documents/graph": [
+    "catalog:read"
+  ],
+  "GET /api/documents/items": [
+    "catalog:read"
+  ],
+  "GET /api/documents/processes": [
     "catalog:read"
   ],
   "GET /api/exploration/column-attributes/{}/details": [
@@ -96,12 +99,6 @@
     "catalog:read"
   ],
   "GET /api/exploration/semantic-graph": [
-    "catalog:read"
-  ],
-  "GET /api/exploration/sql-attributes/{}/details": [
-    "catalog:read"
-  ],
-  "GET /api/exploration/sql/{}/details": [
     "catalog:read"
   ],
   "GET /api/exploration/tables/zones": [
@@ -124,11 +121,11 @@
   ],
   "GET /api/health": [],
   "GET /api/me": [],
+  "GET /api/metric-drafts/{}": [
+    "chat:use"
+  ],
   "GET /api/owners": [
     "catalog:read"
-  ],
-  "GET /api/pql-analyses": [
-    "analysis:read"
   ],
   "GET /api/rules": [
     "tag:manage"
@@ -141,15 +138,6 @@
   ],
   "GET /api/sources": [
     "connection:read"
-  ],
-  "GET /api/sql-attributes": [
-    "catalog:read"
-  ],
-  "GET /api/sql-attributes/{}": [
-    "catalog:read"
-  ],
-  "GET /api/sql-attributes/{}/description-suggestion": [
-    "catalog:edit"
   ],
   "GET /api/tables/{}": [
     "catalog:read"
@@ -178,7 +166,7 @@
   "GET /api/terms/{}/entity-columns": [
     "catalog:read"
   ],
-  "GET /api/terms/{}/sql-attributes": [
+  "GET /api/terms/{}/metrics": [
     "catalog:read"
   ],
   "PATCH /api/acronyms/{}": [
@@ -190,14 +178,14 @@
   "PATCH /api/custom-prompts/{}": [
     "prompt:update"
   ],
+  "PATCH /api/dashboard/tiles/{}": [
+    "chat:use"
+  ],
   "PATCH /api/nodes/{}": [
     "catalog:read"
   ],
   "PATCH /api/rules/{}": [
     "tag:manage"
-  ],
-  "PATCH /api/sql-attributes/{}": [
-    "catalog:edit"
   ],
   "PATCH /api/tags/{}": [
     "tag:manage"
@@ -223,12 +211,6 @@
   "POST /api/conversations/{}/messages": [
     "conversation:write"
   ],
-  "POST /api/custom-analyses": [
-    "analysis:manage"
-  ],
-  "POST /api/custom-analyses/validate": [
-    "analysis:manage"
-  ],
   "POST /api/custom-analyses/{}/certify": [
     "analysis:manage"
   ],
@@ -241,17 +223,26 @@
   "POST /api/custom-prompts": [
     "prompt:create"
   ],
+  "POST /api/dashboard/tiles": [
+    "chat:use"
+  ],
+  "POST /api/dashboard/tiles/{}/refresh": [
+    "chat:use"
+  ],
+  "POST /api/documents/items/{}/{}/certify": [
+    "catalog:edit"
+  ],
+  "POST /api/documents/items/{}/{}/reject": [
+    "catalog:edit"
+  ],
+  "POST /api/documents/{}/scan": [
+    "catalog:edit"
+  ],
   "POST /api/graph/restore": [
     "checkpoint:restore"
   ],
-  "POST /api/model/export": [
-    "modelInterchange:export"
-  ],
-  "POST /api/model/import": [
-    "modelInterchange:import"
-  ],
-  "POST /api/pql-analyses": [
-    "analysis:manage"
+  "POST /api/metric-drafts/{}/confirm": [
+    "chat:use"
   ],
   "POST /api/question-entity-coverage": [
     "chat:use"
@@ -270,15 +261,6 @@
   ],
   "POST /api/semantic-compilation/trigger": [
     "semanticCompilation:manage"
-  ],
-  "POST /api/sources": [
-    "connection:manage"
-  ],
-  "POST /api/sql-attributes": [
-    "catalog:edit"
-  ],
-  "POST /api/sql-attributes/validate": [
-    "catalog:read"
   ],
   "POST /api/tags": [
     "tag:manage"
@@ -313,19 +295,10 @@
   "PUT /api/configurations/semantic-compilation": [
     "semanticCompilation:manage"
   ],
-  "PUT /api/configurations/sql-query-timeout": [
-    "visualization:manage"
-  ],
   "PUT /api/configurations/visualization": [
     "visualization:manage"
   ],
-  "PUT /api/custom-analyses/{}": [
-    "analysis:manage"
-  ],
-  "PUT /api/pql-analyses/{}": [
-    "analysis:manage"
-  ],
-  "PUT /api/sql-attributes/{}": [
+  "PUT /api/documents/{}/kinds": [
     "catalog:edit"
   ]
 }

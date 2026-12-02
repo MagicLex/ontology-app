@@ -270,8 +270,8 @@ def test_a_chat_question_is_retried_by_the_query_loop(
 def test_the_process_embeds_through_the_deployment_ontology_yaml_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(embedding, "_EMBED_DEPLOYMENT", NAME)
-    monkeypatch.setattr(embedding, "_EMBED_API_KEY", "")
+    monkeypatch.delenv("EMBED_CPU", raising=False)
+    monkeypatch.setenv("EMBED_DEPLOYMENT", NAME)
 
     params = embedding.get_embed_params()
 

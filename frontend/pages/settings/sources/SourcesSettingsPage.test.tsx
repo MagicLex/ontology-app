@@ -6,13 +6,40 @@ import { cleanup, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { sourcesApi } from '@/api/sources';
-import { ADMIN, EDITOR, renderWithMe } from '@/test/renderWithMe';
+import { ADMIN, renderWithMe } from '@/test/renderWithMe';
 import type { Source } from '@/types/sources';
-import { SourcesSettingsPage, parseSchemas } from './SourcesSettingsPage';
+import { SourcesSettingsPage } from './SourcesSettingsPage';
 
 const SOURCES: Source[] = [
-	{ name: 'sales_mysql', schemas: ['sales', 'crm'], table_regex: null },
-	{ name: 'events_pg', schemas: null, table_regex: '^fact_' },
+	{
+		schema: 'sales_mysql',
+		database_name: 'sales',
+		tables: 12,
+		source: {
+			data_source: 'sales_mysql',
+			tables: 'all',
+			database: 'sales',
+			exclude: ['tmp_*'],
+		},
+	},
+	{
+		schema: 'crm_pg',
+		database_name: 'crm',
+		tables: 2,
+		source: { data_source: 'crm_pg', tables: ['accounts', 'contacts'], database: null },
+	},
+	{
+		schema: 'feature_groups',
+		database_name: 'shop_featurestore',
+		tables: 3,
+		source: { feature_groups: 'all', exclude: ['scratch'], implied_by: 'shop_online' },
+	},
+	{
+		schema: 'feature_groups',
+		database_name: 'bank_featurestore',
+		tables: 1,
+		source: { feature_groups: [{ name: 'transactions', version: 2 }] },
+	},
 ];
 
 afterEach(() => {
@@ -20,35 +47,41 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe('parseSchemas', () => {
-	it('trims and drops empty entries', () => {
-		expect(parseSchemas(' sales, ,crm ')).toEqual(['sales', 'crm']);
-	});
-
-	it('reads an empty list as every schema', () => {
-		expect(parseSchemas(' , ')).toBeNull();
-	});
-});
-
 describe('SourcesSettingsPage', () => {
-	it('lists the sources and lets an admin change them', async () => {
+	it('lists each schema ingested and the ontology.yaml entry that selected it', async () => {
 		vi.spyOn(sourcesApi, 'list').mockResolvedValue(SOURCES);
 		renderWithMe(<SourcesSettingsPage />, ADMIN);
 
-		expect(await screen.findByText('sales_mysql')).toBeTruthy();
-		expect(screen.getByText('sales, crm')).toBeTruthy();
-		expect(screen.getByText('All schemas')).toBeTruthy();
-		expect(screen.getByText('^fact_')).toBeTruthy();
-		expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
-		expect(screen.getByRole('button', { name: 'Add Source' })).toBeTruthy();
+		expect(
+			await screen.findByText(
+				'Data source sales_mysql, database sales: all tables, except tmp_*',
+			),
+		).toBeTruthy();
+		expect(screen.getByText('12')).toBeTruthy();
+		expect(screen.getByText('Data source crm_pg: tables accounts, contacts')).toBeTruthy();
+		expect(
+			screen.getByText('All feature groups, except scratch (implied by shop_online)'),
+		).toBeTruthy();
+		expect(screen.getByText('Feature groups transactions v2')).toBeTruthy();
+		expect(screen.getByText('shop_featurestore')).toBeTruthy();
 	});
 
-	it('is read-only for anyone else', async () => {
+	it('offers no way to add or remove a source', async () => {
 		vi.spyOn(sourcesApi, 'list').mockResolvedValue(SOURCES);
-		renderWithMe(<SourcesSettingsPage />, EDITOR);
+		renderWithMe(<SourcesSettingsPage />, ADMIN);
 
-		expect(await screen.findByText('sales_mysql')).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Add Source' })).toBeNull();
+		await screen.findByText('shop_featurestore');
+		expect(screen.queryByRole('button')).toBeNull();
+		expect(screen.getByText('ontology.yaml')).toBeTruthy();
+	});
+
+	it('shows why the list could not be read', async () => {
+		vi.spyOn(sourcesApi, 'list').mockResolvedValue(
+			Object.assign([], { error: true, message: 'Request failed with status code 500' }),
+		);
+		renderWithMe(<SourcesSettingsPage />, ADMIN);
+
+		expect(await screen.findByText('Could not load sources')).toBeTruthy();
+		expect(screen.getByText('Request failed with status code 500')).toBeTruthy();
 	});
 });

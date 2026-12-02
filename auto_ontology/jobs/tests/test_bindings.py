@@ -4,8 +4,7 @@
 
 """Where a job's work leaves the thread that holds its graph binding: each
 thread pool of the ingest and compile code runs its work in the submitting
-thread's binding and ``provenance.source`` block, and the connector registry
-does not take a missing binding for "no sources"."""
+thread's binding and ``provenance.source`` block."""
 
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import pandas as pd
 import pytest
 
 from auto_ontology.store import context, provenance
@@ -78,20 +76,6 @@ def _schema_service(monkeypatch: pytest.MonkeyPatch, probe: Probe) -> None:
     service.add_schema(schema, datetime.now(UTC), 3)
 
 
-def _sql_parse(monkeypatch: pytest.MonkeyPatch, probe: Probe) -> None:
-    from auto_ontology.catalog import sql_parse
-
-    def parse(*, parsed_queries: dict[str, Any], **_: object) -> list[Any]:
-        for name in "abcd":
-            parsed_queries[name] = SimpleNamespace(get_edges=lambda: [])
-        return []
-
-    monkeypatch.setattr(sql_parse, "load_sqls_to_tables", lambda: None)
-    monkeypatch.setattr(sql_parse, "parse_queries_df", parse)
-    monkeypatch.setattr(sql_parse, "add_query", probe)
-    sql_parse.populate_queries({}, pd.DataFrame([{"query": "SELECT 1"}]), 3, [])
-
-
 def _pipeline(monkeypatch: pytest.MonkeyPatch, probe: Probe) -> None:
     from auto_ontology.semantic import pipeline
 
@@ -107,9 +91,6 @@ def _pipeline(monkeypatch: pytest.MonkeyPatch, probe: Probe) -> None:
     )
     monkeypatch.setattr(pipeline, "is_distinct_value_probing_enabled", lambda: False)
     monkeypatch.setattr(pipeline, "is_semantic_fk_db_query_prevented", lambda: True)
-    monkeypatch.setattr(
-        pipeline, "is_table_sql_attribute_extraction_enabled", lambda: False
-    )
     monkeypatch.setattr(pipeline, "is_cancelled", lambda: False)
     monkeypatch.setattr(pipeline, "fetch_table_context", context_of)
     pipeline.compile_semantic_layer("sales", domain_summary=SimpleNamespace())
@@ -158,25 +139,6 @@ def _attribute_descriptions(monkeypatch: pytest.MonkeyPatch, probe: Probe) -> No
     assert attribute_descriptions.describe_column_attributes("sales") == 4
 
 
-def _sql_attribute_suggester(monkeypatch: pytest.MonkeyPatch, probe: Probe) -> None:
-    from auto_ontology.semantic import sql_attribute_suggester as suggester
-
-    def rank(sqls: object) -> list[Any]:
-        probe()
-        return []
-
-    monkeypatch.setattr(
-        suggester,
-        "fetch_terms_with_sqls",
-        lambda source, database_name: [
-            {"term_id": name, "term_name": name, "sqls": []} for name in "abcd"
-        ],
-    )
-    monkeypatch.setattr(suggester, "fetch_table_schema_map", lambda database: {})
-    monkeypatch.setattr(suggester, "_rank_expressions", rank)
-    suggester.suggest_sql_attributes("sales")
-
-
 Site = Callable[[pytest.MonkeyPatch, Probe], None]
 
 
@@ -184,11 +146,9 @@ Site = Callable[[pytest.MonkeyPatch, Probe], None]
     "site",
     [
         _schema_service,
-        _sql_parse,
         _pipeline,
         _semantic_fk,
         _attribute_descriptions,
-        _sql_attribute_suggester,
     ],
     ids=lambda site: site.__name__.lstrip("_"),
 )
@@ -207,38 +167,3 @@ def test_a_pool_runs_its_work_in_the_submitters_binding(
     ]
     assert len(pooled) == 4, "every piece of work ran on a pool thread, bound"
     assert probe.sources == [_SOURCE] * 4
-
-
-def test_the_connector_registry_raises_a_missing_binding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from auto_ontology.connectors import registry
-    from auto_ontology.dal import connections
-
-    def unbound() -> list[dict[str, Any]]:
-        raise context.GraphNotBoundError("no graph is bound here")
-
-    registry.invalidate_connectors_cache()
-    monkeypatch.setattr(connections, "list_connections", unbound)
-    try:
-        with pytest.raises(context.GraphNotBoundError):
-            registry.get_connectors()
-    finally:
-        registry.invalidate_connectors_cache()
-
-
-def test_the_connector_registry_still_survives_an_unreadable_store(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from auto_ontology.connectors import registry
-    from auto_ontology.dal import connections
-
-    def broken() -> list[dict[str, Any]]:
-        raise RuntimeError("the store is down")
-
-    registry.invalidate_connectors_cache()
-    monkeypatch.setattr(connections, "list_connections", broken)
-    try:
-        assert registry.get_connectors() == []
-    finally:
-        registry.invalidate_connectors_cache()

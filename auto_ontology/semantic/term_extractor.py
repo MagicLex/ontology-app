@@ -12,6 +12,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from auto_ontology.documents import language
 from auto_ontology.semantic.deterministic import _is_word_char, to_term_name
 from auto_ontology.semantic.domain import DomainSummary
 from auto_ontology.utils.llm_invoke import safe_invoke_structured_nr
@@ -274,7 +275,16 @@ def extract_term(
         f"{domain_block}"
     )
     result = safe_invoke_structured_nr(
-        [SystemMessage(content=_SYSTEM), HumanMessage(content=prompt)],
+        [
+            SystemMessage(
+                content=_SYSTEM
+                + language.instruction(
+                    "each Term's description",
+                    ", and names and display labels as the rules above say",
+                )
+            ),
+            HumanMessage(content=prompt),
+        ],
         RawTableTermsResult,
         max_tokens=4096,
     )

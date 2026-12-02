@@ -61,18 +61,21 @@ export const CopyButton = ({ text, className = '', ...props }: CopyButtonProps) 
 		});
 	}, [text]);
 
+	// Words as well as the icon, at rest, as the Hopsworks code block has it;
+	// "Copied" stays where the click was for two seconds.
 	return (
 		<button
 			{...props}
 			type="button"
 			onClick={handleCopy}
 			aria-label={copied ? 'Copied to clipboard' : 'Copy to clipboard'}
-			className={`rounded p-1 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-zinc-700 hover:text-zinc-200 focus-visible:opacity-100 disabled:cursor-not-allowed ${className}`}
+			className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed ${className}`}
 		>
 			<Icon
 				name={copied ? IconName.Check : IconName.Copy}
-				className={`h-4 w-4 ${copied ? 'text-accent' : ''}`}
+				className={`size-3.5 ${copied ? 'text-primary' : ''}`}
 			/>
+			{copied ? 'Copied' : 'Copy'}
 		</button>
 	);
 };

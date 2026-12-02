@@ -8,6 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { tagsApi } from '@/api/tags';
 import { Button } from '@/common/Button';
+import { INPUT_CLASS } from '@/common/fieldClasses';
 import { formatDate } from '@/common/date';
 import { EmptyState } from '@/common/EmptyState';
 import { Icon, IconName } from '@/common/icons';
@@ -18,6 +19,7 @@ import { SearchInput } from '@/common/SearchInput';
 import { SkeletonRows } from '@/common/Skeleton';
 import { Table } from '@/common/Table';
 import { Text } from '@/common/Text';
+import { notify } from '@/common/notifier';
 import { AUTO_GENERATED_LABEL, MAX_TAG_NAME_LENGTH } from '@/constants/tags';
 import { ButtonTheme, Size } from '@/enums/button';
 import { EmptyStateVariant } from '@/enums/emptyState';
@@ -56,7 +58,7 @@ const modifiedLabel = (tag: Tag): string =>
  * — because the table aligns cells to their top edge. Without it the dates
  * would sit a few pixels above the avatar beside them.
  */
-const CELL_LINE = 'text-xs leading-5 text-secondary dark:text-zinc-400';
+const CELL_LINE = 'text-xs leading-5 text-muted-foreground';
 
 /**
  * Who an author column names, with the initial the rest of the app draws a
@@ -76,7 +78,7 @@ const TagAuthorCell = ({ author }: { author: TagAuthor | null | undefined }) => 
 		<span className="flex min-w-0 items-center gap-2">
 			<span
 				aria-hidden="true"
-				className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${name === '' ? 'bg-zinc-200 text-secondary dark:bg-zinc-700 dark:text-zinc-400' : 'bg-accent text-white'}`}
+				className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${name === '' ? 'bg-accent text-muted-foreground' : 'bg-primary text-primary-foreground'}`}
 			>
 				{label.charAt(0).toUpperCase()}
 			</span>
@@ -185,6 +187,7 @@ const TagsList = () => {
 		}
 
 		setDialog(null);
+		notify.success(creating ? 'Tag created' : 'Tag renamed', trimmedName);
 		void invalidateTagVocabulary(queryClient);
 		// Re-read rather than splice the answer into the rows on screen, even
 		// though both requests return the whole tag: the list is ordered by name
@@ -218,6 +221,7 @@ const TagsList = () => {
 			return;
 		}
 
+		notify.success('Tag deleted', confirmDeleteTag.name);
 		setConfirmDeleteTag(null);
 		void invalidateTagVocabulary(queryClient);
 		// Re-read rather than drop the row locally, for the reason the create
@@ -245,14 +249,11 @@ const TagsList = () => {
 					onClick={(e) => e.stopPropagation()}
 					className="flex min-w-0 items-center gap-3"
 				>
-					<Icon
-						name={IconName.Tag}
-						className="h-4 w-4 shrink-0 text-secondary dark:text-zinc-500"
-					/>
+					<Icon name={IconName.Tag} className="h-4 w-4 shrink-0 text-muted-foreground" />
 					<Text text={tag.name} />
 				</Link>
 			),
-			className: 'text-heading dark:text-zinc-200',
+			className: 'text-foreground',
 		},
 		{
 			key: 'created_by',
@@ -346,11 +347,9 @@ const TagsList = () => {
 				// keeps the rows already loaded and gets its own retry control.
 				error={tags.length > 0 ? error : null}
 			>
-				<div className="w-full space-y-5">
+				<div className="w-full max-w-5xl space-y-5">
 					<div className="flex items-center gap-3">
-						<h1 className="text-base font-semibold text-heading dark:text-zinc-100">
-							Tags
-						</h1>
+						<h2 className="text-base font-semibold text-foreground">Tags</h2>
 						{tags.length > 0 || searching ? (
 							<div className="ml-auto">
 								<Button
@@ -358,8 +357,6 @@ const TagsList = () => {
 									size={Size.REGULAR}
 									type="button"
 									onClick={openCreateModal}
-									iconPosition="left"
-									shadow
 								>
 									<Icon name={IconName.Plus} className="h-4 w-4" />
 									Create New Tag
@@ -385,7 +382,7 @@ const TagsList = () => {
 					) : null}
 
 					{!loading && error != null && tags.length === 0 ? (
-						<div className="rounded-lg border border-red-200/90 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+						<div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive-foreground">
 							{error}
 						</div>
 					) : null}
@@ -401,8 +398,8 @@ const TagsList = () => {
 							rowKey={(tag) => tag.id}
 							onRowClick={(tag) => navigate(tagPath(tag.id))}
 							rowClickIsPointerShortcut
-							containerClassName="overflow-hidden rounded-lg border border-zinc-200/90 bg-white/90 shadow-sm ring-1 ring-zinc-950/[0.04] dark:border-zinc-700/90 dark:bg-zinc-950/50 dark:ring-white/[0.06]"
-							bodyClassName="divide-y divide-zinc-200/90 dark:divide-zinc-700/90"
+							containerClassName="overflow-hidden rounded-lg border border-border bg-card"
+							bodyClassName="divide-y divide-border"
 						/>
 					) : null}
 
@@ -428,7 +425,7 @@ const TagsList = () => {
 											onClick: openCreateModal,
 										}
 							}
-							className="rounded-lg border border-dashed border-zinc-300/90 bg-white/70 dark:border-zinc-600 dark:bg-zinc-900/30"
+							className="rounded-lg border border-dashed border-input bg-card/70"
 						/>
 					) : null}
 				</div>
@@ -446,14 +443,11 @@ const TagsList = () => {
 				<div>
 					<label
 						htmlFor="tag-name"
-						className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-heading dark:text-zinc-100"
+						className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground"
 					>
-						<Icon
-							name={IconName.Tag}
-							className="h-4 w-4 text-secondary dark:text-zinc-400"
-						/>
+						<Icon name={IconName.Tag} className="h-4 w-4 text-muted-foreground" />
 						Tag Name
-						<span className="font-normal text-secondary dark:text-zinc-500">
+						<span className="font-normal text-muted-foreground">
 							(Max. {MAX_TAG_NAME_LENGTH})
 						</span>
 					</label>
@@ -470,19 +464,20 @@ const TagsList = () => {
 							setSubmitError(null);
 						}}
 						placeholder="Type Tag Name"
-						className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary dark:bg-zinc-900 dark:text-zinc-300 dark:placeholder:text-zinc-500 ${submitError == null ? 'border-zinc-300 focus:border-accent focus:ring-2 focus:ring-accent/30 dark:border-zinc-600' : 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 dark:border-red-500 dark:focus:border-red-400 dark:focus:ring-red-400/30'}`}
+						className={INPUT_CLASS}
+						aria-invalid={submitError != null || undefined}
 					/>
 				</div>
 
 				{submitError ? (
-					<div className="rounded-lg border border-red-200/90 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+					<div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
 						{submitError}
 					</div>
 				) : null}
 
 				{/* Footer rule. Negative margins cancel the modal body's padding so it
 				    spans the full width, as the dialog's header rule does. */}
-				<div className="-mx-6 border-t border-zinc-200 dark:border-zinc-700" />
+				<div className="-mx-6 border-t border-border" />
 			</ModalCreateNewItem>
 
 			<ConfirmModal

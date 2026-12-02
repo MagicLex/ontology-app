@@ -86,47 +86,62 @@ export const ChatInput = ({ onSend, onStop, isLoading }: ChatInputProps) => {
 		[onStop],
 	);
 
+	// The factory chat's composer: one rounded box, the text above, the
+	// controls below it, Send turning into Stop while the agent answers.
 	return (
-		<form
-			onSubmit={handleSubmit}
-			className="border-t border-zinc-200 bg-white px-4 py-3 dark:border-zinc-700 dark:bg-zinc-900"
-		>
-			<div className="mx-auto flex max-w-3xl items-end gap-2">
+		<div className="shrink-0 px-4 pb-4">
+			<form
+				onSubmit={handleSubmit}
+				className="mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-card p-2 transition-colors focus-within:border-primary"
+			>
 				<textarea
 					ref={textareaRef}
-					rows={1}
-					placeholder="Ask a Question…"
+					rows={2}
+					aria-label="Question"
+					placeholder={
+						isLoading
+							? 'The agent is answering. Stop it, or wait to ask the next question.'
+							: 'Ask about your data or your documents'
+					}
 					onInput={handleInput}
 					onKeyDown={handleKeyDown}
-					className="flex-1 resize-none rounded-xl border border-zinc-300 bg-zinc-50 px-4 py-2.5 text-sm text-heading outline-none transition-colors placeholder:text-secondary focus:border-accent focus:ring-1 focus:ring-accent dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+					className="min-h-12 w-full resize-none bg-transparent px-2 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground"
 				/>
-
-				{isLoading ? (
-					<Button
-						key="stop"
-						theme={ButtonTheme.Danger}
-						size={Size.LARGE}
-						iconOnly
-						type="button"
-						onClick={handleStop}
-						aria-label="Stop generation"
-					>
-						<Icon name={IconName.Stop} className="h-4 w-4" />
-					</Button>
-				) : (
-					<Button
-						key="send"
-						theme={ButtonTheme.Primary}
-						size={Size.LARGE}
-						iconOnly
-						type="submit"
-						disabled={!hasText}
-						aria-label="Send message"
-					>
-						<Icon name={IconName.Send} className="h-4 w-4" />
-					</Button>
-				)}
-			</div>
-		</form>
+				<div className="flex items-center justify-between gap-2 pt-1">
+					<span className="hidden pl-2 text-xs text-muted-foreground sm:inline">
+						{isLoading ? 'Answering' : 'Enter to send, Shift+Enter for a new line'}
+					</span>
+					<span className="ml-auto flex items-center gap-1">
+						{isLoading ? (
+							<Button
+								key="stop"
+								theme={ButtonTheme.Secondary}
+								size={Size.SMALL}
+								iconOnly
+								rounded
+								type="button"
+								onClick={handleStop}
+								aria-label="Stop generation"
+							>
+								<Icon name={IconName.Stop} className="size-3.5 fill-current" />
+							</Button>
+						) : (
+							<Button
+								key="send"
+								theme={ButtonTheme.Primary}
+								size={Size.SMALL}
+								iconOnly
+								rounded
+								type="submit"
+								disabled={!hasText}
+								aria-label="Send message"
+							>
+								<Icon name={IconName.Send} className="size-4" />
+							</Button>
+						)}
+					</span>
+				</div>
+			</form>
+		</div>
 	);
 };

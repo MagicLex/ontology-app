@@ -5,10 +5,10 @@
 """Which node an edit is about, and the owner id stored on it.
 
 An owner id names either an account or a group. It is the ``owner_id``
-property of a database, a schema, a table, a term and a SQL attribute, not a
-relationship: an account has no node to point at until it is in a group, and
-a removed group or member leaves the id behind, as the column did. The writes
-are ``datasources.patch_catalog_node`` and the term update. Deciding whether
+property of a database, a schema, a table and a term, not a relationship: an
+account has no node to point at until it is in a group, and a removed group or
+member leaves the id behind, as the column did. The writes are
+``datasources.patch_catalog_node`` and the term update. Deciding whether
 the caller may edit, and whether a chosen id may own the node, lives in
 ``auto_ontology.server.owners``.
 
@@ -26,10 +26,9 @@ from auto_ontology.store import cypher
 CATALOG_EDIT = "catalog:edit"
 
 #: ``(label, permission, whether the edit check reads its owner)``, in the
-#: order an id is looked up: the first label that has it wins. A column, a
-#: column attribute and a SQL attribute are editable, and the page shows the
-#: parent's owner; this check does not read one, so a viewer in that owner's
-#: group is not admitted. A SQL attribute's own ``owner_id`` is not read.
+#: order an id is looked up: the first label that has it wins. A column and a
+#: column attribute are editable, and the page shows the parent's owner; this
+#: check does not read one, so a viewer in that owner's group is not admitted.
 _SUBJECTS = (
     ("Database", CATALOG_EDIT, True),
     ("Schema", CATALOG_EDIT, True),
@@ -37,7 +36,6 @@ _SUBJECTS = (
     ("Term", CATALOG_EDIT, True),
     ("Column", CATALOG_EDIT, False),
     ("ColumnAttribute", CATALOG_EDIT, False),
-    ("SqlAttribute", CATALOG_EDIT, False),
 )
 
 _LOOKUP = (
@@ -64,9 +62,9 @@ class EditSubject:
 def edit_subject(entity_id: str) -> EditSubject | None:
     """The node *entity_id* names, or ``None`` when it names none of these.
 
-    A zone, a group, a tag and either kind of analysis are not among them. A
-    column, a column attribute and a SQL attribute are, with no owner
-    consulted here: the page shows the table's or the term's.
+    A zone, a group, a tag and an analysis are not among them. A column and a
+    column attribute are, with no owner consulted here: the page shows the
+    table's or the term's.
     """
     row = cypher.read(_LOOKUP, id=entity_id)[0]
     for i, (_, permission, reads_owner) in enumerate(_SUBJECTS):

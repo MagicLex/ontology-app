@@ -118,19 +118,19 @@ export const SemanticCompilationForm = ({
 
 	return (
 		<div className="h-full overflow-auto p-6">
-			<div className="mx-auto max-w-xl">
-				<h1 className="mb-1 text-lg font-semibold text-heading dark:text-zinc-100">
+			<div className="w-full max-w-5xl">
+				<h2 className="mb-1 text-base font-semibold text-foreground">
 					Semantic Compilation
-				</h1>
-				<p className="mb-4 text-xs text-secondary">
+				</h2>
+				<p className="mb-4 text-sm text-muted-foreground">
 					When enabled, the ingestion service compiles the semantic layer for every
 					connected database on startup and once every 24 hours. Enabling it also triggers
 					a compilation run immediately.
 				</p>
 
 				{!hasDatabases && (
-					<div className="mb-3 flex items-center rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
-						<span className="text-sm font-medium text-heading dark:text-zinc-100">
+					<div className="mb-3 flex items-center rounded-lg border border-border px-4 py-3">
+						<span className="text-sm font-medium text-foreground">
 							Add a data source on the Sources page first
 						</span>
 					</div>
@@ -146,8 +146,8 @@ export const SemanticCompilationForm = ({
 						)}
 
 						{!enabled && (
-							<div className="mb-3 flex items-center rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
-								<span className="text-sm font-medium text-heading dark:text-zinc-100">
+							<div className="mb-3 flex items-center rounded-lg border border-border px-4 py-3">
+								<span className="text-sm font-medium text-foreground">
 									You can enable the semantic compilation
 								</span>
 							</div>
@@ -156,12 +156,12 @@ export const SemanticCompilationForm = ({
 						{/* Above the compilation toggle on purpose: this is a property of
 						    how compilation runs, so it can be set before turning
 						    compilation on, and stays editable afterwards. */}
-						<div className="mb-3 flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
+						<div className="mb-3 flex items-center justify-between rounded-lg border border-border px-4 py-3">
 							<div className="flex flex-col pr-4">
-								<span className="text-sm font-medium text-heading dark:text-zinc-100">
+								<span className="text-sm font-medium text-foreground">
 									Distinct Value Scanning
 								</span>
-								<span className="text-xs text-secondary">
+								<span className="text-xs text-muted-foreground">
 									{probingEnabled
 										? 'Scans low-cardinality text columns for their full value set, so rare categories are captured too.'
 										: 'Off — columns keep only the values seen in each table’s row sample.'}
@@ -175,12 +175,12 @@ export const SemanticCompilationForm = ({
 							/>
 						</div>
 
-						<div className="flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
+						<div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
 							<div className="flex flex-col">
-								<span className="text-sm font-medium text-heading dark:text-zinc-100">
+								<span className="text-sm font-medium text-foreground">
 									Enable Semantic Compilation
 								</span>
-								<span className="text-xs text-secondary">
+								<span className="text-xs text-muted-foreground">
 									{enabled
 										? "Runs on the compile job's schedule."
 										: 'Currently off.'}
@@ -195,12 +195,12 @@ export const SemanticCompilationForm = ({
 						</div>
 
 						{enabled && (
-							<div className="mt-3 flex items-center justify-between rounded-lg border border-zinc-200 px-4 py-3 dark:border-zinc-700">
+							<div className="mt-3 flex items-center justify-between rounded-lg border border-border px-4 py-3">
 								<div className="flex flex-col">
-									<span className="text-sm font-medium text-heading dark:text-zinc-100">
+									<span className="text-sm font-medium text-foreground">
 										Reset Semantic Layer
 									</span>
-									<span className="text-xs text-secondary">
+									<span className="text-xs text-muted-foreground">
 										Deletes the semantic layer for every database, and rebuild
 										it from scratch.
 									</span>
@@ -209,7 +209,7 @@ export const SemanticCompilationForm = ({
 									type="button"
 									disabled={saving}
 									onClick={() => setConfirmModalOpen(true)}
-									className="cursor-pointer rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40"
+									className="cursor-pointer rounded-lg border border-destructive/30 px-3 py-1.5 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
 								>
 									Reset
 								</button>

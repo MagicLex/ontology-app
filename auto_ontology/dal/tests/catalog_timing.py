@@ -5,14 +5,13 @@
 """Every read of the catalog group at the reference size, against a
 threshold.
 
-Not collected with the suite: it builds some 36,800 nodes and 87,900
-relationships. Run it by naming the file, with the suite's environment:
+Not collected with the suite: it builds some 36,800 nodes. Run it by naming
+the file, with the suite's environment:
 
     uv run pytest auto_ontology/dal/tests/catalog_timing.py -s -p no:cacheprovider
 
 The catalog is 3 databases of 5 schemas of 100 tables of 23 columns, and
-between them 17,250 foreign keys and about 9,250 table joins, 15,000 column
-joins and 5,000 unions. On it hang what the group's reads reach in other
+between them 17,250 foreign keys. On it hang what the group's reads reach in other
 groups: 200 tags with 5,000 labels, and for every fifth table a term it
 represents and an attribute one of its columns has and a column of the next
 table references. Each read runs 20 times, after one run that is not counted;
@@ -58,9 +57,6 @@ def _catalog(seed: int = 7) -> dict[str, list[dict[str, Any]]]:
             "columns",
             "tags",
             "fks",
-            "table_joins",
-            "joins",
-            "unions",
             "tagged_tables",
             "tagged_columns",
             "terms",
@@ -74,7 +70,6 @@ def _catalog(seed: int = 7) -> dict[str, list[dict[str, Any]]]:
         database = {"id": uid(), "name": f"timing_db_{d}"}
         out["databases"].append(database)
         db_columns: list[dict[str, Any]] = []
-        db_tables: list[dict[str, Any]] = []
         for s in range(SCHEMAS):
             schema = {"id": uid(), "database_id": database["id"], "name": f"schema_{s}"}
             out["schemas"].append(schema)
@@ -88,7 +83,6 @@ def _catalog(seed: int = 7) -> dict[str, list[dict[str, Any]]]:
                     "description": f"Table {t} of schema {s}.",
                 }
                 out["tables"].append(table)
-                db_tables.append(table)
                 for c in range(COLUMNS):
                     column = {
                         "id": uid(),
@@ -109,18 +103,6 @@ def _catalog(seed: int = 7) -> dict[str, list[dict[str, Any]]]:
                 out["fks"].append(
                     {"source": column["id"], "target": rng.choice(keys)["id"]}
                 )
-        for _ in range(9_250 // DATABASES + (1 if d < 9_250 % DATABASES else 0)):
-            a, b = rng.sample(db_tables, 2)
-            out["table_joins"].append({"source": a["id"], "target": b["id"]})
-        for kind, total in (("joins", 15_000), ("unions", 5_000)):
-            for _ in range(total // DATABASES + (1 if d < total % DATABASES else 0)):
-                a, b = rng.sample(db_columns, 2)
-                out[kind].append({"source": a["id"], "target": b["id"]})
-    out["table_joins"] = list(
-        {(r["source"], r["target"]): r for r in out["table_joins"]}.values()
-    )
-    for kind in ("joins", "unions"):
-        out[kind] = list({(r["source"], r["target"]): r for r in out[kind]}.values())
     for position in range(0, len(out["tables"]) - 1, 5):
         table = out["tables"][position]
         term = {
@@ -207,9 +189,6 @@ def _load_relate(catalog: dict[str, list[dict[str, Any]]]) -> None:
     )
     for key, source, kind, target in (
         ("fks", "Column", "FOREIGN_KEY", "Column"),
-        ("table_joins", "Table", "JOIN", "Table"),
-        ("joins", "Column", "JOIN", "Column"),
-        ("unions", "Column", "UNION", "Column"),
         ("represents", "Table", "REPRESENTS", "Term"),
         ("has_attribute", "Column", "HAS_ATTRIBUTE", "ColumnAttribute"),
         ("semantic_fk", "Column", "SEMANTIC_FK", "ColumnAttribute"),
@@ -237,7 +216,7 @@ def _reads(
     catalog: dict[str, list[dict[str, Any]]],
 ) -> list[tuple[str, Callable[[], Any]]]:
     """``(name, call)`` for every read of the group."""
-    from auto_ontology.catalog.store import db, queries, rows, schemas
+    from auto_ontology.catalog.store import db, rows, schemas
     from auto_ontology.dal import datasources as ds
 
     database = catalog["databases"][1]
@@ -280,11 +259,8 @@ def _reads(
             lambda: ds.fetch_schemas_by_ids([schema["id"]]),
         ),
         ("fetch_schemas_by_ids(all 34,500 rows)", lambda: ds.fetch_schemas_by_ids()),
-        ("fetch_sorted_tables (1,500)", lambda: ds.fetch_sorted_tables()),
         ("fetch_table_by_id", lambda: ds.fetch_table_by_id(table["id"])),
         ("fetch_table_by_name", lambda: ds.fetch_table_by_name(table["name"])),
-        ("fetch_join_neighbors", lambda: ds.fetch_join_neighbors(table["id"])),
-        ("fetch_join_edges (9,250)", lambda: ds.fetch_join_edges()),
         ("count_columns_for_table", lambda: ds.count_columns_for_table(table["id"])),
         (
             "fetch_parent_table_id_for_column",
@@ -314,10 +290,6 @@ def _reads(
         ),
         ("fetch_table_context", lambda: ds.fetch_table_context(table["id"])),
         (
-            "fetch_bridge_table_candidates(db)",
-            lambda: ds.fetch_bridge_table_candidates(database["name"]),
-        ),
-        (
             "find_column_id_by_table_and_name(db)",
             lambda: ds.find_column_id_by_table_and_name(
                 table["name"].upper(), "COL_5", database["name"]
@@ -336,7 +308,6 @@ def _reads(
             "find_table_key_columns",
             lambda: ds.find_table_key_columns(table["name"], database["name"]),
         ),
-        ("fetch_table_key_profile", lambda: ds.fetch_table_key_profile(table["id"])),
         (
             "fetch_node_properties_by_id(Column)",
             lambda: ds.fetch_node_properties_by_id(column["id"], ["Table", "Column"]),
@@ -377,8 +348,6 @@ def _reads(
                 "Schema", {"database_name": database["name"], "name": "schema_2"}
             ),
         ),
-        ("get_sql_by_full_query", lambda: queries.get_sql_by_full_query("SELECT 1")),
-        ("load_sqls_to_tables", lambda: queries.load_sqls_to_tables()),
     ]
 
 
@@ -412,11 +381,8 @@ THRESHOLDS_MS: dict[str, float] = {
     "fetch_schema_ids_for_database": 5.0,
     "fetch_schemas_by_ids(1 schema)": 33,
     "fetch_schemas_by_ids(all 34,500 rows)": 530,
-    "fetch_sorted_tables (1,500)": 38,
     "fetch_table_by_id": 5.0,
     "fetch_table_by_name": 5.0,
-    "fetch_join_neighbors": 5.0,
-    "fetch_join_edges (9,250)": 86,
     "count_columns_for_table": 5.0,
     "fetch_parent_table_id_for_column": 5.0,
     "fetch_col_table_contexts(23)": 5.0,
@@ -427,13 +393,11 @@ THRESHOLDS_MS: dict[str, float] = {
     "fetch_tables_by_ids(10)": 22,
     "fetch_table_column_names(db, 11,500)": 245,
     "fetch_table_context": 5.7,
-    "fetch_bridge_table_candidates(db)": 160,
     "find_column_id_by_table_and_name(db)": 5.0,
     "find_column_id_by_table_and_name": 5.0,
     "find_table_id_by_name(db)": 5.0,
     "find_table_id_by_name": 5.0,
     "find_table_key_columns": 5.0,
-    "fetch_table_key_profile": 5.0,
     "fetch_node_properties_by_id(Column)": 5.0,
     "fetch_item_by_id(Table)": 5.0,
     "get_schema_tables": 11,
@@ -445,8 +409,6 @@ THRESHOLDS_MS: dict[str, float] = {
     "db_exists": 5.0,
     "resolve_id(Column, by id)": 5.0,
     "resolve_id(Schema, by name)": 5.0,
-    "get_sql_by_full_query": 5.0,
-    "load_sqls_to_tables": 5.0,
 }
 
 

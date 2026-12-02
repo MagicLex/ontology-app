@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import relate
 
-from auto_ontology.dal import attributes, candidates, term_families, terms
+from auto_ontology.dal import attributes, term_families, terms
 from auto_ontology.catalog.store import db as catalog_db
 from auto_ontology.dal.tests import support
 from auto_ontology.store import cypher, graph_schema, provenance
@@ -484,10 +484,8 @@ def _hub_world() -> dict[str, str]:
         "shop", [(ids["public"], "o", {ids["Order"]: "orders"})]
     )
     cypher.write(
-        "CREATE (q:SqlAttribute {id: 'sa', name: 'n', certified: false,"
-        " pii_processed: false}) SET q += $prov\n"
         "CREATE (z:Zone {id: 'z', name: 'z', enabled: true}) SET z += $prov\n"
-        "CREATE (k:CustomAnalysis {id: 'ca', name: 'k', origin: 'person',"
+        "CREATE (k:CustomAnalysis {id: 'ca', name: 'k', origin: 'suggested',"
         " state: 'certified'}) SET k += $prov"
     )
     support.index_foreign_lookups()
@@ -517,7 +515,6 @@ def test_a_read_or_write_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         "fetch_term_zones_map(ids)": lambda: terms.fetch_term_zones_map(
             ["z"], term_ids=[term]
         ),
-        "fetch_table_schema_map": lambda: terms.fetch_table_schema_map("shop"),
         "fetch_terms_and_attributes_for_table": lambda: (
             terms.fetch_terms_and_attributes_for_table(table)
         ),
@@ -529,9 +526,6 @@ def test_a_read_or_write_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         ),
         "count_column_attributes_by_term_id": lambda: (
             terms.count_column_attributes_by_term_id(term)
-        ),
-        "fetch_semantic_coverage": lambda: terms.fetch_semantic_coverage(
-            [column], [table]
         ),
         "fetch_term_table_pairs(terms)": lambda: terms.fetch_term_table_pairs(
             term_ids=[term]
@@ -593,14 +587,6 @@ def test_a_read_or_write_by_id_name_or_key_scans_no_label(job: Writer) -> None:
         "fetch_table_families": lambda: term_families.fetch_table_families("shop"),
         "replace_term_families": lambda: term_families.replace_term_families(
             "shop", [(ids["public"], "o", {term: "orders"})]
-        ),
-        "expand_info": lambda: candidates.expand_info(
-            [
-                {"id": column, "label": "Column"},
-                {"id": table, "label": "Table"},
-                {"id": "sa", "label": "SqlAttribute"},
-                {"id": "ca", "label": "CustomAnalysis"},
-            ]
         ),
     }
     found = {name: support.scans(job, read) for name, read in point.items()}

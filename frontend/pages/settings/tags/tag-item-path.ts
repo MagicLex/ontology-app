@@ -29,13 +29,13 @@ const catalogPath = (...ids: (string | null)[]): string | null =>
 	ids.some((id) => id == null || id === '') ? null : focusUrl('/data', ids.join('|'));
 
 /**
- * An attribute, whose page is a section of its term's and so needs both ids:
- * the term in `focus`, the attribute in the param that says which kind it is.
+ * A column attribute, whose page is a section of its term's and so needs both
+ * ids: the term in `focus`, the attribute in `colAttr`.
  */
-const attributePath = (param: string, termId: string | null, attrId: string): string | null =>
+const columnAttributePath = (termId: string | null, attrId: string): string | null =>
 	termId == null || termId === ''
 		? null
-		: `${focusUrl('/terms', termId)}&${param}=${encodeURIComponent(attrId)}`;
+		: `${focusUrl('/terms', termId)}&colAttr=${encodeURIComponent(attrId)}`;
 
 /**
  * The page for one tagged object, or null when there is nowhere to send.
@@ -55,8 +55,6 @@ export const tagItemPath = (item: TagItem): string | null => {
 		case TagItemType.Column:
 			return catalogPath(item.database_id, item.schema_id, item.table_id, item.id);
 		case TagItemType.ColumnAttribute:
-			return attributePath('colAttr', item.term_id, item.id);
-		case TagItemType.SqlAttribute:
-			return attributePath('sqlAttr', item.term_id, item.id);
+			return columnAttributePath(item.term_id, item.id);
 	}
 };

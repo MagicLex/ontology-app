@@ -89,9 +89,9 @@ def test_the_copy_holds_what_section_4_counted_and_no_provenance() -> None:
     properties = [name for names in ALLOWLIST.nodes.values() for name in names]
 
     assert (len(ALLOWLIST.nodes), len(properties), len(ALLOWLIST.relationships)) == (
-        12,
-        79,
-        9,
+        16,
+        121,
+        17,
     )
     assert not set(properties) & set(provenance.PROPERTIES)
     assert all(
@@ -185,13 +185,7 @@ def test_a_project_copy_holds_the_analyses_a_reader_is_listed(tmp_path: Path) ->
                 "state: $state, structured_query: '{}'})",
                 {"id": f"{origin}-{state}", "origin": origin, "state": state},
             )
-        db.execute(
-            "CREATE (:CustomAnalysis {id: 'with-sql', name: 'with-sql', "
-            "origin: 'person', state: 'certified'})"
-            "-[:HAS_SQL]->(:Sql {id: 'q', sql_full_query: 'SELECT 1', "
-            "sql_hash: 'h'})"
-        )
-        # Neither a statement nor a structured query: no list shows it.
+        # No structured query: no list shows it.
         db.execute(
             "CREATE (:CustomAnalysis {id: 'empty', name: 'empty', "
             "origin: 'person', state: 'certified'})"
@@ -204,8 +198,66 @@ def test_a_project_copy_holds_the_analyses_a_reader_is_listed(tmp_path: Path) ->
     copied = _everything(tmp_path / "copy")
     assert sorted(row["p"]["id"] for row in copied if "labels" in row) == [
         "person-certified",
-        "q",
         "suggested-certified",
         "suggested-suggested",
-        "with-sql",
     ]
+
+
+def test_a_project_copy_holds_what_documents_state_without_quotes(
+    tmp_path: Path,
+) -> None:
+    db = relate.connect(str(tmp_path / "store"))
+    try:
+        graph_schema.initialise(db)
+        db.execute(
+            "CREATE (d:Document {id: 'd', path: 'Resources/g.md', name: 'g.md', "
+            "  kinds: ['glossary'], content_hash: 'h', extracted_hash: 'h'}) "
+            "CREATE (a:Term {id: 'a', name: 'Customer', source: 'document', "
+            "  state: 'extracted', description: 'Who buys.'}) "
+            "CREATE (b:Term {id: 'b', name: 'Sales order', source: 'document', "
+            "  state: 'certified'}) "
+            "CREATE (x:Term {id: 'x', name: 'Rejected', source: 'document', "
+            "  state: 'rejected'}) "
+            "CREATE (p:Process {id: 'p', name: 'Closing', document_id: 'd', "
+            "  state: 'extracted'}) "
+            "CREATE (s:Step {id: 's', process_id: 'p', position: 1, "
+            "  text: 'The clerk closes.', document_id: 'd', state: 'extracted'}) "
+            "CREATE (a)-[:CITES {passage_id: 'P', quote: 'secret-quote-1'}]->(d) "
+            "CREATE (a)-[:RELATED_TO {id: 'r', name: 'places', "
+            "  cardinality: 'one to many', state: 'extracted', document_id: 'd', "
+            "  passage_id: 'P', quote: 'secret-quote-2'}]->(b) "
+            "CREATE (x)-[:IS_A {id: 'i', state: 'extracted', document_id: 'd', "
+            "  quote: 'secret-quote-3'}]->(a) "
+            "CREATE (b)-[:IS_A {id: 'j', state: 'rejected', document_id: 'd', "
+            "  quote: 'secret-quote-4'}]->(a) "
+            "CREATE (p)-[:HAS_STEP {id: 'h', document_id: 'd'}]->(s)"
+        )
+    finally:
+        db.close()
+
+    project_copy.filtered(tmp_path / "store", tmp_path / "copy", ALLOWLIST)
+
+    found = _everything(tmp_path / "copy")
+    text = json.dumps(found, default=str)
+    assert "secret-quote" not in text and "passage_id" not in text
+    assert "content_hash" not in text and "Rejected" not in text
+    links = sorted(
+        (row["a"], row["type"], row["b"], row["p"]) for row in found if "type" in row
+    )
+    assert links == [
+        (
+            "a",
+            "RELATED_TO",
+            "b",
+            {
+                "name": "places",
+                "cardinality": "one to many",
+                "state": "extracted",
+            },
+        ),
+        ("p", "HAS_STEP", "s", {}),
+    ]
+    labels = sorted(
+        label for row in found if "labels" in row for label in row["labels"]
+    )
+    assert labels == ["Document", "Process", "Step", "Term", "Term"]
