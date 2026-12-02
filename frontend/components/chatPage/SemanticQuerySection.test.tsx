@@ -116,6 +116,47 @@ describe('SemanticQuerySection', () => {
 		expect(within(section).queryByText('Planned SQL')).toBeNull();
 	});
 
+	it('says an earlier result was shown again, from which question, with no SQL', () => {
+		render(
+			<SemanticQuerySection
+				query={{
+					...answered,
+					kind: 'redraw',
+					sql: null,
+					rows: 8,
+					explanation: null,
+					refers_to: {
+						turn: 1,
+						message_id: 'm1',
+						question: 'Which states have the most customers?',
+					},
+				}}
+			/>,
+		);
+
+		const section = screen.getByRole('region', { name: 'Semantic query' });
+		expect(
+			within(section).getByText(/Shown again from an earlier result, no query run/),
+		).toBeTruthy();
+		expect(row(section, 'From')).toBe('“Which states have the most customers?”');
+		expect(row(section, 'Metrics')).toBe('customer_count');
+		expect(within(section).queryByText('Planned SQL')).toBeNull();
+	});
+
+	it('marks a question that refers to nothing earlier as a notice', () => {
+		render(
+			<SemanticQuerySection
+				query={{ ...answered, kind: 'no_earlier_turn', request: null, sql: null }}
+			/>,
+		);
+
+		const section = screen.getByRole('region', { name: 'Semantic query' });
+		expect(
+			within(section).getByText(/Nothing earlier in the conversation to refer to/),
+		).toBeTruthy();
+		expect(section.className).toContain('border-warning');
+	});
+
 	it('replaces the bare SQL block of an answer read back from history', () => {
 		const message = toMessage({
 			id: 'm1',

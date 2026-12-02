@@ -16,10 +16,13 @@ const KINDS: Record<string, string> = {
 	information: 'Answered from the ontology',
 	document: 'Answered from the documents',
 	refused: 'No query the semantic layer accepts',
+	redraw: 'Shown again from an earlier result, no query run',
+	about_result: 'Answered from an earlier result, no query run',
+	no_earlier_turn: 'Nothing earlier in the conversation to refer to',
 };
 
 // The kinds whose answer says why no query ran: shown as a notice.
-const REFUSALS = new Set(['no_metric_fits', 'no_dimension', 'refused']);
+const REFUSALS = new Set(['no_metric_fits', 'no_dimension', 'refused', 'no_earlier_turn']);
 
 const valueText = (value: unknown): string =>
 	typeof value === 'string' ? `'${value}'` : JSON.stringify(value);
@@ -63,6 +66,7 @@ const requestRows = (request: SemanticRequest): [string, string][] => {
 
 const runRows = (query: SemanticQuery): [string, string][] => {
 	const rows: [string, string][] = [];
+	if (query.refers_to) rows.push(['From', `“${query.refers_to.question}”`]);
 	const where = [query.project, query.build != null ? `build ${query.build}` : null]
 		.filter(Boolean)
 		.join(', ');

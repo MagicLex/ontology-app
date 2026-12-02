@@ -50,7 +50,10 @@ export type SemanticQuery = {
 	project: string;
 	saved_query?: string | null;
 	build: number | null;
-	/** `metric_query`, `listing`, `draft`, `no_metric_fits`, `no_dimension`, `information`, `document` or `refused`. */
+	/**
+	 * `metric_query`, `listing`, `draft`, `no_metric_fits`, `no_dimension`, `information`,
+	 * `document`, `redraw`, `about_result`, `no_earlier_turn` or `refused`.
+	 */
 	kind?: string | null;
 	request?: SemanticRequest | null;
 	/** The SQL the gateway planned, which is what Trino ran. */
@@ -75,6 +78,8 @@ export type SemanticQuery = {
 	document_items?: { kind: string; id: string; name: string | null; state: string }[] | null;
 	/** Why the answer was given without what the documents state. */
 	documents_left_out?: string | null;
+	/** The earlier turn of the conversation the answer is about, or its query was built from. */
+	refers_to?: { turn: number; message_id: string | null; question: string } | null;
 };
 
 /** A question answered through the semantic layer, as a confirmed draft answers it. */
