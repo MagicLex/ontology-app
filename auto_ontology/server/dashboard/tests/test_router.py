@@ -490,6 +490,92 @@ def test_a_full_dashboard_takes_no_more_tiles_and_runs_nothing_for_them(
     assert tiles.count_tiles() == 1
 
 
+def _at_once(monkeypatch: pytest.MonkeyPatch, adds: list[tuple[tuple, str]]) -> list:
+    """Run ``adds``, ``(source, caller)`` each, at once: each has made the
+    checks before its query before any row is in, and each row is in before
+    any add counts again. What each returned or raised."""
+    queried = threading.Barrier(len(adds), timeout=20)
+    inserted = threading.Barrier(len(adds), timeout=20)
+    rerun, insert = service.chat().rerun, tiles.insert_tile
+
+    def wait_then_rerun(*args: Any, **kwargs: Any) -> Any:
+        queried.wait()
+        return rerun(*args, **kwargs)
+
+    def insert_then_wait(**row: Any) -> Any:
+        found = insert(**row)
+        inserted.wait()
+        return found
+
+    monkeypatch.setattr(service.chat(), "rerun", wait_then_rerun)
+    monkeypatch.setattr(tiles, "insert_tile", insert_then_wait)
+    outcomes: list[Any] = [None] * len(adds)
+
+    def add(index: int, source: tuple, caller: str) -> None:
+        try:
+            outcomes[index] = service.add_tile(source[0], source[1], caller)
+        except service.DashboardError as error:
+            outcomes[index] = error
+
+    threads = [
+        threading.Thread(
+            target=contextvars.copy_context().run, args=(add, index, *added)
+        )
+        for index, added in enumerate(adds)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    monkeypatch.setattr(service.chat(), "rerun", rerun)
+    monkeypatch.setattr(tiles, "insert_tile", insert)
+    return outcomes
+
+
+def test_two_tiles_added_at_once_to_a_dashboard_one_short_of_full_never_overfill_it(
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for _ in range(service.MAX_TILES - 1):
+        tiles.insert_tile(
+            tile_id=str(uuid.uuid4()),
+            title="Orders",
+            kind="metric_query",
+            query={"metrics": ["order_count"]},
+            chart=None,
+            conversation_id=None,
+            message_id=str(uuid.uuid4()),
+            created_by=OWNER,
+            result_file=None,
+        )
+    first, second = _orders_by_status(system), _orders_by_status(system, OWNER)
+
+    outcomes = _at_once(monkeypatch, [(first, SCIENTIST), (second, OWNER)])
+
+    assert [getattr(o, "status", None) for o in outcomes] == [409, 409], outcomes
+    assert all("holds 24 tiles" in o.detail for o in outcomes)
+    assert tiles.count_tiles() == service.MAX_TILES - 1
+    assert not list((dashboard_directory / "dashboard").glob("*/*.json"))
+
+
+def test_one_answer_added_twice_at_once_is_one_tile_at_most(
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _orders_by_status(system)
+
+    outcomes = _at_once(monkeypatch, [(source, SCIENTIST), (source, SCIENTIST)])
+
+    assert [getattr(o, "status", None) for o in outcomes] == [409, 409], outcomes
+    assert all("twice at once" in o.detail for o in outcomes)
+    assert tiles.count_tiles(source[1]) == 0
+    assert not list((dashboard_directory / "dashboard").glob("*/*.json"))
+    service.add_tile(source[0], source[1], SCIENTIST)
+    assert tiles.count_tiles(source[1]) == 1
+
+
 def test_an_answer_whose_query_no_longer_runs_is_not_added(
     client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
 ) -> None:

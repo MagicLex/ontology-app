@@ -46,8 +46,13 @@ def tile_of_message(message_id: str) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def count_tiles() -> int:
-    [row] = store().query_read(select(func.count().label("tiles")).select_from(_TABLE))
+def count_tiles(message_id: str | None = None) -> int:
+    """How many tiles there are, or with ``message_id`` how many were saved
+    from that answer."""
+    query = select(func.count().label("tiles")).select_from(_TABLE)
+    if message_id is not None:
+        query = query.where(_TABLE.c.message_id == message_id)
+    [row] = store().query_read(query)
     return int(row["tiles"])
 
 

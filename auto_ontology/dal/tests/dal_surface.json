@@ -36,7 +36,7 @@
     "set_suggestion_state": "(analysis_id: 'str', state: 'str') -> 'dict[str, Any] | None'"
   },
   "dashboard": {
-    "count_tiles": "() -> 'int'",
+    "count_tiles": "(message_id: 'str | None' = None) -> 'int'",
     "delete_tile": "(tile_id: 'str') -> 'bool'",
     "get_tile": "(tile_id: 'str') -> 'dict[str, Any] | None'",
     "insert_tile": "(*, tile_id: 'str', title: 'str', kind: 'str', query: 'dict[str, Any]', chart: 'dict[str, Any] | None', conversation_id: 'str | None', message_id: 'str | None', created_by: 'str', result_file: 'str | None') -> 'dict[str, Any]'",

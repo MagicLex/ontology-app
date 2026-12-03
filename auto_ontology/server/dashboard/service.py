@@ -63,8 +63,8 @@ from auto_ontology.server.chat.helpers import chart_in
 
 logger = logging.getLogger(__name__)
 
-#: Tiles the dashboard holds, at most. Counted before a tile is added, so
-#: two members adding at the same moment may leave it one over.
+#: Tiles the dashboard holds, at most. Counted before a tile's query runs,
+#: and again once its row is in (:func:`_admission`).
 MAX_TILES = 24
 #: Queries of the semantic layer the dashboard runs at once in this app, the
 #: first run of a new tile included.
@@ -265,9 +265,10 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
     Raises :class:`DashboardError`: 404 for a conversation or an answer the
     caller has none of, 422 for an answer that ran no query (from the
     documents alone, a refusal, a drafted metric awaiting confirmation), 409
-    for an answer that is a tile already, a full dashboard, or a query the
-    served build no longer accepts, 429 while the dashboard runs its other
-    queries, and 502 when the semantic layer fails the query.
+    for an answer that is a tile already, a full dashboard, also when another
+    add filled it or added the same answer meanwhile, or a query the served
+    build no longer accepts, 429 while the dashboard runs its other queries,
+    and 502 when the semantic layer fails the query.
     """
     conversation = conversation_dal.get_conversation(conversation_id, caller)
     if conversation is None:
@@ -281,10 +282,7 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
     if dal.tile_of_message(message_id) is not None:
         raise DashboardError(409, "This answer is on the dashboard already")
     if dal.count_tiles() >= MAX_TILES:
-        raise DashboardError(
-            409,
-            f"The dashboard holds {MAX_TILES} tiles, the most it can: remove one first",
-        )
+        raise _full()
     try:
         with _slot(REFRESH_WAIT_SECONDS):
             ran = chat().rerun(semantic["request"], semantic["kind"])
@@ -318,7 +316,36 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
         # No row will ever name the file.
         files.remove_tile(tile_id)
         raise
+    refused = _admission(message_id)
+    if refused is not None:
+        _remove(tile_id)
+        raise refused
     return _view(row, {conversation_id})
+
+
+def _admission(message_id: str) -> DashboardError | None:
+    """Why the tile just added from the answer ``message_id`` may not stay,
+    or ``None``. Under RonDB's READ COMMITTED two adds may both pass the
+    checks made before their rows are in; each counts again once its own row
+    is, and one that finds the dashboard over :data:`MAX_TILES`, or another
+    tile of its answer, takes its row out. Adds made at the same moment may
+    all be refused; they never leave the dashboard over its limit or an
+    answer on it twice."""
+    if dal.count_tiles(message_id) > 1:
+        return DashboardError(
+            409,
+            "This answer was being added to the dashboard twice at once: add it "
+            "again if the dashboard does not show it",
+        )
+    if dal.count_tiles() > MAX_TILES:
+        return _full()
+    return None
+
+
+def _full() -> DashboardError:
+    return DashboardError(
+        409, f"The dashboard holds {MAX_TILES} tiles, the most it can: remove one first"
+    )
 
 
 def _source_of(messages: Sequence[Mapping[str, Any]], index: int) -> int:
@@ -468,6 +495,12 @@ def rename_tile(tile_id: str, title: str, caller: str) -> dict[str, Any]:
 def remove_tile(tile_id: str) -> None:
     """Remove the tile and its results. Raises :class:`DashboardError` 404
     for no such tile."""
+    if not _remove(tile_id):
+        raise DashboardError(404, "Tile not found")
+
+
+def _remove(tile_id: str) -> bool:
+    """Remove the tile and its results; whether it had a row."""
     files = dashboard_files.files()
     files.remove_tile(tile_id)
     removed = dal.delete_tile(tile_id)
@@ -475,5 +508,4 @@ def remove_tile(tile_id: str) -> None:
     files.remove_tile(tile_id)
     with _tile_locks_guard:
         _tile_locks.pop(tile_id, None)
-    if not removed:
-        raise DashboardError(404, "Tile not found")
+    return removed
