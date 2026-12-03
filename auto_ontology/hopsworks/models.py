@@ -33,7 +33,12 @@ LLM roles and the embedding model. ``llm`` is the strong role (``REASONING``),
   project's Model Registry, which the app and the jobs load themselves
   (:mod:`auto_ontology.hopsworks.embedding_cpu`), so ``EMBED_CPU`` is set,
   ``EMBED_ENDPOINT`` is where the model version's files are and
-  ``EMBED_MODEL`` is ``<registry name>/<version>``.
+  ``EMBED_MODEL`` is ``<registry name>/<version>``;
+* hopsable, for the embedding model only: Hopsable's platform ``embedder``
+  deployment, called through ``hopsworks_agents.embed`` as the process's own
+  login (:mod:`auto_ontology.hopsworks.embedding_hopsable`), so
+  ``EMBED_HOPSABLE`` is set and ``embedding.project``, ``deployment`` and
+  ``model`` override the ``HOPSABLE_EMBEDDING_*`` variables that module reads.
 
 The serving token is the execution's own API key (``SERVING_API_KEY``), which
 Hopsworks mints without an expiry and deletes when the execution ends, so a
@@ -204,9 +209,32 @@ def _embedding_cpu(config: EmbeddingConfig) -> Resolved:
     return files, "", f"{config.model}/{config.model_version}", {}
 
 
+def _embedding_hopsable(config: EmbeddingConfig) -> Resolved:
+    """Hopsable's platform embedding deployment, as ``hopsworks_agents.embed``
+    names it from ``config`` and the ``HOPSABLE_EMBEDDING_*`` environment:
+    ``<project>/<query deployment>``, which is only logged, no key, and the
+    model, which names the vectors store's space."""
+    try:
+        from hopsworks_agents import embed as platform
+    except ImportError as exc:
+        raise ModelConfigError(
+            "embedding mode is hopsable but this environment's hopsworks client "
+            f"has no hopsworks_agents.embed: {exc}"
+        ) from exc
+    try:
+        project, deployment, model = platform.endpoint(
+            config.project, config.deployment, config.model
+        )
+    except ValueError as exc:
+        raise ModelConfigError(f"embedding mode is hopsable: {exc}") from exc
+    return f"{project}/{deployment}", "", model, {}
+
+
 def _resolve(config: ModelConfig, name: str, prefix: str, gateway: Gateway) -> Resolved:
     if isinstance(config, EmbeddingConfig) and config.mode == "cpu":
         return _embedding_cpu(config)
+    if isinstance(config, EmbeddingConfig) and config.mode == "hopsable":
+        return _embedding_hopsable(config)
     if config.mode == "local":
         return _local(config, name)
     if config.mode == "gateway":
@@ -354,11 +382,26 @@ def configure(config: OntologyConfig) -> dict[str, Any]:
         os.environ["EMBED_CPU"] = "true"
     else:
         os.environ.pop("EMBED_CPU", None)
+    on_hopsable = config.embedding.mode == "hopsable"
+    if on_hopsable:
+        os.environ["EMBED_HOPSABLE"] = "true"
+        # hopsworks_agents.embed and the chat workers read these.
+        for env, value in (
+            ("HOPSABLE_EMBEDDING_PROJECT", config.embedding.project),
+            ("HOPSABLE_EMBEDDING_DEPLOYMENT", config.embedding.deployment),
+            ("HOPSABLE_EMBEDDING_MODEL", config.embedding.model),
+        ):
+            if value:
+                os.environ[env] = value
+    else:
+        os.environ.pop("EMBED_HOPSABLE", None)
     # The deployment's predictor and the cpu mode write the prefix from the
-    # input type themselves.
+    # input type themselves; the platform model takes the text as it is, as
+    # Hopsable's other callers send it.
     os.environ["EMBED_TEXT_PREFIX"] = (
         "true"
-        if config.embedding.request == "v1-prefix" and not (on_deployment or on_cpu)
+        if config.embedding.request == "v1-prefix"
+        and not (on_deployment or on_cpu or on_hopsable)
         else "false"
     )
     # Every request asks for the size the vectors store holds (plan D17).

@@ -637,3 +637,56 @@ def test_a_vision_model_that_is_not_served_refuses_the_scan(
     )
     with pytest.raises(VisionRefused, match="Set llm.vision_model in ontology.yaml"):
         VisionReader.configured(config)
+
+
+def _on_hopsable(project: str | None = "hopsable_embeddings") -> OntologyConfig:
+    return OntologyConfig(
+        name="sales-ontology",
+        app="sales-ontology",
+        feature_store=None,
+        embedding=EmbeddingConfig(
+            mode="hopsable",
+            project=project,
+            model="bge_small_en_v1_5",
+            dimension=384,
+        ),
+        llm=ModelConfig(mode="external"),
+    )
+
+
+def test_embeddings_from_hopsables_platform_deployment() -> None:
+    chosen = models.configure(_on_hopsable())
+
+    env = models.os.environ
+    assert env["EMBED_HOPSABLE"] == "true"
+    # hopsworks_agents.embed names the query deployment by its default.
+    assert env["EMBED_ENDPOINT"] == "hopsable_embeddings/embedder"
+    assert env["EMBED_MODEL"] == "bge_small_en_v1_5"
+    assert env["EMBED_API_KEY"] == ""
+    assert env["EMBED_TEXT_PREFIX"] == "false"
+    assert env["EMBED_DIMENSIONS"] == "384"
+    assert env["HOPSABLE_EMBEDDING_PROJECT"] == "hopsable_embeddings"
+    assert env["HOPSABLE_EMBEDDING_MODEL"] == "bge_small_en_v1_5"
+    assert "HOPSABLE_EMBEDDING_DEPLOYMENT" not in env
+    assert "EMBED_DEPLOYMENT" not in env
+    assert chosen["embedding"] == {
+        "mode": "hopsable",
+        "endpoint": "hopsable_embeddings/embedder",
+        "model": "bge_small_en_v1_5",
+    }
+
+    models.configure(_config("external", 1024))
+    assert "EMBED_HOPSABLE" not in env
+
+
+def test_hopsable_mode_takes_the_project_from_the_environment() -> None:
+    models.os.environ["HOPSABLE_EMBEDDING_PROJECT"] = "hopsable_embeddings"
+
+    chosen = models.configure(_on_hopsable(project=None))
+
+    assert chosen["embedding"]["endpoint"] == "hopsable_embeddings/embedder"
+
+
+def test_hopsable_mode_without_a_project_is_refused_at_configure() -> None:
+    with pytest.raises(models.ModelConfigError, match="HOPSABLE_EMBEDDING_PROJECT"):
+        models.configure(_on_hopsable(project=None))
