@@ -311,11 +311,12 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
             created_by=caller,
             result_file=name,
         )
+        refused = _admission(message_id)
     except BaseException:
-        # The row may be in: the insert commits before it is read back.
+        # The row may be in: the insert commits before it is read back and
+        # counted.
         _remove(tile_id)
         raise
-    refused = _admission(message_id)
     if refused is not None:
         _remove(tile_id)
         raise refused

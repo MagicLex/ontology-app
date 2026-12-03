@@ -670,6 +670,29 @@ def test_a_tile_whose_row_is_not_read_back_leaves_neither_row_nor_result(
     _consistent(dashboard_directory)
 
 
+def test_a_tile_whose_recount_fails_leaves_neither_row_nor_result(
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The insert committed; counting the answer's tiles again failed."""
+    source = _orders_by_status(system)
+    count = tiles.count_tiles
+
+    def uncountable(message_id: str | None = None) -> int:
+        if message_id is not None:
+            raise ConnectionError("RonDB went away")
+        return count()
+
+    monkeypatch.setattr(tiles, "count_tiles", uncountable)
+    with pytest.raises(ConnectionError):
+        service.add_tile(source[0], source[1], SCIENTIST)
+    monkeypatch.undo()
+
+    assert tiles.count_tiles() == 0
+    _consistent(dashboard_directory)
+
+
 def test_an_answer_whose_query_no_longer_runs_is_not_added(
     client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
 ) -> None:
