@@ -61,7 +61,6 @@ import yaml
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from auto_ontology.hopsworks.semantic_bridge import semantic_name
-from auto_ontology.hopsworks.semantic_mirror import personal_entities
 from auto_ontology.hopsworks.semantic_project import (
     Execution,
     Project,
@@ -185,18 +184,6 @@ def _default_lease() -> AbstractContextManager[Any]:
     return lease.held(drafts.LEASE, wait_seconds=drafts.VALIDATE_WAIT_SECONDS)
 
 
-def _default_personal() -> set[str]:
-    from auto_ontology.dal.metrics import fetch_personal_group_bys
-
-    return fetch_personal_group_bys()
-
-
-def _default_tagged() -> set[tuple[int, str]]:
-    from auto_ontology.dal.metrics import fetch_pii_feature_columns
-
-    return fetch_pii_feature_columns()
-
-
 def _default_dimensions(
     columns: Sequence[tuple[str | None, str, str]],
 ) -> dict[tuple[str | None, str, str], str]:
@@ -241,23 +228,10 @@ class QueryRefused(Exception):
     request: its text says why, worded to end a sentence."""
 
 
-class PersonalDataRefused(QueryRefused):
-    """A stored request groups, filters or orders by what reads personal
-    data now: what it returned before is not to be shown either."""
-
-
 class QueryFailed(Exception):
     """A stored request could not be run, for a reason that is not the
     request's: no semantic project or served build, or the semantic layer
     failed. Its text says why, worded to end a sentence."""
-
-
-#: Why a stored request that names an entity is neither run nor shown while
-#: the served build's definition cannot be read.
-UNSURE_OF_PERSONAL = (
-    "the served build's definition cannot be read, so it cannot be told whether "
-    "the query reads personal data"
-)
 
 
 @dataclass
@@ -293,8 +267,6 @@ class SemanticChat:
     names: ServedNames = field(default_factory=ServedNames)
     clock: drafts.Clock = field(default_factory=drafts.Clock)
     today: Callable[[], str] = _today
-    personal: Callable[[], set[str]] = _default_personal
-    tagged: Callable[[], set[tuple[int, str]]] = _default_tagged
     dimensions_of: Callable[
         [Sequence[tuple[str | None, str, str]]],
         dict[tuple[str | None, str, str], str],
@@ -372,17 +344,14 @@ class SemanticChat:
         )
         by_name = {metric.name: metric for metric in metrics}
         union = self.names.group_bys(project, build, None)
-        personal = self._personal(project, build, union)
         conversation = (
-            earlier.turns(question.history, personal)
-            if question.history is not None
-            else None
+            earlier.turns(question.history) if question.history is not None else None
         )
         named = list(retrieved.metrics)
         wanted = set(retrieved.dimensions)
         added = 0
         for before in reversed(conversation or []):
-            if before.request is None or before.withheld:
+            if before.request is None:
                 continue
             wanted |= set(before.request.group_by)
             for name in before.request.metrics:
@@ -411,7 +380,6 @@ class SemanticChat:
             tables=retrieved.tables,
             terms=retrieved.terms,
             saved=retrieved.saved,
-            personal=personal,
             today=self.today(),
             instructions=question.instructions,
             evidence=question.evidence,
@@ -421,46 +389,6 @@ class SemanticChat:
         )
         return _Turn(
             project, build, offer, set(by_name), retrieved, offered, conversation
-        )
-
-    def _personal(
-        self, project: Project, build: int, union: Sequence[Any]
-    ) -> plan.Personal:
-        """What the question may not group or filter by: the group-bys the
-        graph records over PII columns, and the entities over keys tagged
-        PII now, read from the build's artifact. When the artifact cannot be
-        read, every entity is withheld rather than none."""
-        known, unsure = self._personal_split(project, build, union)
-        return plan.Personal(known.group_bys, known.entities | unsure.entities)
-
-    def _personal_split(
-        self, project: Project, build: int, union: Sequence[Any]
-    ) -> tuple[plan.Personal, plan.Personal]:
-        """What reads personal data in ``build``, and what may: first the
-        group-bys the graph records over PII columns, and the dimensions and
-        the entities over columns tagged PII now, read from the build's
-        artifact; second, when the artifact cannot be read, every entity of
-        ``union``, any of which may be over such a key."""
-        unsure: set[str] = set()
-        dimensions: set[str] = set()
-        try:
-            tagged = self.tagged()
-            entities = personal_entities(self.names.entities(project, build), tagged)
-            dimensions = personal_entities(
-                self.names.dimensions(project, build), tagged
-            )
-        except GraphContextError:
-            raise
-        except Exception:
-            logger.warning(
-                "Cannot tell the entities over personal data; withholding every entity",
-                exc_info=True,
-            )
-            entities = set()
-            unsure = {g.name.rpartition("__")[2] for g in union if g.type == "ENTITY"}
-        return (
-            plan.Personal(frozenset(self.personal()) | dimensions, frozenset(entities)),
-            plan.Personal(frozenset(), frozenset(unsure)),
         )
 
     def _anchors(self, anchors: Sequence[Mapping[str, Any]]) -> list[plan.Anchor]:
@@ -556,12 +484,6 @@ class SemanticChat:
             elif reply.kind in plan.EARLIER_KINDS:
                 assert turn.conversation is not None and reply.refers_to is not None
                 before = turn.conversation[reply.refers_to - 1]
-                if before.withheld:
-                    yield _step(PLAN, "end", f"turn {before.number} {before.withheld}")
-                    yield self._about_earlier(
-                        turn, reply, before, "refused", earlier.refused(before)
-                    )
-                    return
                 if reply.kind == plan.ABOUT_RESULT:
                     yield _step(
                         PLAN, "end", f"about the result of turn {before.number}"
@@ -776,7 +698,7 @@ class SemanticChat:
                 f"{count}. Answer again with the turn the question is about."
             )
         before = (turn.conversation or [])[number - 1]
-        if reply.kind == plan.REDRAW and not before.rows and not before.withheld:
+        if reply.kind == plan.REDRAW and not before.rows:
             return (
                 f"Turn {number} showed no rows to draw again. Answer again: a query "
                 "for what is asked, or another kind."
@@ -925,7 +847,7 @@ class SemanticChat:
                     turn.project, turn.build, metric
                 )
         listing = self.names.group_bys(turn.project, turn.build, None)
-        refused = plan.refused_names(request, group_bys, listing, turn.offer.personal)
+        refused = plan.refused_names(request, group_bys, listing)
         if refused is not None or not counted:
             return refused
         try:
@@ -945,9 +867,8 @@ class SemanticChat:
     def _group_by_sets(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
         """What a ``no_dimension`` reply is told before it may stand: the
         full group-by set the gateway serves for each metric it names, or for
-        each candidate metric when it names none, without what reads
-        personal data, and to answer with one of them if one answers.
-        ``None`` when there is no such metric."""
+        each candidate metric when it names none, and to answer with one of
+        them if one answers. ``None`` when there is no such metric."""
         named = [m for m in dict.fromkeys(reply.metrics) if m in turn.listed]
         metrics = named or [metric.name for metric in turn.offer.metrics]
         sets: dict[str, list[str]] = {}
@@ -955,7 +876,7 @@ class SemanticChat:
             group_bys = turn.offer.group_bys.get(metric) or self.names.group_bys(
                 turn.project, turn.build, metric
             )
-            listed = plan.group_by_list(group_bys, turn.offer.personal)
+            listed = plan.group_by_list(group_bys)
             sets.setdefault(listed, []).append(metric)
         if not sets:
             return None
@@ -986,7 +907,7 @@ class SemanticChat:
             ]
         else:
             sets = [self.names.group_bys(turn.project, turn.build, None)]
-        named = plan.named_by(request.group_by, sets, turn.offer.personal)
+        named = plan.named_by(request.group_by, sets)
         if not named:
             return None
         return (
@@ -1012,12 +933,9 @@ class SemanticChat:
         for metric in dict.fromkeys(reply.metrics):
             if not named or metric not in turn.listed:
                 continue
-            group_bys = [
-                g
-                for g in turn.offer.group_bys.get(metric)
-                or self.names.group_bys(turn.project, turn.build, metric)
-                if not turn.offer.personal.covers(g.name)
-            ]
+            group_bys = turn.offer.group_bys.get(metric) or self.names.group_bys(
+                turn.project, turn.build, metric
+            )
             names = {g.name for g in group_bys}
             found = [
                 name if name in names else plan.same_as(name, group_bys)
@@ -1356,8 +1274,7 @@ class SemanticChat:
         draft: plan.DraftMetric,
     ) -> dict[str, Any] | str | _Miscount:
         """The result event that offers ``draft``, the draft of ``reply``, or
-        why it is refused, worded to end a sentence: of personal data it
-        names the column, never a value."""
+        why it is refused, worded to end a sentence."""
         if question.asker is None:
             return "a metric is drafted only for a signed-in member"
         request = plan.request_of(reply)
@@ -1404,7 +1321,6 @@ class SemanticChat:
                 draft,
                 tables=turn.retrieved.tables,
                 metrics=turn.listed,
-                personal=turn.offer.personal,
                 computed=computed,
                 served=served,
             )
@@ -1494,26 +1410,6 @@ class SemanticChat:
             raise QueryFailed("the semantic project serves no build")
         return project, build
 
-    def personal_now(self) -> tuple[plan.Personal, plan.Personal]:
-        """What reads personal data in the build the system's semantic
-        project serves now, and what may but cannot be told because that
-        build's definition could not be read: for checking stored requests
-        with :func:`~.plan.personal_refusal`, with no query and no model
-        call.
-
-        Raises :class:`QueryFailed` when there is no served build to ask or
-        it does not list what a query can name. A graph that is not bound
-        raises.
-        """
-        project, build = self._served()
-        try:
-            listing = self.names.group_bys(project, build, None)
-        except Exception as error:
-            raise QueryFailed(
-                f"the semantic layer does not list its names: {error}"
-            ) from error
-        return self._personal_split(project, build, listing)
-
     def rerun(
         self, request_record: Mapping[str, Any], kind: str = plan.METRIC_QUERY
     ) -> dict[str, Any]:
@@ -1521,15 +1417,12 @@ class SemanticChat:
         listing, on the build the system's semantic project serves now, with
         no model call: what refreshes a saved answer. The request is checked
         as a question's query is, against the metrics and group-bys that
-        build offers and against personal data, then planned and run by the
-        semantic layer as this process's login. The answer's text is plain.
+        build offers, then planned and run by the semantic layer as this
+        process's login. The answer's text is plain.
 
         Raises :class:`QueryRefused` when the names or the plan are refused,
-        as :class:`PersonalDataRefused` when the request names what reads
-        personal data, and :class:`QueryFailed` when there is no served
-        build to ask, when it cannot be told whether the request reads
-        personal data, or when the semantic layer fails. A graph that is not
-        bound raises.
+        and :class:`QueryFailed` when there is no served build to ask or the
+        semantic layer fails.
         """
         project, build = self._served()
         request = QueryRequest.from_record(request_record)
@@ -1545,14 +1438,7 @@ class SemanticChat:
             raise QueryFailed(
                 f"the semantic layer does not list its names: {error}"
             ) from error
-        personal, unsure = self._personal_split(project, build, listing)
-        reads_personal = plan.personal_refusal(request, personal)
-        if reads_personal is not None:
-            raise PersonalDataRefused(reads_personal)
-        # Not a refusal for personal data: a caller drops what it kept on one.
-        if plan.personal_refusal(request, unsure) is not None:
-            raise QueryFailed(UNSURE_OF_PERSONAL)
-        refused = plan.refused_names(request, group_bys, listing, personal)
+        refused = plan.refused_names(request, group_bys, listing)
         if refused is not None:
             raise QueryRefused(refused)
         try:
@@ -1684,12 +1570,10 @@ def configured() -> SemanticChat:
 __all__ = [
     "MAX_ROWS",
     "NODE_LABELS",
-    "PersonalDataRefused",
     "QueryFailed",
     "QueryRefused",
     "Question",
     "SemanticChat",
-    "UNSURE_OF_PERSONAL",
     "configured",
     "draft_view",
 ]

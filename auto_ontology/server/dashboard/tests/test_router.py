@@ -28,10 +28,7 @@ from auto_ontology.dal import schema as s
 from auto_ontology.dal.tags import PII_TAG_NAME, TARGET_COLUMN, get_tag_by_name
 from auto_ontology.dal.tests.builders import Ontology
 from auto_ontology.hopsworks import identity
-from auto_ontology.hopsworks.tests.semantic_fakes import (
-    FakeSemanticLayerError,
-    FakeSemanticProject,
-)
+from auto_ontology.hopsworks.tests.semantic_fakes import FakeSemanticProject
 from auto_ontology.infra import dashboard_files
 from auto_ontology.retrieval.semantic_chat.plan import SemanticPlan
 from auto_ontology.retrieval.semantic_chat.tests.support import (
@@ -225,7 +222,7 @@ def _per_customer(fake: FakeSemanticProject, user: str = SCIENTIST) -> tuple:
     )
 
 
-def _tag_personal(column_id: str) -> None:
+def _tag_pii(column_id: str) -> None:
     """Tag the column ``column_id`` PII, as a member does on the column's
     page."""
     found = get_tag_by_name(PII_TAG_NAME)
@@ -615,150 +612,50 @@ def test_a_semantic_layer_that_fails_leaves_the_result_and_says_so(
     assert failed["result"] == tile["result"]
 
 
-def test_a_query_that_reads_personal_data_now_leaves_the_tile_with_no_result(
-    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
-) -> None:
-    """A column tagged PII after the answer was saved: the tile's query
-    groups by it, so the refresh is refused before anything is planned, and
-    the values the tile showed go, since nobody reads them through the app
-    any more."""
-    tile = _add(client, _orders_by_status(system)).json()["data"]
-    service.chat().personal = lambda: {"order__status"}
-    ran = len(system.calls)
-
-    refused = _refresh(client, tile["id"]).json()["data"]
-
-    said = refused["refresh_error"]["message"]
-    assert "order__status read personal data" in said
-    assert said.endswith("The result the tile had was removed")
-    assert refused["result"] is None
-    assert not (dashboard_directory / "dashboard" / tile["id"]).exists()
-    assert not [c for c in system.calls[ran:] if c[0] in ("sql", "execute")]
-    [listed] = _listed(client, COLLEAGUE)["tiles"]
-    assert (listed["result"], listed["refresh_error"]["message"]) == (None, said)
-
-    service.chat().personal = lambda: set()
-    again = _refresh(client, tile["id"]).json()["data"]
-
-    assert (again["result"]["rows"], again["refresh_error"]) == (MARCH, None)
-
-
 # ---------------------------------------------------------------------------
-# Reading: what reads personal data now, checked with no query
+# Reading
 # ---------------------------------------------------------------------------
 
 
-def test_a_result_read_after_its_column_was_tagged_personal_is_removed(
+def test_a_tile_over_a_column_tagged_pii_since_keeps_and_shows_its_result(
     client: TestClient,
     wwi: tuple[FakeSemanticProject, dict[tuple[str, str], str]],
     dashboard_directory: Path,
 ) -> None:
-    """Nobody refreshed the tile since the order's status was tagged PII:
-    the next member to open the dashboard is not shown the values, and they
-    are gone for everyone, as on a refresh refused for personal data."""
+    """The order's status is tagged PII after the tile was saved: the tile
+    is read and refreshed like any other."""
     system, columns = wwi
-    by_status = _add(client, _orders_by_status(system)).json()["data"]
-    low_stock = _add(client, _low_stock(system), OWNER).json()["data"]
-    _tag_personal(columns[("sales_orders", "status")])
-    since = len(system.calls)
-
-    listed = {tile["id"]: tile for tile in _listed(client, COLLEAGUE)["tiles"]}
-
-    emptied = listed[by_status["id"]]
-    said = emptied["refresh_error"]["message"]
-    assert "order__status read personal data" in said
-    assert said.endswith("The result the tile had was removed")
-    assert (emptied["result"], emptied["withheld"]) == (None, None)
-    assert not (dashboard_directory / "dashboard" / by_status["id"]).exists()
-    assert tiles.get_tile(by_status["id"])["result_file"] is None
-    untouched = listed[low_stock["id"]]
-    assert untouched["result"] == low_stock["result"]
-    assert (untouched["refresh_error"], untouched["withheld"]) == (None, None)
-    assert _queried(system, since) == [], "the check runs no query"
-    assert service.chat().ask.asked == []
-    [again] = [
-        tile
-        for tile in _listed(client, SCIENTIST)["tiles"]
-        if tile["id"] == by_status["id"]
-    ]
-    assert (again["result"], again["refresh_error"]["message"]) == (None, said)
-
-
-def test_a_result_that_cannot_be_checked_is_not_given_and_is_kept(
-    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
-) -> None:
-    """Without a served build to tell what reads personal data, no result is
-    handed out unchecked; the files stay for when it can be told."""
     tile = _add(client, _orders_by_status(system)).json()["data"]
-    kept = _files(dashboard_directory, tile["id"])
-    served = system.current_build_id
-    system.current_build_id = None
+    _tag_pii(columns[("sales_orders", "status")])
 
-    [withheld] = _listed(client, COLLEAGUE)["tiles"]
+    [listed] = _listed(client, COLLEAGUE)["tiles"]
+    system.rows = lambda request: APRIL
     refreshed = _refresh(client, tile["id"]).json()["data"]
 
-    assert withheld["result"] is None
-    assert withheld["refresh_error"] is None
-    assert withheld["withheld"] == (
-        "The result could not be checked against what reads personal data: the "
-        "semantic project serves no build"
-    )
-    assert refreshed["result"] is None
-    assert refreshed["withheld"] == withheld["withheld"]
+    assert (listed["result"], listed["refresh_error"]) == (tile["result"], None)
+    assert (refreshed["result"]["rows"], refreshed["refresh_error"]) == (APRIL, None)
+
+
+def test_a_result_is_given_while_the_semantic_layer_serves_no_build(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    """Reading the dashboard asks the semantic layer nothing; a refresh that
+    cannot run keeps the result and says why."""
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    kept = _files(dashboard_directory, tile["id"])
+    system.current_build_id = None
+    since = len(system.calls)
+
+    [listed] = _listed(client, COLLEAGUE)["tiles"]
+    refreshed = _refresh(client, tile["id"]).json()["data"]
+
+    assert (listed["result"], listed["refresh_error"]) == (tile["result"], None)
+    assert refreshed["result"] == tile["result"]
     assert refreshed["refresh_error"]["message"] == (
         "The query could not be run: the semantic project serves no build"
     )
+    assert _queried(system, since) == []
     assert _files(dashboard_directory, tile["id"]) == kept
-
-    def down() -> Any:
-        raise FakeSemanticLayerError(503, "the gateway is restarting")
-
-    system.current_build_id = served
-    serving = system.serving
-    system.serving = down  # type: ignore[method-assign]
-    [unanswered] = _listed(client)["tiles"]
-    assert unanswered["result"] is None
-    assert "does not answer" in unanswered["withheld"]
-
-    system.serving = serving  # type: ignore[method-assign]
-    [shown] = _listed(client)["tiles"]
-    assert (shown["result"], shown["withheld"]) == (tile["result"], None)
-    assert shown["refresh_error"] is not None, "until a refresh succeeds"
-
-
-def test_a_tile_over_an_entity_is_withheld_while_the_build_cannot_be_read(
-    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
-) -> None:
-    """The served build's definition says which key each entity is over; while
-    it cannot be read, whether a tile grouped by an entity reads personal data
-    cannot be told, so that tile alone is withheld and a refresh of it keeps
-    its result."""
-    per_customer = _add(client, _per_customer(system)).json()["data"]
-    by_status = _add(client, _orders_by_status(system)).json()["data"]
-
-    def unreadable(build_id: int | None = None) -> Any:
-        raise FakeSemanticLayerError(503, "the artifact store is restarting")
-
-    system.get_artifact = unreadable  # type: ignore[method-assign]
-    system.serve(dict(system.files))
-    ran = _executed(system)
-
-    listed = {tile["id"]: tile for tile in _listed(client, COLLEAGUE)["tiles"]}
-    refreshed = _refresh(client, per_customer["id"]).json()["data"]
-
-    assert listed[per_customer["id"]]["result"] is None
-    assert (
-        "cannot be told whether the query reads personal data"
-        in (listed[per_customer["id"]]["withheld"])
-    )
-    assert listed[by_status["id"]]["result"] == by_status["result"]
-    assert listed[by_status["id"]]["withheld"] is None
-    assert refreshed["result"] is None
-    assert refreshed["refresh_error"]["message"].startswith(
-        "The query could not be run: the served build's definition cannot be read"
-    )
-    assert _executed(system) == ran
-    assert (dashboard_directory / "dashboard" / per_customer["id"]).exists()
 
 
 def test_a_refresh_beyond_what_runs_at_once_is_told_to_retry(
@@ -929,13 +826,13 @@ def test_a_member_without_chat_reads_and_changes_nothing(
     assert _listed(client, OWNER)["tiles"][0]["title"] == BY_STATUS
 
 
-def test_in_the_app_a_tile_s_query_is_checked_against_the_served_generation(
+def test_in_the_app_the_dashboard_s_routes_run_without_the_graph(
     app_graph: AppGraph, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The routes that run a query read what is personal data from the graph,
-    through the binding ``route_graph.json`` gives them: the generation the
-    app serves, where the customer's key is tagged PII, not the graph the
-    question was asked on."""
+    """The routes are bound to no generation (``route_graph.json``): adding,
+    refreshing and reading a tile read RonDB, the files and the semantic
+    layer only. The customer's key is tagged PII, and its tile is added like
+    any other."""
     with app_graph.seed():
         fake, _ = wwi_system(pii=[("sales_customers", "customer_id")])
     the_chat = chat(fake, FakeAsk([]))
@@ -956,40 +853,29 @@ def test_in_the_app_a_tile_s_query_is_checked_against_the_served_generation(
     )
     app.include_router(dashboard.router, prefix="/api")
     served = TestClient(app)
-    per_customer = _asked(
-        fake,
-        SCIENTIST,
-        "How many orders did each customer place?",
-        reply(metrics=["order_count"], group_by=["customer"]),
-        [{"customer": 7, "order_count": 3}],
-    )
-    by_status = _orders_by_status(fake)
+    added = _add(served, _per_customer(fake))
 
-    refused = _add(served, per_customer)
-    added = _add(served, by_status)
-
-    assert refused.status_code == 409, refused.text
-    assert "customer read personal data" in refused.json()["detail"]
     assert added.status_code == 201, added.text
     tile = added.json()["data"]
-    fake.rows = lambda request: APRIL
+    fake.rows = lambda request: [{"customer": 7, "order_count": 4}]
     refreshed = _refresh(served, tile["id"])
     assert refreshed.status_code == 200, refreshed.text
-    assert refreshed.json()["data"]["result"]["rows"] == APRIL
-    assert refreshed.json()["data"]["refresh_error"] is None
+    assert refreshed.json()["data"]["result"]["rows"] == [
+        {"customer": 7, "order_count": 4}
+    ]
     [listed] = _listed(served, COLLEAGUE)["tiles"]
-    assert (listed["result"]["rows"], listed["withheld"]) == (APRIL, None)
+    assert listed["result"] == refreshed.json()["data"]["result"]
 
 
 def test_the_routes_are_in_both_route_tables() -> None:
     permissions = authz.route_permissions()
     kinds = graph_binding.route_graph()
     expected = {
-        "GET /api/dashboard": graph_binding.READ,
-        "POST /api/dashboard/tiles": graph_binding.READ,
+        "GET /api/dashboard": graph_binding.NONE,
+        "POST /api/dashboard/tiles": graph_binding.NONE,
         "PATCH /api/dashboard/tiles/{}": graph_binding.NONE,
         "DELETE /api/dashboard/tiles/{}": graph_binding.NONE,
-        "POST /api/dashboard/tiles/{}/refresh": graph_binding.READ,
+        "POST /api/dashboard/tiles/{}/refresh": graph_binding.NONE,
     }
 
     for route, kind in expected.items():

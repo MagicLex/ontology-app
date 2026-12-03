@@ -34,10 +34,7 @@ _CHATS = "reads or writes a conversation's row in RonDB and the chat files"
 _DASHBOARD = "reads or writes the tiles' rows in RonDB and their result files"
 _NO_STORE = "touches no store: identity, project members, or a job start"
 _POST_READS = "a POST that only reads the graph"
-_DASHBOARD_QUERY = (
-    _POST_READS + ", for what reads personal data, and asks the semantic layer; "
-    "the tile is a row in RonDB and its result a file"
-)
+_DASHBOARD_QUERY = _DASHBOARD + ", and asks the semantic layer"
 _ALIAS_DECISION = (
     "checks the edit on the accepted generation, then holds the writer lease "
     "while it rewrites alias rows in Hopsworks feature groups, which the "
@@ -84,6 +81,7 @@ EXCEPTIONS: dict[str, str] = {
         "after the acceptance"
     ),
     "GET /api/metric-drafts/{}": _RONDB,
+    "GET /api/dashboard": _DASHBOARD,
     "POST /api/dashboard/tiles": _DASHBOARD_QUERY,
     "PATCH /api/dashboard/tiles/{}": _DASHBOARD,
     "DELETE /api/dashboard/tiles/{}": _DASHBOARD,

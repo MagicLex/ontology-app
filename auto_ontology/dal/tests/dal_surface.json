@@ -42,7 +42,7 @@
     "insert_tile": "(*, tile_id: 'str', title: 'str', kind: 'str', query: 'dict[str, Any]', chart: 'dict[str, Any] | None', conversation_id: 'str | None', message_id: 'str | None', created_by: 'str', result_file: 'str | None') -> 'dict[str, Any]'",
     "list_tiles": "() -> 'list[dict[str, Any]]'",
     "rename_tile": "(tile_id: 'str', title: 'str') -> 'dict[str, Any] | None'",
-    "set_refresh_error": "(tile_id: 'str', reason: 'str', *, keep_result: 'bool' = True) -> 'bool'",
+    "set_refresh_error": "(tile_id: 'str', reason: 'str') -> 'bool'",
     "set_result": "(tile_id: 'str', result_file: 'str') -> 'bool'",
     "tile_of_message": "(message_id: 'str') -> 'dict[str, Any] | None'"
   },
@@ -152,8 +152,6 @@
     "fetch_counting": "(counted: 'str', models: 'Sequence[str]') -> 'dict[str, Any]'",
     "fetch_metric_counts": "(term_ids: 'Sequence[str]') -> 'list[dict[str, Any]]'",
     "fetch_metrics": "() -> 'list[dict[str, Any]]'",
-    "fetch_personal_group_bys": "() -> 'set[str]'",
-    "fetch_pii_feature_columns": "() -> 'set[tuple[int, str]]'",
     "fetch_semantic_context": "(*, term_ids: 'Sequence[str]' = (), attribute_ids: 'Sequence[str]' = (), metric_ids: 'Sequence[str]' = (), table_ids: 'Sequence[str]' = ()) -> 'dict[str, Any]'",
     "fetch_semantic_tables": "(database_name: 'str') -> 'list[dict[str, Any]]'",
     "fetch_term_metrics": "(term_id: 'str') -> 'dict[str, list[dict[str, Any]]]'",

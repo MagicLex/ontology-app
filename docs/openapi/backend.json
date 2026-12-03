@@ -1168,7 +1168,7 @@
       },
       "DashboardTile": {
         "additionalProperties": true,
-        "description": "A chat answer saved on the system's dashboard.\n\n``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a\nrefresh runs again (``QueryRequest.record()``); ``charted`` says whether\nits rows are drawn as the answer's chart was. ``result`` is null when\nnone is kept, while it is withheld, in a listing asked for without\nresults, and in the answer to a rename. ``refresh_error`` is set while\nthe result is not current: the last refresh was refused by the served\nbuild, or failed. ``withheld`` says why a result that is kept is not\ngiven: it could not be checked against what reads personal data now.",
+        "description": "A chat answer saved on the system's dashboard.\n\n``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a\nrefresh runs again (``QueryRequest.record()``); ``charted`` says whether\nits rows are drawn as the answer's chart was. ``result`` is null when\nnone is kept, in a listing asked for without results, and in the answer\nto a rename. ``refresh_error`` is set while the result is not current:\nthe last refresh was refused by the served build, or failed.",
         "properties": {
           "charted": {
             "title": "Charted",
@@ -1229,17 +1229,6 @@
           "title": {
             "title": "Title",
             "type": "string"
-          },
-          "withheld": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Withheld"
           }
         },
         "required": [
@@ -8971,7 +8960,7 @@
     },
     "/api/dashboard": {
       "get": {
-        "description": "The system's dashboard: its tiles, oldest first, and its limits.\n\nA tile is a chat answer that ran a query of the semantic layer: ``title``\n(the question), ``kind`` and ``request`` (the query), ``charted``\n(whether its rows are drawn as the answer's chart was), who added it and\nwhen, and ``source``, the conversation and message it came from:\n``available`` is true, and the ids are given, only for the member who\ncan still open that conversation, since a conversation is its owner's.\n``result`` is what the query returned when it last ran: ``refreshed_at``,\nthe ``build`` of the semantic project it ran on, ``columns``, ``rows``\n(the first 1000 at most), ``chart`` (a chart spec as chat's answers carry\none, or null for a table) and ``semantic_query`` (the request, the SQL\nthe semantic layer planned, and what it said of the run). ``result`` is\nnull when none is kept. ``refresh_error`` is set when the last refresh\nwas refused or failed: the result is then not current.\n\nBefore a result is given, the tile's request is checked against what\nreads personal data in the build the semantic project serves now, with\nno query and no model call. A tile whose query reads a column tagged\n``PII`` since it last ran loses its result, as a refresh refused for\npersonal data does: ``result`` is null and ``refresh_error`` says so.\nWhen the check cannot be made (no served build, a semantic layer that\ndoes not answer, or, for a query that names an entity, a build whose\ndefinition cannot be read), no result is given: ``withheld`` says why,\nand the result is kept for when it can be checked.\n\nWith ``results=false`` every ``result`` is null, no result file is read\nand nothing is checked: what the chat asks to know which answers are\ntiles.",
+        "description": "The system's dashboard: its tiles, oldest first, and its limits.\n\nA tile is a chat answer that ran a query of the semantic layer: ``title``\n(the question), ``kind`` and ``request`` (the query), ``charted``\n(whether its rows are drawn as the answer's chart was), who added it and\nwhen, and ``source``, the conversation and message it came from:\n``available`` is true, and the ids are given, only for the member who\ncan still open that conversation, since a conversation is its owner's.\n``result`` is what the query returned when it last ran: ``refreshed_at``,\nthe ``build`` of the semantic project it ran on, ``columns``, ``rows``\n(the first 1000 at most), ``chart`` (a chart spec as chat's answers carry\none, or null for a table) and ``semantic_query`` (the request, the SQL\nthe semantic layer planned, and what it said of the run). ``result`` is\nnull when none is kept. ``refresh_error`` is set when the last refresh\nwas refused or failed: the result is then not current.\n\nWith ``results=false`` every ``result`` is null and no result file is\nread: what the chat asks to know which answers are tiles.",
         "operationId": "get_dashboard_api_dashboard_get",
         "parameters": [
           {
@@ -9164,7 +9153,7 @@
     },
     "/api/dashboard/tiles/{tile_id}/refresh": {
       "post": {
-        "description": "Run a tile's query again and return the tile.\n\nThe request the tile keeps is checked against the build the semantic\nproject serves now (its metrics and group-bys, and what reads personal\ndata), planned and run by the semantic layer as the app's Hopsworks\nlogin. No model is asked: the chart is drawn again from the new rows, by\nthe columns the answer's chart was drawn from.\n\nWhen the query ran, ``result`` is the new one and ``refresh_error`` is\nnull. When the served build no longer accepts the query, or the semantic\nlayer failed it, the answer is still 200: the tile keeps the result it\nhad and ``refresh_error`` says why. A query that reads what is personal\ndata now, a column tagged ``PII`` since the tile was saved, is refused\ntoo, and the result the tile had is removed: ``result`` is null. The\nresult returned is checked as ``GET /api/dashboard`` checks it, and\n``withheld`` when that check cannot be made. At most two of the\ndashboard's queries run at once; a refresh that waited 20 s for its turn\nanswers 429.",
+        "description": "Run a tile's query again and return the tile.\n\nThe request the tile keeps is checked against the build the semantic\nproject serves now (its metrics and group-bys), planned and run by the\nsemantic layer as the app's Hopsworks login. No model is asked: the chart is drawn again from the new rows, by\nthe columns the answer's chart was drawn from.\n\nWhen the query ran, ``result`` is the new one and ``refresh_error`` is\nnull. When the served build no longer accepts the query, or the semantic\nlayer failed it, the answer is still 200: the tile keeps the result it\nhad and ``refresh_error`` says why. At most two of the dashboard's\nqueries run at once; a refresh that waited 20 s for its turn answers\n429.",
         "operationId": "refresh_tile_api_dashboard_tiles__tile_id__refresh_post",
         "parameters": [
           {

@@ -113,18 +113,6 @@ def test_a_refused_refresh_marks_the_tile_until_a_result_replaces_it() -> None:
     assert (current["refresh_error"], current["refresh_failed_at"]) == (None, None)
 
 
-def test_a_refresh_can_leave_a_tile_without_the_result_it_had() -> None:
-    added = _add()
-
-    assert dashboard.set_refresh_error(
-        added["id"], "customer read personal data", keep_result=False
-    )
-
-    emptied = dashboard.get_tile(added["id"])
-    assert emptied["result_file"] is None
-    assert emptied["refresh_error"] == "customer read personal data"
-
-
 def test_a_tile_is_renamed_and_deleted_and_a_missing_one_says_so() -> None:
     added = _add()
     missing = new_id()

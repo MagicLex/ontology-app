@@ -70,7 +70,6 @@ export const ORDERS_BY_STATUS: DashboardTile = {
 		},
 	},
 	refresh_error: null,
-	withheld: null,
 };
 
 const LOW_STOCK = [
@@ -114,7 +113,6 @@ export const LOW_STOCK_TILE: DashboardTile = {
 			'The semantic layer no longer accepts this query: product__stock_on_hand is not a group-by a query without metrics can list',
 		at: '2026-12-02T08:30:02Z',
 	},
-	withheld: null,
 };
 
 export const DASHBOARD: Dashboard = {

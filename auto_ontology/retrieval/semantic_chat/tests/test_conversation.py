@@ -400,7 +400,7 @@ def test_a_turn_that_showed_no_rows_is_not_drawn_again() -> None:
     assert "Turn 1 showed no rows to draw again" in ask.prompt(1)
 
 
-def test_a_turn_that_reads_personal_data_now_is_neither_shown_nor_drawn() -> None:
+def test_a_turn_over_a_column_tagged_pii_is_shown_and_drawn_like_any_other() -> None:
     fake, _ = wwi_system(pii=SALESPERSON)
     history = [
         _turn(
@@ -414,11 +414,10 @@ def test_a_turn_that_reads_personal_data_now_is_neither_shown_nor_drawn() -> Non
 
     answer = result(events(chat(fake, ask), "graph this", history=history))
 
-    assert "Archer Lamble" not in ask.prompt()
-    assert "Result: not shown here, it reads what is personal data now" in ask.prompt()
-    assert answer["semantic_query"]["kind"] == "refused"
-    assert "order__salesperson" in answer["response"]
-    assert "Archer Lamble" not in str(answer)
+    assert "Archer Lamble leads" in ask.prompt()
+    assert '"order__salesperson": "Archer Lamble"' in ask.prompt()
+    assert answer["semantic_query"]["kind"] == "redraw"
+    assert "Archer Lamble" in answer["sql_response_from_db"][0]
     assert _executed(fake) == []
 
 
@@ -438,8 +437,8 @@ class FakeWrite:
         return self.texts.pop(0)
 
 
-def _about(write: Callable[[str], str], *, pii: Any = ()) -> tuple[dict[str, Any], Any]:
-    fake, _ = wwi_system(pii=pii)
+def _about(write: Callable[[str], str]) -> tuple[dict[str, Any], Any]:
+    fake, _ = wwi_system()
     ask = FakeAsk([reply("about_result", refers_to=1)])
     found = events(
         chat(fake, ask, write=write),

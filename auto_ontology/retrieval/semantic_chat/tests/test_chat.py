@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 
 from auto_ontology.hopsworks.semantic_project import Project, QueryRequest
-from auto_ontology.hopsworks.tests.semantic_fakes import FakeSemanticLayerError
 from auto_ontology.retrieval.semantic_chat.chat import MAX_ROWS, REPAIRS
 from auto_ontology.retrieval.semantic_chat.tests.support import (
     FakeAsk,
@@ -479,121 +478,18 @@ def test_three_repairs_at_most_then_the_question_is_refused_in_words() -> None:
     assert not [c for c in fake.calls if c[0] in ("sql", "execute")]
 
 
-# ---------------------------------------------------------------------------
-# A key tagged PII (plan D46, revised for keys): it joins and counts its own
-# table, and its values are never returned. The gateway accepts an entity as a
-# group-by and in an Entity() filter, and chat runs as the app's login, so chat
-# is where it is enforced.
-# ---------------------------------------------------------------------------
+def test_a_key_tagged_pii_is_grouped_by_like_any_other_entity() -> None:
+    """The customer's key is tagged PII: chat offers its entity and runs a
+    query grouped by it, as for an untagged key."""
+    fake, _ = wwi_system(pii=[("sales_customers", "customer_id")])
+    ask = FakeAsk([reply(metrics=["order_count"], group_by=["customer"])] * 2)
 
-CUSTOMER_KEY = [("sales_customers", "customer_id")]
+    answer = result(events(chat(fake, ask), "How many orders per customer id?"))
 
-
-def _shown(prompt: str) -> str:
-    """The group-by sets and listings of a prompt, without the line that
-    names what is not to be used."""
-    return "\n".join(
-        line for line in prompt.splitlines() if not line.startswith("Not to be used")
-    )
-
-
-def test_customers_by_state_still_answer_through_the_personal_key() -> None:
-    fake, _ = wwi_system(pii=CUSTOMER_KEY)
-    ask = FakeAsk(
-        [
-            reply(
-                metrics=["customer_count"],
-                group_by=["city__state_province__state_province_name"],
-                order_by=["-customer_count"],
-                limit=1,
-            )
-        ]
-    )
-
-    events(chat(fake, ask), "Which state has the most customers?")
-
-    assert "customer_count" in ask.prompt()
-    assert _executed(fake) == [
-        {
-            "metrics": ["customer_count"],
-            "group_by": ["city__state_province__state_province_name"],
-            "order_by": ["-customer_count"],
-            "limit": 1,
-        }
-    ]
-
-
-def test_orders_per_customer_are_never_grouped_by_the_customer() -> None:
-    fake, _ = wwi_system(pii=CUSTOMER_KEY)
-    ask = FakeAsk(
-        [
-            reply(metrics=["order_count"], group_by=["customer"]),
-            reply(metrics=["order_count"], where=["{{ Entity('customer') }} = 42"]),
-            reply(
-                metrics=["order_count"], order_by=["customer"], group_by=["customer"]
-            ),
-            reply("no_dimension", missing="the customer's key is personal data"),
-        ]
-    )
-
-    answer = result(events(chat(fake, ask), "How many orders per customer?"))
-
-    shown = _shown(ask.prompt(0))
-    assert "customer (entity)" not in shown
-    assert "customer__customer_category" in shown, "a join through the key stays"
-    assert "Not to be used, they read personal data: customer" in ask.prompt(0)
-    for attempt in (1, 2, 3):
-        assert "customer read personal data" in ask.prompt(attempt)
-    assert answer["semantic_query"]["kind"] == "no_dimension"
-    assert _executed(fake) == []
-
-
-def test_a_foreign_entity_that_points_at_the_personal_key_is_refused_too() -> None:
-    """The order lines reach the customer through the order: ``order__customer``
-    is the same key under a path, and its column on the orders is not tagged."""
-    fake, _ = wwi_system(pii=CUSTOMER_KEY)
-    ask = FakeAsk(
-        [
-            reply(metrics=["total_line_amount"], group_by=["order__customer"]),
-            reply(
-                metrics=["total_line_amount"],
-                group_by=["order__customer__customer_category"],
-            ),
-        ]
-    )
-
-    events(chat(fake, ask, search=REVENUE), "Revenue per customer category")
-
-    assert "order__customer (entity)" not in _shown(ask.prompt(0))
-    assert "order__customer read personal data" in ask.prompt(1)
-    assert _executed(fake) == [
-        {
-            "metrics": ["total_line_amount"],
-            "group_by": ["order__customer__customer_category"],
-        }
-    ]
-
-
-def test_without_the_artifact_every_entity_is_withheld() -> None:
-    fake, _ = wwi_system()
-
-    def refused(build_id: Any = None) -> Any:
-        raise FakeSemanticLayerError(403, "SEMANTIC_LAYER_FORBIDDEN")
-
-    fake.get_artifact = refused  # type: ignore[method-assign]
-    ask = FakeAsk(
-        [
-            reply(metrics=["order_count"], group_by=["order"]),
-            reply(metrics=["order_count"], group_by=["order__status"]),
-        ]
-    )
-
-    events(chat(fake, ask), "Orders per status")
-
-    assert "order read personal data" in ask.prompt(1)
-    assert _executed(fake) == [
-        {"metrics": ["order_count"], "group_by": ["order__status"]}
-    ]
+    assert "customer (entity)" in ask.prompt(0)
+    assert "personal data" not in ask.prompt(0)
+    assert answer["semantic_query"]["kind"] == "metric_query"
+    assert _executed(fake) == [{"metrics": ["order_count"], "group_by": ["customer"]}]
 
 
 def test_a_named_entity_is_given_as_its_group_by_and_stored_value() -> None:

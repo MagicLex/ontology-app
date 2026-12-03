@@ -108,14 +108,14 @@ def set_result(tile_id: str, result_file: str) -> bool:
     )
 
 
-def set_refresh_error(tile_id: str, reason: str, *, keep_result: bool = True) -> bool:
+def set_refresh_error(tile_id: str, reason: str) -> bool:
     """Record that a refresh, now, did not replace the tile's result because
     ``reason``; whether the tile is still there. The tile keeps the result it
-    had unless ``keep_result`` is false, which leaves it with none: the
-    caller then deletes the file."""
-    values: dict[str, Any] = {"refresh_error": reason, "refresh_failed_at": utcnow()}
-    if not keep_result:
-        values["result_file"] = None
+    had."""
     return bool(
-        _db.changed(_TABLE.update().where(_TABLE.c.id == tile_id).values(**values))
+        _db.changed(
+            _TABLE.update()
+            .where(_TABLE.c.id == tile_id)
+            .values(refresh_error=reason, refresh_failed_at=utcnow())
+        )
     )

@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A metric drafted for a question no metric answers (plan D43): offered in
-the chat turn once the layer accepts it as an unsaved file, refused for
-personal data or an ``UNSUPPORTED`` shape, stored for its asker, and
+the chat turn once the layer accepts it as an unsaved file, refused for an
+``UNSUPPORTED`` shape, stored for its asker, and
 confirmed: saved, compiled, served and answered in ``FOLLOW``, waiting for a
 promotion in ``PINNED``, withdrawn when ``INVALID``, one at a time."""
 
@@ -151,53 +151,22 @@ def test_a_draft_the_layer_accepts_is_offered_and_stored_pending_confirmation() 
     assert answer["sql_code"] == ""
 
 
-def test_a_draft_that_reads_a_pii_column_is_refused_and_never_validated() -> None:
+def test_a_draft_over_a_column_tagged_pii_is_offered_like_any_other() -> None:
     fake, _ = wwi_system(pii=[("sales_customers", "name")])
-    reading = dict(
-        semantic_model="sales_customers",
-        agg="count_distinct",
-        expr="name",
-        name="named_customers",
-    )
 
     answer = _offered(
         fake,
-        *[_drafting(**reading) for _ in range(REPAIRS + 1)],
+        _drafting(
+            semantic_model="sales_customers",
+            agg="count_distinct",
+            expr="name",
+            name="named_customers",
+        ),
         question="How many named customers are there?",
     )
 
-    assert "draft" not in answer
-    assert "sales_customers.name, which is tagged PII" in answer["response"]
-    assert not [c for c in fake.calls if c[0] == "validate"]
-
-
-def test_a_pii_key_may_be_counted_distinct_in_its_own_table() -> None:
-    """Plan D46 revised for keys. The served customer_count counts the key
-    already, so the draft is refused as that metric, not for personal data."""
-    fake, _ = wwi_system(pii=[("sales_customers", "customer_id")])
-    ask = FakeAsk(
-        [
-            _drafting(
-                name="customers_with_accounts",
-                semantic_model="sales_customers",
-                agg="count_distinct",
-                expr="customer_id",
-            ),
-            reply(metrics=["customer_count"]),
-        ]
-    )
-
-    answer = result(
-        events(
-            chat(fake, ask, draft_turn=_no_wait),
-            "How many customers have accounts?",
-            asker=ASKER,
-        )
-    )
-
-    assert "the listed metric customer_count computes this already" in ask.prompt(1)
-    assert "tagged PII" not in ask.prompt(1)
-    assert answer["semantic_query"]["request"]["metrics"] == ["customer_count"]
+    assert answer["draft"]["name"] == "named_customers"
+    assert [c for c in fake.calls if c[0] == "validate"]
 
 
 def test_a_draft_that_computes_a_listed_metric_is_refused_for_that_metric() -> None:
@@ -232,30 +201,6 @@ def test_a_draft_that_computes_a_listed_metric_is_refused_for_that_metric() -> N
     assert "the listed metric total_line_amount computes this already" in ask.prompt(1)
     assert "draft" not in answer
     assert answer["semantic_query"]["request"]["metrics"] == ["total_line_amount"]
-    assert not [c for c in fake.calls if c[0] == "validate"]
-
-
-def test_a_draft_that_filters_by_a_personal_key_is_refused() -> None:
-    fake, _ = wwi_system(pii=[("sales_customers", "customer_id")])
-    filtering = dict(
-        name="orders_of_one",
-        semantic_model="sales_orders",
-        agg="count",
-        expr="order_id",
-        filter="{{ Entity('customer') }} = 42",
-    )
-
-    answer = _offered(
-        fake,
-        *[_drafting(**filtering) for _ in range(REPAIRS + 1)],
-        question="How many orders did customer 42 place?",
-    )
-
-    assert "draft" not in answer
-    assert (
-        "it filters or times by customer, which reads personal data"
-        in (answer["response"])
-    )
     assert not [c for c in fake.calls if c[0] == "validate"]
 
 
@@ -386,37 +331,14 @@ def test_one_draft_at_a_time_a_second_is_told_to_ask_again() -> None:
     assert "another drafted metric is being checked or added" in answer["response"]
 
 
-def _refused_then(first: Any, *then: Any, pii: Any = (), question: str) -> Any:
+def _refused_then(first: Any, *then: Any, question: str) -> Any:
     """The answer when the app refuses ``first`` and the model replies
     ``then`` to the repairs; and what the model was asked."""
-    fake, _ = wwi_system(pii=pii)
+    fake, _ = wwi_system()
     ask = FakeAsk([first, *then])
     answer = result(events(chat(fake, ask, draft_turn=_no_wait), question, asker=ASKER))
     assert not [c for c in fake.calls if c[0] == "validate"]
     return answer, ask
-
-
-def test_a_draft_refused_for_personal_data_says_so_when_the_repair_gives_up() -> None:
-    """When the app refuses a draft over customer names and the repair then
-    answers from the ontology, the answer says why no metric was drafted."""
-    answer, _ = _refused_then(
-        _drafting(
-            name="named_customers",
-            semantic_model="sales_customers",
-            agg="count_distinct",
-            expr="name",
-        ),
-        reply("information", answer="Customer names cannot be counted here."),
-        pii=[("sales_customers", "name")],
-        question="How many distinct customer names are there?",
-    )
-
-    assert answer["semantic_query"]["kind"] == "refused"
-    assert answer["response"] == (
-        "No metric could be drafted for this question: it reads "
-        "sales_customers.name, which is tagged PII; only the distinct count of a "
-        "table's own key may read one."
-    )
 
 
 def test_a_draft_refused_for_its_aggregation_says_so_when_the_repair_gives_up() -> None:

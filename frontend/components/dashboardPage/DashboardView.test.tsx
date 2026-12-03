@@ -70,67 +70,26 @@ describe('DashboardView', () => {
 		expect(notice.textContent).toContain('left the result as it was');
 	});
 
-	it('shows no result for a tile whose query reads personal data now', async () => {
-		const withheld: DashboardTile = {
+	it('says a tile with no result kept has none when its refresh failed', async () => {
+		const failed: DashboardTile = {
 			...ORDERS_BY_STATUS,
 			result: null,
-			refresh_error: {
-				message:
-					'This query reads personal data, which a tile does not show: order__salesperson read personal data and are never grouped or filtered by. The result the tile had was removed',
-				at: '2026-12-02T09:00:00Z',
-			},
-		};
-		show({ ...DASHBOARD, tiles: [withheld] });
-
-		const emptied = await tile(withheld);
-		const notice = within(emptied).getByRole('status');
-		expect(notice.textContent).toContain('No result.');
-		expect(notice.textContent).toContain('The result the tile had was removed.');
-		expect(notice.textContent).not.toContain('left the result as it was');
-		expect(emptied.textContent).toContain('No result kept');
-		expect(within(emptied).queryByRole('img')).toBeNull();
-		expect(within(emptied).queryByRole('table')).toBeNull();
-		expect(within(emptied).getByRole('button', { name: 'Refresh' })).toBeTruthy();
-	});
-
-	it('shows no result while it cannot be checked, and says why', async () => {
-		const unchecked: DashboardTile = {
-			...ORDERS_BY_STATUS,
-			result: null,
-			withheld:
-				'The result could not be checked against what reads personal data: the semantic project serves no build',
-		};
-		show({ ...DASHBOARD, tiles: [unchecked] });
-
-		const hidden = await tile(unchecked);
-		const notice = within(hidden).getByRole('status');
-		expect(notice.textContent).toBe(
-			'Not shown. The result could not be checked against what reads personal data: the semantic project serves no build.',
-		);
-		expect(hidden.textContent).toContain('Result not shown');
-		expect(hidden.textContent).toContain('The result is shown again once it can be checked.');
-		expect(within(hidden).queryByRole('img')).toBeNull();
-		expect(within(hidden).queryByRole('tablist')).toBeNull();
-		expect(within(hidden).getByRole('button', { name: 'Refresh' })).toBeTruthy();
-	});
-
-	it('says a withheld result is kept when its refresh failed too', async () => {
-		const unchecked: DashboardTile = {
-			...ORDERS_BY_STATUS,
-			result: null,
-			withheld:
-				'The result could not be checked against what reads personal data: the semantic project serves no build',
 			refresh_error: {
 				message: 'The query could not be run: the semantic project serves no build',
 				at: '2026-12-02T09:00:00Z',
 			},
 		};
-		show({ ...DASHBOARD, tiles: [unchecked] });
+		show({ ...DASHBOARD, tiles: [failed] });
 
-		const [withheld, failed] = within(await tile(unchecked)).getAllByRole('status');
-		expect(withheld.textContent).toContain('Not shown.');
-		expect(failed.textContent).toContain('Not current.');
-		expect(failed.textContent).toContain('left the result as it was');
+		const emptied = await tile(failed);
+		const notice = within(emptied).getByRole('status');
+		expect(notice.textContent).toContain('No result.');
+		expect(notice.textContent).toContain('the semantic project serves no build.');
+		expect(notice.textContent).not.toContain('left the result as it was');
+		expect(emptied.textContent).toContain('No result kept');
+		expect(within(emptied).queryByRole('img')).toBeNull();
+		expect(within(emptied).queryByRole('table')).toBeNull();
+		expect(within(emptied).getByRole('button', { name: 'Refresh' })).toBeTruthy();
 	});
 
 	it('switches a charted tile between its chart and its table', async () => {

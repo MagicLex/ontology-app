@@ -1262,11 +1262,9 @@ class DashboardTile(ApiModel):
     ``kind`` is ``metric_query`` or ``listing`` and ``request`` the query a
     refresh runs again (``QueryRequest.record()``); ``charted`` says whether
     its rows are drawn as the answer's chart was. ``result`` is null when
-    none is kept, while it is withheld, in a listing asked for without
-    results, and in the answer to a rename. ``refresh_error`` is set while
-    the result is not current: the last refresh was refused by the served
-    build, or failed. ``withheld`` says why a result that is kept is not
-    given: it could not be checked against what reads personal data now.
+    none is kept, in a listing asked for without results, and in the answer
+    to a rename. ``refresh_error`` is set while the result is not current:
+    the last refresh was refused by the served build, or failed.
     """
 
     id: str
@@ -1279,7 +1277,6 @@ class DashboardTile(ApiModel):
     source: DashboardTileSource | None = None
     result: DashboardTileResult | None = None
     refresh_error: DashboardRefreshError | None = None
-    withheld: str | None = None
 
 
 class DashboardLimits(ApiModel):

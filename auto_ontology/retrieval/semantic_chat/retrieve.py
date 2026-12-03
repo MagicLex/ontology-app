@@ -232,7 +232,7 @@ class Retriever:
                 column["dimension"]
                 for table in context["tables"]
                 for column in table["columns"]
-                if column.get("dimension") and not column.get("pii")
+                if column.get("dimension")
             ),
         ]
         out.dimensions = list(dict.fromkeys(dimensions))

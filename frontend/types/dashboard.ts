@@ -36,8 +36,6 @@ export type DashboardTile = {
 	result?: DashboardTileResult | null;
 	/** Why the last refresh kept the result the tile had: the result is not current. */
 	refresh_error: { message: string; at: string } | null;
-	/** Why a kept result is not given: it could not be checked against what reads personal data now. */
-	withheld: string | null;
 };
 
 export type DashboardLimits = {

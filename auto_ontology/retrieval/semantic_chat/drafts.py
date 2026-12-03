@@ -4,8 +4,7 @@
 
 """A metric drafted for a question no metric answers (plan D43).
 
-In the chat turn, the draft is checked against the personal-data rule
-(plan D46, revised for keys) and validated as an unsaved file
+In the chat turn, the draft is checked and validated as an unsaved file
 ``models/drafted/<name>.yml`` over the stored ones; nothing is saved, since
 a saved file is compiled by the next background check (fact 9). A draft the
 layer accepts only with an ``UNSUPPORTED`` warning is refused, since its
@@ -51,7 +50,6 @@ from auto_ontology.hopsworks.semantic_project import (
 )
 from auto_ontology.retrieval.semantic_chat.plan import (
     DraftMetric,
-    Personal,
     same_as,
     template_names,
 )
@@ -180,25 +178,19 @@ def refusal(
     *,
     tables: Sequence[Mapping[str, Any]],
     metrics: set[str],
-    personal: Personal,
     computed: Mapping[tuple[str, str, str], str] | None = None,
     served: Sequence[GroupBy] | None = None,
 ) -> str | None:
     """Why ``draft`` cannot be offered, before the layer is asked: its
     shape, its name, what it reads, a filter by what the layer does not
     serve, or a served metric that computes it already. Worded for the
-    model's repair and for the asker alike: of personal data it names the
-    column, never a value. ``tables`` are the semantic models it may read
+    model's repair and for the asker alike. ``tables`` are the semantic
+    models it may read
     (:func:`~auto_ontology.dal.metrics.fetch_semantic_context`), ``metrics``
-    the served build's, ``personal`` the group-bys over personal data,
-    ``computed`` the served simple metrics by
+    the served build's, ``computed`` the served simple metrics by
     :func:`~auto_ontology.hopsworks.semantic_mirror.computation`, ``served``
     the group-bys the layer lists, by which a filter is told apart from one
     no query can express.
-
-    A column tagged PII is read only as the distinct count of its own
-    table's key, which reveals no value (plan D46 revised); never inside an
-    expression, a filter or a time path.
     """
     if draft.type not in TYPES:
         return f"a drafted metric is simple, ratio or derived, not {draft.type!r}"
@@ -206,10 +198,6 @@ def refusal(
         return f"{draft.name!r} is not a name the semantic layer accepts"
     if draft.name in metrics:
         return f"the semantic project has a metric named {draft.name} already"
-    named = [*template_names([draft.filter or ""]), draft.agg_time_dimension or ""]
-    for name in named:
-        if name and personal.covers(name):
-            return f"it filters or times by {name}, which reads personal data"
     if draft.type == "ratio":
         missing = [m for m in (draft.numerator, draft.denominator) if m not in metrics]
         if missing:
@@ -242,24 +230,8 @@ def refusal(
     if not draft.expr:
         return "a simple metric needs an expression"
     columns = table.get("columns") or []
-    read = _expression_columns(draft.expr, [c["name"] for c in columns])
-    if not read:
+    if not _expression_columns(draft.expr, [c["name"] for c in columns]):
         return f"{draft.expr!r} reads no column of {draft.semantic_model}"
-    tagged = {c["name"] for c in columns if c.get("pii")}
-    keys = set(table.get("pk") or ())
-    for column in read:
-        if column not in tagged:
-            continue
-        counted_key = (
-            draft.agg == "count_distinct"
-            and column in keys
-            and draft.expr.strip().strip('"') == column
-        )
-        if not counted_key:
-            return (
-                f"it reads {draft.semantic_model}.{column}, which is tagged PII; "
-                "only the distinct count of a table's own key may read one"
-            )
     unserved = [
         name
         for name in template_names([draft.filter or ""])

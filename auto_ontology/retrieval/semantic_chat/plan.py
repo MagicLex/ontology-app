@@ -175,7 +175,6 @@ descending. Set limit for a top or bottom few, otherwise null.
 period the question names; only with metrics whose set lists metric_time.
 - A value under "Values named in the question" is filtered on with its \
 group-by and that exact value.
-- Never use a name listed under "Not to be used".
 
 A drafted metric:
 - simple: semantic_model, agg (sum, count, count_distinct, min, max or \
@@ -188,7 +187,7 @@ optional filter in the template form.
 alike. A share of a subset is therefore a simple metric: average of CASE WHEN \
 <condition> THEN 1 ELSE 0 END.
 - name in snake_case and not a listed metric's; label and description say \
-what it measures. Never read a column marked pii.
+what it measures.
 
 Counts:
 - counts names what a question that asks how many counts: the Term of the \
@@ -334,39 +333,11 @@ class Anchor:
 
 
 @dataclass(frozen=True)
-class Personal:
-    """What chat never groups, filters, orders or limits by (plan D46,
-    revised for keys): a group-by over a column tagged PII and an entity
-    over a key tagged PII, each under any entity path, as ``customer`` or
-    ``order__customer``, primary or foreign. A dimension reached through
-    such an entity, as ``customer__customer_category``, only joins through
-    the key and is not covered."""
-
-    group_bys: frozenset[str] = frozenset()
-    entities: frozenset[str] = frozenset()
-
-    def covers(self, name: str) -> bool:
-        # The whole name too: a dimension may itself be called ``year``.
-        name = name.lower()
-        return any(self._covers(spelled) for spelled in {name, _base(name)})
-
-    def _covers(self, name: str) -> bool:
-        if name in self.group_bys or name.rpartition("__")[2] in self.entities:
-            return True
-        return "__".join(name.split("__")[-2:]) in self.group_bys
-
-    def __bool__(self) -> bool:
-        return bool(self.group_bys or self.entities)
-
-
-@dataclass(frozen=True)
 class Earlier:
     """An earlier turn of the conversation: its number in the plan's prompt,
     the question as asked, the answer's text, its kind and query, and the
     result it showed: the columns and every row of the chart or table
-    (``shown`` says which; ``None`` when it showed none). ``withheld`` says
-    why the rows are neither shown to a model nor drawn again: they read
-    what is personal data now."""
+    (``shown`` says which; ``None`` when it showed none)."""
 
     number: int
     question: str
@@ -378,7 +349,6 @@ class Earlier:
     rows: tuple[Mapping[str, Any], ...] = ()
     #: The title of the chart it showed.
     title: str | None = None
-    withheld: str | None = None
     #: For a turn that showed an earlier turn's result again, the question
     #: that result answers.
     answers: str | None = None
@@ -417,8 +387,6 @@ class Offer:
     tables: list[dict[str, Any]] = field(default_factory=list)
     terms: list[dict[str, Any]] = field(default_factory=list)
     saved: list[dict[str, Any]] = field(default_factory=list)
-    #: What is never used, and never shown (plan D46).
-    personal: Personal = field(default_factory=Personal)
     today: str = ""
     instructions: str = ""
     evidence: str = ""
@@ -468,12 +436,9 @@ def _group_by_text(group_by: GroupBy) -> str:
     return group_by.name
 
 
-def group_by_list(group_bys: Sequence[GroupBy], personal: Personal) -> str:
-    """``group_bys`` as a prompt lists a group-by set, without those that
-    read personal data."""
-    return ", ".join(
-        _group_by_text(g) for g in group_bys if not personal.covers(g.name)
-    )
+def group_by_list(group_bys: Sequence[GroupBy]) -> str:
+    """``group_bys`` as a prompt lists a group-by set."""
+    return ", ".join(_group_by_text(g) for g in group_bys)
 
 
 def _table_text(table: Mapping[str, Any]) -> str | None:
@@ -486,8 +451,6 @@ def _table_text(table: Mapping[str, Any]) -> str | None:
         notes = [str(column.get("data_type") or "?")]
         if column["name"] in keys:
             notes.append("key")
-        if column.get("pii"):
-            notes.append("pii")
         columns.append(f"{column['name']} ({', '.join(notes)})")
     head = f"- {model}" + (f" ({table['term']})" if table.get("term") else "")
     return f"{head}: {', '.join(columns)}"
@@ -535,9 +498,7 @@ def _turn_text(turn: Earlier) -> str:
         lines.append(f"Query ({turn.kind}): {request_text(turn.request)}")
     elif turn.kind:
         lines.append(f"Kind: {turn.kind}, no query")
-    if turn.withheld:
-        lines.append(f"Result: not shown here, {turn.withheld}")
-    elif turn.shown:
+    if turn.shown:
         rows = turn.rows[:CONTEXT_ROWS]
         lines.append(
             f"Result shown as {shown_as(turn.shown)}: {len(turn.rows)} rows, columns "
@@ -621,24 +582,15 @@ def messages(offer: Offer) -> list[BaseMessage]:
         key = tuple(g.name for g in offer.group_bys.get(metric.name, []))
         shown_sets.setdefault(sets[key], offer.group_bys.get(metric.name, []))
     for label, group_bys in shown_sets.items():
-        lines.append(f"{label}: {group_by_list(group_bys, offer.personal) or '(none)'}")
+        lines.append(f"{label}: {group_by_list(group_bys) or '(none)'}")
     lines += ["", "Group-bys for listings (no metric):"]
     for group_by in offer.listing[:_LISTING_LIMIT]:
-        if offer.personal.covers(group_by.name):
-            continue
         line = f"- {_group_by_text(group_by)}"
         if group_by.label:
             line += f": {group_by.label}."
         if group_by.description:
             line += f" {_clip(group_by.description)}"
         lines.append(line)
-    if offer.personal:
-        never = sorted(offer.personal.group_bys | offer.personal.entities)
-        lines += [
-            "",
-            "Not to be used, they read personal data: "
-            f"{', '.join(never)}, and these entities under any path",
-        ]
     head = "\n".join(lines).strip()
     if offer.documents:
         # Before the parts dropped first: the answer cites these by number.
@@ -749,22 +701,6 @@ def request_of(plan: SemanticPlan) -> QueryRequest:
     )
 
 
-def _base(name: str) -> str:
-    """``name`` without a trailing grain or date part. An entity path that
-    passes through a personal key's entity, as ``customer__country``, only
-    joins through it, which reveals no value (plan D46)."""
-    base, _, last = name.rpartition("__")
-    if base and (last in _GRAINS or last.startswith("extract_")):
-        return base
-    return name
-
-
-_GRAINS = frozenset(
-    "nanosecond microsecond millisecond second minute hour day week month "
-    "quarter year".split()
-)
-
-
 def template_names(where: Sequence[str]) -> list[str]:
     """The group-bys ``where`` texts name in the template form."""
     return [name for text in where for name in _TEMPLATE_NAME.findall(text)]
@@ -792,9 +728,7 @@ def same_as(name: str, group_bys: Sequence[GroupBy]) -> str | None:
 
 
 def named_by(
-    grouped: Sequence[str],
-    sets: Sequence[Sequence[GroupBy]],
-    personal: Personal,
+    grouped: Sequence[str], sets: Sequence[Sequence[GroupBy]]
 ) -> dict[str, list[str]]:
     """Each entity of ``grouped`` to the categorical dimensions of it that
     every group-by set of ``sets`` offers, as ``city__state_province`` to
@@ -816,33 +750,20 @@ def named_by(
             and g.name in common
             and g.name.startswith(prefix)
             and "__" not in g.name[len(prefix) :]
-            and not personal.covers(g.name)
         ]
         if dimensions and not set(dimensions) & set(grouped):
             found[group_by.name] = dimensions
     return found
 
 
-def personal_refusal(request: QueryRequest, personal: Personal) -> str | None:
-    """Why ``request`` is refused for what it groups, filters or orders by
-    that reads personal data, or ``None`` when it names none."""
-    names = [*request.names(), *template_names(request.where)]
-    used = sorted({name for name in names if personal.covers(name)})
-    if not used:
-        return None
-    return f"{', '.join(used)} read personal data and are never grouped or filtered by"
-
-
 def refused_names(
     request: QueryRequest,
     group_bys: Mapping[str, Sequence[GroupBy]],
     listing: Sequence[GroupBy],
-    personal: Personal,
 ) -> str | None:
     """Why ``request`` names something the served build does not offer it,
-    or personal data, or ``None``. ``group_bys`` are the group-bys of each
-    metric the gateway lists, ``listing`` what a query without metrics can
-    list."""
+    or ``None``. ``group_bys`` are the group-bys of each metric the gateway
+    lists, ``listing`` what a query without metrics can list."""
     for name, op, _ in (*request.filters, *request.having):
         if op.upper() not in OPERATORS:
             return f"{op!r} is not a filter operator"
@@ -851,9 +772,6 @@ def refused_names(
     unknown = [m for m in request.metrics if m not in group_bys]
     if unknown:
         return f"the semantic project has no metric {', '.join(unknown)}"
-    reads_personal = personal_refusal(request, personal)
-    if reads_personal is not None:
-        return reads_personal
     for name in [*request.names(), *template_names(request.where)]:
         if request.metrics:
             refusing = [

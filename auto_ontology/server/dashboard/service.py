@@ -27,18 +27,6 @@ model call: the chart is rebuilt from the new rows by the columns the
 answer's chart was drawn from. A refresh the semantic layer refuses or
 fails leaves the result as it was and records why, which marks the tile as
 not current until a refresh succeeds.
-
-One refusal takes the result away instead: a query that reads what is
-personal data now. The app shows nobody the values of a column once it is
-tagged ``PII``, and a kept result would go on showing them to every member
-who may chat.
-
-That check is also made, with no query, on every result this module hands
-out (:func:`_checked`), so a result of before a tag is removed the next
-time the dashboard is read, whoever reads it and whether or not anyone
-refreshes. When it cannot be made (no served build, or names the semantic
-layer does not list), no result is handed out unchecked: the tiles are
-listed without one and say why (``withheld``), and their files stay.
 """
 
 from __future__ import annotations
@@ -54,13 +42,10 @@ from typing import Any
 
 from auto_ontology.dal import dashboard as dal
 from auto_ontology.dal.types import new_id, utcnow
-from auto_ontology.hopsworks.semantic_project import QueryRequest
 from auto_ontology.infra import dashboard_files
 from auto_ontology.retrieval.semantic_chat import plan
 from auto_ontology.retrieval.semantic_chat.chat import (
     MAX_ROWS,
-    UNSURE_OF_PERSONAL,
-    PersonalDataRefused,
     QueryFailed,
     QueryRefused,
     SemanticChat,
@@ -132,17 +117,13 @@ def limits() -> dict[str, int]:
 
 def dashboard(caller: str, *, results: bool = True) -> dict[str, Any]:
     """The tiles, oldest first, as ``caller`` sees them, and the limits.
-    Each result is checked against personal data first (:func:`_checked`).
-    Without ``results`` no result file is read and nothing is checked."""
+    Without ``results`` no result file is read."""
     rows = dal.list_tiles()
     owned = _owned(rows, caller)
-    if results:
-        tiles = [
-            _view(row, owned, withheld=withheld) for row, withheld in _checked(rows)
-        ]
-    else:
-        tiles = [_view(row, owned, results=False) for row in rows]
-    return {"tiles": tiles, "limits": limits()}
+    return {
+        "tiles": [_view(row, owned, results=results) for row in rows],
+        "limits": limits(),
+    }
 
 
 def _owned(rows: Sequence[Mapping[str, Any]], caller: str) -> set[str]:
@@ -151,80 +132,8 @@ def _owned(rows: Sequence[Mapping[str, Any]], caller: str) -> set[str]:
     return conversation_dal.owned(ids, caller) if ids else set()
 
 
-def _checked(
-    rows: Sequence[Mapping[str, Any]],
-) -> list[tuple[Mapping[str, Any], str | None]]:
-    """Each tile of ``rows`` whose result may be handed out, as its row and
-    ``None``, or must not be for now, as its row and why.
-
-    The request of every tile that keeps a result is checked against what
-    reads personal data in the build served now, with no query and no model
-    call. One that reads personal data loses its result here, as on a
-    refresh, and is given as its row is afterwards; a tile removed meanwhile
-    is left out. When that cannot be told, for every tile or for one that
-    names an entity of a build whose definition cannot be read, the result
-    is withheld and its file stays.
-    """
-    if not any(row["result_file"] for row in rows):
-        return [(row, None) for row in rows]
-    try:
-        personal, unsure = chat().personal_now()
-    except QueryFailed as failed:
-        why = _not_checked(str(failed))
-        return [(row, why if row["result_file"] else None) for row in rows]
-    checked: list[tuple[Mapping[str, Any], str | None]] = []
-    for row in rows:
-        withheld = None
-        if row["result_file"]:
-            request = QueryRequest.from_record(row["query"])
-            refused = plan.personal_refusal(request, personal)
-            if refused is not None:
-                found = _withdraw(row["id"], refused)
-                if found is None:
-                    continue
-                row = found
-            elif plan.personal_refusal(request, unsure) is not None:
-                withheld = _not_checked(UNSURE_OF_PERSONAL)
-        checked.append((row, withheld))
-    return checked
-
-
-def _not_checked(why: str) -> str:
-    return f"The result could not be checked against what reads personal data: {why}"
-
-
-def _withdraw(tile_id: str, refused: str) -> dict[str, Any] | None:
-    """Take away the result of a tile whose query reads personal data now,
-    ``refused`` saying what it reads, and return its row as it is then;
-    ``None`` when the tile is gone."""
-    # The row first, so that nothing names the files while they go.
-    dal.set_refresh_error(
-        tile_id,
-        f"This query reads personal data, which a tile does not show: {refused}. "
-        "The result the tile had was removed",
-        keep_result=False,
-    )
-    dashboard_files.files().remove_tile(tile_id)
-    return dal.get_tile(tile_id)
-
-
-def _one(row: Mapping[str, Any], owned: Collection[str]) -> dict[str, Any]:
-    """The view of one tile with its result, checked as :func:`dashboard`
-    checks every tile's. Raises :class:`DashboardError` 404 when the tile
-    was removed meanwhile."""
-    checked = _checked([row])
-    if not checked:
-        raise DashboardError(404, "Tile not found")
-    [(row, withheld)] = checked
-    return _view(row, owned, withheld=withheld)
-
-
 def _view(
-    row: Mapping[str, Any],
-    owned: Collection[str],
-    *,
-    results: bool = True,
-    withheld: str | None = None,
+    row: Mapping[str, Any], owned: Collection[str], *, results: bool = True
 ) -> dict[str, Any]:
     conversation = row["conversation_id"]
     # A conversation is its owner's alone: nobody else is told which one.
@@ -251,9 +160,8 @@ def _view(
             if row["refresh_error"] is not None
             else None
         ),
-        "withheld": withheld,
     }
-    if results and withheld is None:
+    if results:
         view["result"] = _read(row)
     return view
 
@@ -380,12 +288,6 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
     try:
         with _slot(REFRESH_WAIT_SECONDS):
             ran = chat().rerun(semantic["request"], semantic["kind"])
-    except PersonalDataRefused as refused:
-        raise DashboardError(
-            409,
-            f"The answer's query reads personal data, which a tile does not show: "
-            f"{refused}",
-        ) from refused
     except QueryRefused as refused:
         raise DashboardError(
             409, f"The semantic layer no longer accepts the answer's query: {refused}"
@@ -503,10 +405,8 @@ def _lock_of(tile_id: str) -> threading.Lock:
 def refresh_tile(tile_id: str, caller: str) -> dict[str, Any]:
     """Run the tile's query again and return the tile. Its result is
     replaced when the query ran; otherwise the tile keeps the result it had
-    and its ``refresh_error`` says why, except that a query which reads
-    personal data now leaves the tile with no result. A refresh that waited
-    for another one of the same tile returns what that one left. The result
-    returned is checked as :func:`dashboard` checks every tile's.
+    and its ``refresh_error`` says why. A refresh that waited for another
+    one of the same tile returns what that one left.
 
     Raises :class:`DashboardError`: 404 for no such tile, also when it was
     removed meanwhile, and 429 when the dashboard's other queries, or
@@ -526,9 +426,7 @@ def refresh_tile(tile_id: str, caller: str) -> dict[str, Any]:
                 row = _refresh(row)
     finally:
         lock.release()
-    # A failed refresh, or the one this waited for, may leave the result it
-    # had, which no check of this refresh saw.
-    return _one(row, _owned([row], caller))
+    return _view(row, _owned([row], caller))
 
 
 def _refresh(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -536,8 +434,6 @@ def _refresh(row: Mapping[str, Any]) -> dict[str, Any]:
     files = dashboard_files.files()
     try:
         result = _result(chat().rerun(row["query"], row["kind"]), row["chart"])
-    except PersonalDataRefused as refused:
-        _withdraw(tile_id, str(refused))
     except QueryRefused as refused:
         dal.set_refresh_error(
             tile_id, f"The semantic layer no longer accepts this query: {refused}"
@@ -561,9 +457,8 @@ def _refresh(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def rename_tile(tile_id: str, title: str, caller: str) -> dict[str, Any]:
-    """Set the tile's title and return the tile without its result, which
-    a rename does not check. Raises :class:`DashboardError` 404 for no such
-    tile."""
+    """Set the tile's title and return the tile without its result. Raises
+    :class:`DashboardError` 404 for no such tile."""
     row = dal.rename_tile(tile_id, title)
     if row is None:
         raise DashboardError(404, "Tile not found")

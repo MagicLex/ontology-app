@@ -365,8 +365,8 @@ def fetch_semantic_context(
     ``tables`` are those reached that are feature groups, by name and id:
     ``id``, ``name``, ``semantic_model``, ``pk``, ``description``, ``term``
     (the lowest-id Term it represents) and ``columns`` by position: ``id``,
-    ``name``, ``data_type``, ``description``, ``dimension`` (the group-by
-    over it in the served build) and ``pii``. ``metrics`` are the names of
+    ``name``, ``data_type``, ``description`` and ``dimension`` (the group-by
+    over it in the served build). ``metrics`` are the names of
     the mirrored metrics among ``metric_ids`` and of those that read a table
     reached, sorted. ``attribute_dimensions`` maps each attribute to the
     group-by over its column, when there is one. ``terms`` are the Terms of
@@ -447,7 +447,6 @@ def fetch_semantic_context(
         f"  c.ordinal_position AS ordinal_position, c.{_DIMENSION} AS {_DIMENSION}",
         kept,
     )
-    personal = set(fetch_pii_column_ids([row["id"] for row in columns]))
     by_table: dict[str, list[dict[str, Any]]] = {}
     for column in columns:
         by_table.setdefault(column["table_id"], []).append(
@@ -457,7 +456,6 @@ def fetch_semantic_context(
                 "data_type": column["data_type"],
                 "description": column["description"],
                 _DIMENSION: column[_DIMENSION],
-                "pii": column["id"] in personal,
                 "_order": (
                     column["ordinal_position"] is None,
                     column["ordinal_position"] or 0,
@@ -525,37 +523,6 @@ def fetch_column_dimensions(
         key = (row["schema_name"] or None, row["table_name"], row["column_name"])
         found.setdefault(key, row[_DIMENSION])
     return found
-
-
-def fetch_personal_group_bys() -> set[str]:
-    """The group-bys of the served build over a column tagged ``PII``: a
-    key's entity, or a dimension a person defined in Hopsworks. Chat never
-    groups or filters by one (plan D46)."""
-    personal = fetch_pii_column_ids()
-    rows = cypher.read_rows(
-        "UNWIND $rows AS column_id\n"
-        "MATCH (c:Column) WHERE c.id = column_id\n"
-        f"WITH c WHERE c.{_DIMENSION} IS NOT NULL\n"
-        f"RETURN c.{_DIMENSION} AS {_DIMENSION}",
-        sorted(personal),
-    )
-    return {row[_DIMENSION] for row in rows}
-
-
-def fetch_pii_feature_columns() -> set[tuple[int, str]]:
-    """``(feature group id, lower-cased column name)`` of every column tagged
-    ``PII`` in a table that is a feature group: what the semantic layer's
-    definitions name a key or a dimension by (plan D46)."""
-    personal = fetch_pii_column_ids()
-    rows = cypher.read_rows(
-        "UNWIND $rows AS column_id\n"
-        "MATCH (c:Column) WHERE c.id = column_id\n"
-        "MATCH (t:Table) WHERE t.id = c.table_id\n"
-        "WITH t, c WHERE t.feature_group_id IS NOT NULL\n"
-        "RETURN t.feature_group_id AS feature_group_id, c.name AS name",
-        sorted(personal),
-    )
-    return {(int(row["feature_group_id"]), str(row["name"]).lower()) for row in rows}
 
 
 _METRIC_ROW = (

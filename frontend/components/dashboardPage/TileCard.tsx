@@ -98,8 +98,7 @@ export const TileCard = ({
 	onRemove,
 }: TileCardProps) => {
 	const result = tile.result ?? null;
-	// A withheld result is kept, only not shown until it can be checked.
-	const kept = result != null || tile.withheld != null;
+	const kept = result != null;
 	const chartRaw = useMemo(
 		() => (result?.chart != null ? JSON.stringify(result.chart) : null),
 		[result],
@@ -177,8 +176,6 @@ export const TileCard = ({
 								{result.build != null && <span>· build {result.build}</span>}
 								<span>· {rowsText(result)}</span>
 							</>
-						) : tile.withheld != null ? (
-							'Result not shown'
 						) : (
 							'No result kept'
 						)}
@@ -246,12 +243,6 @@ export const TileCard = ({
 				</div>
 			</header>
 
-			{tile.withheld != null && (
-				<Notice>
-					<span className="font-medium">Not shown.</span> {sentence(tile.withheld)}
-				</Notice>
-			)}
-
 			{tile.refresh_error && (
 				<Notice>
 					<span className="font-medium">{kept ? 'Not current.' : 'No result.'}</span>{' '}
@@ -273,11 +264,9 @@ export const TileCard = ({
 				{result == null ? (
 					<div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
 						<p>
-							{tile.withheld != null
-								? 'The result is shown again once it can be checked.'
-								: tile.refresh_error != null
-									? 'This tile shows nothing until a refresh of its query succeeds.'
-									: 'No result is kept for this tile. Refresh it to run its query.'}
+							{tile.refresh_error != null
+								? 'This tile shows nothing until a refresh of its query succeeds.'
+								: 'No result is kept for this tile. Refresh it to run its query.'}
 						</p>
 						<Button
 							theme={ButtonTheme.Secondary}

@@ -8,9 +8,7 @@ about it (``about_result``).
 
 A turn's rows are those of the chart or table the member was shown
 (:mod:`auto_ontology.server.chat.conversation_dal`), never a query run
-again. A turn whose query or columns read what is personal data in the
-build served now is kept without its rows or its answer: nothing here
-draws, explains or shows a model what such a turn showed.
+again.
 """
 
 from __future__ import annotations
@@ -63,14 +61,11 @@ _SCALE = {
 }
 
 
-def turns(
-    history: Sequence[Mapping[str, Any]], personal: plan.Personal
-) -> list[plan.Earlier]:
+def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
     """The earlier turns of ``history``, oldest first, as the router hands
     them to the chat (``question``, ``response``, ``semantic_query`` with its
     ``kind`` and ``request``, ``message_id`` and ``shown``), each numbered
-    from 1. A turn whose query or shown columns ``personal`` covers keeps
-    neither its rows nor its answer, and says why."""
+    from 1."""
     found = []
     for number, turn in enumerate(history, start=1):
         semantic = turn.get("semantic_query") or {}
@@ -83,25 +78,17 @@ def turns(
         source = (
             semantic.get("refers_to") if semantic.get("kind") == plan.REDRAW else None
         )
-        names = set(personal_names(request, personal) if request is not None else ())
-        names |= {column for column in columns if personal.covers(column)}
-        withheld = (
-            f"it reads what is personal data now: {', '.join(sorted(names))}"
-            if names
-            else None
-        )
         found.append(
             plan.Earlier(
                 number=number,
                 question=str(turn.get("question") or ""),
-                answer="" if withheld else str(turn.get("response") or ""),
+                answer=str(turn.get("response") or ""),
                 kind=semantic.get("kind"),
                 request=request,
                 shown=shown.get("shown"),
                 columns=columns,
-                rows=() if withheld else tuple(shown.get("rows") or ()),
+                rows=tuple(shown.get("rows") or ()),
                 title=shown.get("title"),
-                withheld=withheld,
                 message_id=turn.get("message_id"),
                 answers=str(source["question"])
                 if isinstance(source, Mapping)
@@ -109,21 +96,6 @@ def turns(
             )
         )
     return found
-
-
-def personal_names(request: QueryRequest, personal: plan.Personal) -> list[str]:
-    """The names ``request`` groups, filters or orders by that read what is
-    personal data."""
-    names = [*request.names(), *plan.template_names(request.where)]
-    return sorted({name for name in names if personal.covers(name)})
-
-
-def refused(turn: plan.Earlier) -> str:
-    """The answer to a reply about ``turn`` when it is withheld."""
-    return (
-        f'The result of "{turn.subject}" is not shown or explained again: '
-        f"{turn.withheld}."
-    )
 
 
 def drawn(turn: plan.Earlier, shown: str) -> str:

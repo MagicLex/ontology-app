@@ -5,9 +5,9 @@
 """The names the served build offers, as the gateway gives them, cached per
 build: its metrics, each metric's group-bys (one metric per call: a call
 with several answers only what they all share), what a query without
-metrics can list, and from the build's artifact the columns each entity and
-dimension is over. A build is immutable, so an entry is never stale; the cache keeps the
-last few builds."""
+metrics can list, and from the build's artifact what each simple metric
+computes. A build is immutable, so an entry is never stale; the cache keeps
+the last few builds."""
 
 from __future__ import annotations
 
@@ -15,11 +15,7 @@ import threading
 from collections import OrderedDict
 from typing import Any
 
-from auto_ontology.hopsworks.semantic_mirror import (
-    computed_metrics,
-    dimension_columns,
-    entity_columns,
-)
+from auto_ontology.hopsworks.semantic_mirror import computed_metrics
 from auto_ontology.hopsworks.semantic_project import GatewayMetric, GroupBy, Project
 
 #: Builds whose names are kept.
@@ -64,29 +60,6 @@ class ServedNames:
             cached.group_bys[metric] = project.group_bys(metric)
         return cached.group_bys[metric]
 
-    def entities(self, project: Project, build: int) -> dict[str, set[tuple[int, str]]]:
-        """Each entity of ``build`` to the ``(feature group id, lower-cased
-        column)`` it is over (:func:`~auto_ontology.hopsworks.semantic_mirror.entity_columns`).
-        Raises what the client raises for the build's artifact."""
-        cached = self._build(build)
-        if cached.entities is None:
-            cached.entities = entity_columns(self._artifact(project, build, cached))
-        return cached.entities
-
-    def dimensions(
-        self, project: Project, build: int
-    ) -> dict[str, set[tuple[int, str]]]:
-        """Each dimension of ``build``, by entity and name, to the ``(feature
-        group id, column)`` it reads
-        (:func:`~auto_ontology.hopsworks.semantic_mirror.dimension_columns`).
-        Raises what the client raises for the build's artifact."""
-        cached = self._build(build)
-        if cached.dimensions is None:
-            cached.dimensions = dimension_columns(
-                self._artifact(project, build, cached)
-            )
-        return cached.dimensions
-
     def computed(self, project: Project, build: int) -> dict[tuple[str, str, str], str]:
         """Each simple metric of ``build`` without a filter, by what it
         computes (:func:`~auto_ontology.hopsworks.semantic_mirror.computed_metrics`).
@@ -108,6 +81,4 @@ class _Build:
         self.metrics: list[GatewayMetric] | None = None
         self.group_bys: dict[str | None, list[GroupBy]] = {}
         self.artifact: dict[str, Any] | None = None
-        self.entities: dict[str, set[tuple[int, str]]] | None = None
-        self.dimensions: dict[str, set[tuple[int, str]]] | None = None
         self.computed: dict[tuple[str, str, str], str] | None = None

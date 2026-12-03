@@ -87,19 +87,8 @@ def get_dashboard(request: Request, results: bool = True) -> dict[str, Any]:
     null when none is kept. ``refresh_error`` is set when the last refresh
     was refused or failed: the result is then not current.
 
-    Before a result is given, the tile's request is checked against what
-    reads personal data in the build the semantic project serves now, with
-    no query and no model call. A tile whose query reads a column tagged
-    ``PII`` since it last ran loses its result, as a refresh refused for
-    personal data does: ``result`` is null and ``refresh_error`` says so.
-    When the check cannot be made (no served build, a semantic layer that
-    does not answer, or, for a query that names an entity, a build whose
-    definition cannot be read), no result is given: ``withheld`` says why,
-    and the result is kept for when it can be checked.
-
-    With ``results=false`` every ``result`` is null, no result file is read
-    and nothing is checked: what the chat asks to know which answers are
-    tiles.
+    With ``results=false`` every ``result`` is null and no result file is
+    read: what the chat asks to know which answers are tiles.
     """
     return {"data": service.dashboard(_caller(request), results=results)}
 
@@ -175,21 +164,16 @@ def refresh_tile(tile_id: UUID, request: Request) -> dict[str, Any]:
     """Run a tile's query again and return the tile.
 
     The request the tile keeps is checked against the build the semantic
-    project serves now (its metrics and group-bys, and what reads personal
-    data), planned and run by the semantic layer as the app's Hopsworks
-    login. No model is asked: the chart is drawn again from the new rows, by
+    project serves now (its metrics and group-bys), planned and run by the
+    semantic layer as the app's Hopsworks login. No model is asked: the chart is drawn again from the new rows, by
     the columns the answer's chart was drawn from.
 
     When the query ran, ``result`` is the new one and ``refresh_error`` is
     null. When the served build no longer accepts the query, or the semantic
     layer failed it, the answer is still 200: the tile keeps the result it
-    had and ``refresh_error`` says why. A query that reads what is personal
-    data now, a column tagged ``PII`` since the tile was saved, is refused
-    too, and the result the tile had is removed: ``result`` is null. The
-    result returned is checked as ``GET /api/dashboard`` checks it, and
-    ``withheld`` when that check cannot be made. At most two of the
-    dashboard's queries run at once; a refresh that waited 20 s for its turn
-    answers 429.
+    had and ``refresh_error`` says why. At most two of the dashboard's
+    queries run at once; a refresh that waited 20 s for its turn answers
+    429.
     """
     try:
         tile = service.refresh_tile(str(tile_id), _caller(request))
