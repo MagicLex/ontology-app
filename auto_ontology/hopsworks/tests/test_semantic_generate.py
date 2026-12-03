@@ -610,6 +610,20 @@ def test_the_schema_is_read_from_the_graph() -> None:
     assert g.generate(read, ask=wwi_model()).render() == expected.render()
 
 
+def test_a_tagged_columns_stale_samples_never_reach_the_proposal() -> None:
+    from auto_ontology.dal.tests.builders import Ontology
+    from auto_ontology.hopsworks.tests.fakes import STORE
+
+    build_graph(Ontology(), wwi_schema(), STORE, pii=[("sales_orders", "status")])
+
+    orders = {t.name: t for t in g.read_schema(STORE).tables}["sales_orders"]
+    prompt = g.table_prompt(orders, orders.columns, [])[1].content
+
+    assert orders.column("status") == C("status", "string", "Status")
+    assert "- status (string) Status" in prompt
+    assert "Delivered" not in prompt
+
+
 def test_a_documents_description_of_a_column_or_table_is_the_layers() -> None:
     from auto_ontology.dal import documents
     from auto_ontology.dal.tests.builders import Ontology

@@ -1527,14 +1527,19 @@ def read_schema(
     """The :class:`Schema` of the feature groups the bound graph files under
     ``database_name``, the system's feature store, with each feature group's
     event time from ``event_times`` (by name), which the graph does not
-    hold."""
+    hold. A column tagged PII has no samples, even when clearing its stored
+    ones failed."""
     from auto_ontology.dal.attributes import fetch_semantic_fk_join_groups
     from auto_ontology.dal.metrics import fetch_semantic_tables
+    from auto_ontology.dal.pii import pii_tagged_column_ids
     from auto_ontology.utils.sample_values import stringify_sample_values
 
     event_times = event_times or {}
     rows = fetch_semantic_tables(database_name)
     groups = {row["id"]: str(row["feature_group"]) for row in rows}
+    personal = pii_tagged_column_ids(
+        [column["id"] for row in rows for column in row["columns"]]
+    )
     tables = []
     for row in rows:
         group = groups[row["id"]]
@@ -1555,7 +1560,9 @@ def read_schema(
                             column.get("attribute_certified", False),
                         ),
                         source_column=column["source_column"],
-                        samples=tuple(
+                        samples=()
+                        if column["id"] in personal
+                        else tuple(
                             stringify_sample_values(
                                 column["sample_values"], max_len=_SAMPLE_CHARS
                             )
