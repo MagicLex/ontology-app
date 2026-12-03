@@ -17,6 +17,8 @@ import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 
 // Pixels: a header column naming each lane, a column per step.
 // Four steps fit beside an open card in a 1600-pixel window.
+// The lane header's w-[128px] class repeats LANE_HEADER_W: Tailwind reads
+// only whole class names in the source.
 export const LANE_HEADER_W = 128;
 export const COL_W = 236;
 export const STEP_W = 204;
@@ -133,10 +135,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 								index > 0 ? 'border-t' : ''
 							} ${index % 2 === 1 ? 'bg-muted/50' : ''}`}
 						>
-							<div
-								style={{ width: LANE_HEADER_W }}
-								className="flex h-full items-center border-r border-border px-3"
-							>
+							<div className="flex h-full w-[128px] items-center border-r border-border px-3">
 								{lane.actor ? (
 									<button
 										type="button"

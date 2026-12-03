@@ -7,7 +7,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReviewState } from '@/enums/documents';
 import { item } from '@/test/documents';
 import type { DocumentProcess, DocumentProcessActor, DocumentProcessStep } from '@/types/documents';
-import { COL_W, LANE_H, processGroups, processLayout, ProcessesView } from './ProcessesView';
+import {
+	COL_W,
+	LANE_H,
+	LANE_HEADER_W,
+	processGroups,
+	processLayout,
+	ProcessesView,
+} from './ProcessesView';
 
 const actor = (kind: 'PERFORMS' | 'USES', id: string, name: string): DocumentProcessActor => ({
 	id,
@@ -202,6 +209,22 @@ describe('the Processes view', () => {
 		expect(lists[0].textContent).toContain('Cancelled');
 		expect(lists[1].textContent).toContain('third working day');
 		expect(screen.getAllByRole('region', { name: /^Process / })).toHaveLength(3);
+	});
+
+	it("draws each lane's header as wide as the layout's header column, by its class", () => {
+		render(
+			<ProcessesView
+				processes={[taking]}
+				rules={[]}
+				graph={null}
+				resolve={(found) => found}
+				canDecide={false}
+				onDecided={vi.fn()}
+			/>,
+		);
+		const header = screen.getByText('No role').parentElement as HTMLElement;
+		expect(header.getAttribute('style')).toBeNull();
+		expect(header.classList).toContain(`w-[${LANE_HEADER_W}px]`);
 	});
 
 	it('is not offered without processes', () => {
