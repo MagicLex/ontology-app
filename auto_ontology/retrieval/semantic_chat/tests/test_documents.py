@@ -475,6 +475,27 @@ def test_a_question_the_documents_answer_gets_numbered_citations(system) -> None
     assert recorded.passages[0].link == source["link"]
 
 
+def test_the_values_the_data_holds_are_a_listing_though_a_document_lists_them(
+    system,
+) -> None:
+    """The order desk's documents list the order statuses, and the data holds
+    them: the plan is told that a question for them is a listing, since the
+    data is the system of record and the documents describe it."""
+    fake, world = system
+    ask = DocumentAsk([plan_reply("listing", group_by=["order__status"])])
+
+    found = events(
+        chat(fake, ask, documents=retriever(world)),
+        "Which statuses do the sales orders have?",
+    )
+
+    assert "Nor is a question for the values a group-by for listings holds" in (
+        ask.system()
+    )
+    assert "the data is the system of record" in ask.system()
+    assert result(found)["semantic_query"]["kind"] == "listing"
+
+
 def test_a_citation_that_does_not_check_out_is_repaired(system) -> None:
     fake, world = system
     question = "What is a backorder?"

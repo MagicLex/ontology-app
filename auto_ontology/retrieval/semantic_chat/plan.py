@@ -225,7 +225,11 @@ answer is that one statement, with nothing on what else they state. A \
 question about what a term means is a document question when a \
 passage states it. A question that also asks for a number, a total or rows \
 of the data is never a document question: it is a metric_query or a \
-listing with with_documents true.
+listing with with_documents true. Nor is a question for the values a \
+group-by for listings holds (which statuses the orders have, which \
+categories there are), even when a passage lists them: the data is the \
+system of record and the documents describe it, so it is a listing, with \
+with_documents true when the passages state them too.
 - with_documents: true for a metric_query or a listing whose answer should \
 also say what the documents state about the question (a definition, a \
 rule, a step of a process it asks about); the answer is then written once \
