@@ -21,6 +21,7 @@ several ways ("IBM", "I.B.M." and "International Business Machines").
 Nothing here reads a store or calls a model or an embedder on its own, save
 :func:`~auto_ontology.entities.personal.personal_columns`, which reads the
 columns' tags from the graph bound to its caller: the job
-(:mod:`auto_ontology.jobs.resolve`) and the chat
+(:mod:`auto_ontology.jobs.resolve`), the review routes
+(:mod:`auto_ontology.server.entities.service`) and the chat
 (:mod:`auto_ontology.server.chat.entity_phase`) hand the rest in.
 """

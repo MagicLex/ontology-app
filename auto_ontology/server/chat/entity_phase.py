@@ -11,13 +11,8 @@ alias feature groups' handles from one question to the next, and is killed
 on a cancel, so a slow lookup holds no thread of the app.
 
 The entity types are the Terms with certified entity columns; each question
-reads them from the store. Rows of personal data are not looked at unless the
-asking member may read them, which the app decides
-(:func:`~auto_ontology.server.authz.may_read_values`) and passes in. A row is
-personal data when its column is tagged ``PII`` now, read from the store with
-the types (:mod:`auto_ontology.entities.personal`), when the row says so, and
-when the generation the worker reads links its column to no Term of the
-types, as for a row resolved from a column linked after that generation.
+reads them from the store. A spelling of a column tagged ``PII`` is looked up
+like any other.
 
 Each entity found (:func:`~auto_ontology.entities.mentions.find_mentions`)
 gives the agent one value anchor per spelling, of the database the question
@@ -36,14 +31,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from auto_ontology.entities.aliases import AliasLookup, EntityType, readable
+from auto_ontology.entities.aliases import AliasLookup, EntityType
 from auto_ontology.entities.lookup import EntityAlias
 from auto_ontology.entities.mentions import EmbedMany, find_mentions
-from auto_ontology.entities.personal import (
-    CurrentPersonalData,
-    PersonalColumns,
-    personal_columns,
-)
 from auto_ontology.server.models import SourceEntityResolution, SourceEntitySpelling
 from auto_ontology.store.context import GraphContextError
 
@@ -88,18 +78,14 @@ class EntityPhase:
     """``open_store`` opens the alias feature groups on the first question
     that needs them, and is asked again after it failed. ``certified`` lists
     the certified entity columns as
-    :func:`~auto_ontology.dal.entity_columns.list_certified` does, and
-    ``personal`` reads which columns of some Terms are tagged ``PII`` now."""
+    :func:`~auto_ontology.dal.entity_columns.list_certified` does."""
 
     open_store: Callable[[], AliasLookup]
     certified: Callable[[], Sequence[dict[str, Any]]]
     embed: EmbedMany | None = None
-    personal: Callable[[Sequence[str]], PersonalColumns] = personal_columns
     _store: AliasLookup | None = field(default=None, init=False, repr=False)
 
-    def run(
-        self, question: str, *, read_personal: bool, database: str | None
-    ) -> Outcome:
+    def run(self, question: str, *, database: str | None) -> Outcome:
         """Resolve the entities ``question`` names. ``database`` is the one it
         is asked of, ``None`` when that is not known. Raises only
         :class:`~auto_ontology.store.context.GraphContextError`, when no graph
@@ -110,7 +96,6 @@ class EntityPhase:
                 {EntityType(link["term_id"], link["term_name"]) for link in links},
                 key=lambda kind: (kind.name, kind.term_id),
             )
-            personal = self.personal([kind.term_id for kind in types])
         except GraphContextError:
             raise
         except Exception as error:
@@ -123,15 +108,7 @@ class EntityPhase:
         try:
             if self._store is None:
                 self._store = self.open_store()
-            found = find_mentions(
-                question,
-                types,
-                readable(
-                    CurrentPersonalData(self._store, personal),
-                    personal=read_personal,
-                ),
-                embed=self.embed,
-            )
+            found = find_mentions(question, types, self._store, embed=self.embed)
         except Exception as error:
             logger.warning("Could not look the question's names up", exc_info=True)
             return Outcome(

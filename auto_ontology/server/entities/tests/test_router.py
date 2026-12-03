@@ -81,8 +81,8 @@ def customer(catalog: seeded.Catalog) -> EntityType:
 def aliases(
     catalog: seeded.Catalog, customer: EntityType, monkeypatch: pytest.MonkeyPatch
 ) -> MemoryAliasStore:
-    """The Customer's spellings in the columns the model proposed for it:
-    a spelling of a column linked to no Term is withheld from everyone."""
+    """The Customer's spellings in the columns the model proposed for it,
+    one of them in a column of personal data."""
     from auto_ontology.dal import entity_columns as ec
 
     for column in ("accounts.name", "accounts.contact_name", "customers.company"):
@@ -354,7 +354,7 @@ def test_a_reader_sees_entities_and_counts_never_a_value(
         assert value not in text
 
 
-def test_personal_spellings_are_withheld_from_a_member_who_may_not_read_them(
+def test_a_member_sees_a_spelling_of_personal_data_like_any_other(
     client: TestClient, catalog: seeded.Catalog, aliases: MemoryAliasStore
 ) -> None:
     term = catalog.terms["Customer"]
@@ -372,10 +372,11 @@ def test_personal_spellings_are_withheld_from_a_member_who_may_not_read_them(
         ("International Business Machines Corp.", "normalised", "test"),
         ("IBM", "normalised", "test"),
     ]
-    # Personal data is withheld from every member: its name may be one of them.
-    assert (jo["name"], jo["spelling_count"], jo["withheld"]) == (None, 2, 1)
-    assert [s["raw_value"] for s in jo["spellings"]] == ["J. Smith"]
-    assert "Jo Smith" not in json.dumps(page)
+    assert (jo["name"], jo["spelling_count"], jo["withheld"]) == ("Jo Smith", 2, 0)
+    assert {(s["raw_value"], s["pii"]) for s in jo["spellings"]} == {
+        ("Jo Smith", True),
+        ("J. Smith", False),
+    }
 
 
 def test_merge_and_split_are_a_persons_and_survive_a_resolve_run(
@@ -456,11 +457,8 @@ def test_merge_and_split_are_a_persons_and_survive_a_resolve_run(
     assert names["IBM"] == "IBM Group"
 
 
-def test_a_spelling_a_member_may_not_read_cannot_be_split_by_guessing_it(
-    client: TestClient,
-    catalog: seeded.Catalog,
-    customer: EntityType,
-    aliases: MemoryAliasStore,
+def test_a_spelling_of_personal_data_is_split_like_any_other(
+    client: TestClient, catalog: seeded.Catalog, aliases: MemoryAliasStore
 ) -> None:
     term = catalog.terms["Customer"]
 
@@ -476,11 +474,12 @@ def test_a_spelling_a_member_may_not_read_cannot_be_split_by_guessing_it(
         },
     )
 
-    assert response.status_code == 404
-    assert {row.canonical_id for row in aliases.by_canonical(customer, ["e-jo"])} == {
-        "e-jo"
-    }
-    assert all(row.method != "person" for row in aliases.read(customer))
+    assert response.status_code == 200, response.text
+    moved = response.json()["data"]
+    assert moved["id"] != "e-jo"
+    assert [(s["raw_value"], s["pii"]) for s in moved["spellings"]] == [
+        ("Jo Smith", True)
+    ]
 
 
 def test_entities_answer_503_when_the_aliases_cannot_be_opened(
@@ -511,7 +510,7 @@ def _tag_pii(column_id: str) -> None:
     attach_tag(tag_id=tag["id"], kind=TARGET_COLUMN, item_id=column_id)
 
 
-def test_a_column_tagged_after_resolution_is_withheld_at_once(
+def test_a_column_tagged_after_resolution_flags_its_spellings_at_once(
     client: TestClient,
     catalog: seeded.Catalog,
     customer: EntityType,
@@ -523,32 +522,20 @@ def test_a_column_tagged_after_resolution_is_withheld_at_once(
     name = catalog.columns["accounts.name"]
     ec.certify(name, term, by="ada")
     path = f"/api/terms/{term}/entities"
-    shown = client.get(path, headers=_signed(OWNER)).json()
-    assert "Apple Inc" in json.dumps(shown)
 
     # The rows still say the column is not personal data: no resolve ran.
     _tag_pii(name)
     page = client.get(path, headers=_signed(OWNER)).json()
 
     entities = {entity["id"]: entity for entity in page["data"]}
-    assert (entities["e-apple"]["name"], entities["e-apple"]["withheld"]) == (None, 1)
-    assert [s["raw_value"] for s in entities["e-ibm"]["spellings"]] == [
-        "International Business Machines Corp."
-    ]
-    for value in ("Apple Inc", '"IBM"'):
-        assert value not in json.dumps(page)
-    split = _post(
-        client,
-        f"{path}/e-apple/split",
-        OWNER,
-        {
-            "source": f"{catalog.database('crm')}.public.accounts",
-            "source_version": 0,
-            "column_name": "name",
-            "raw_value": "Apple Inc",
-        },
+    assert (entities["e-apple"]["name"], entities["e-apple"]["withheld"]) == (
+        "Apple Inc",
+        0,
     )
-    assert split.status_code == 404
+    assert {(s["raw_value"], s["pii"]) for s in entities["e-apple"]["spellings"]} == {
+        ("Apple Inc", True),
+        ("Apple", False),
+    }
     # A person's decision writes the rows back as personal data.
     merged = _post(
         client, f"{path}/merge", SCIENTIST, {"into": "e-ibm", "others": ["e-apple"]}
@@ -561,27 +548,23 @@ def test_a_column_tagged_after_resolution_is_withheld_at_once(
     } == {"IBM", "Apple Inc"}
 
 
-def test_a_spelling_whose_column_link_went_is_withheld_from_everyone(
-    client: TestClient,
-    catalog: seeded.Catalog,
-    customer: EntityType,
-    aliases: MemoryAliasStore,
+def test_a_spelling_whose_column_link_went_is_flagged_personal_data(
+    client: TestClient, catalog: seeded.Catalog, aliases: MemoryAliasStore
 ) -> None:
     from auto_ontology.dal import entity_columns as ec
 
     path = f"/api/terms/{catalog.terms['Customer']}/entities"
-    assert "Apple Inc" in json.dumps(client.get(path, headers=_signed(OWNER)).json())
 
     # The rows outlive the link: no resolve ran since it went.
     ec.withdraw_proposals(catalog.tables["accounts"])
     page = client.get(path, headers=_signed(OWNER)).json()
 
     entities = {entity["id"]: entity for entity in page["data"]}
-    assert [s["raw_value"] for s in entities["e-ibm"]["spellings"]] == [
-        "International Business Machines Corp."
-    ]
-    assert (entities["e-apple"]["name"], entities["e-apple"]["withheld"]) == (None, 1)
-    assert "Apple Inc" not in json.dumps(page) and '"IBM"' not in json.dumps(page)
+    assert {(s["raw_value"], s["pii"]) for s in entities["e-apple"]["spellings"]} == {
+        ("Apple Inc", True),
+        ("Apple", False),
+    }
+    assert entities["e-apple"]["withheld"] == 0
 
 
 def test_a_merge_refuses_409_when_a_spelling_was_decided_after_its_read(

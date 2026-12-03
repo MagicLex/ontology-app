@@ -182,19 +182,9 @@ def test_a_failed_member_lookup_costs_only_the_author_name(
 
 
 @pytest.mark.parametrize(
-    ("role", "personal", "readable"),
-    [
-        ("admin", False, True),
-        ("editor", False, True),
-        ("reader", False, False),
-        ("admin", True, False),
-        ("editor", True, False),
-        ("reader", True, False),
-    ],
+    ("role", "readable"), [("admin", True), ("editor", True), ("reader", False)]
 )
-def test_who_may_read_a_columns_values(
-    role: str, personal: bool, readable: bool
-) -> None:
+def test_who_may_read_a_columns_values(role: str, readable: bool) -> None:
     caller = identity.Caller(username="m", role=role)
 
-    assert authz.may_read_values(caller, personal=personal) is readable
+    assert authz.may_read_values(caller) is readable

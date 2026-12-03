@@ -189,133 +189,6 @@ def _with(table: str, schema: g.Schema, **changes: Any) -> g.Schema:
     )
 
 
-def _tagged(schema: g.Schema, table: str, *columns: str) -> g.Schema:
-    found = next(t for t in schema.tables if t.name == table)
-    return _with(
-        table,
-        schema,
-        columns=tuple(
-            replace(c, pii=True) if c.name in columns else c for c in found.columns
-        ),
-    )
-
-
-def test_a_column_tagged_pii_is_no_dimension_and_in_no_measure_but_a_key_joins() -> (
-    None
-):
-    """Plan D46, with its keys: a key tagged PII stays an entity and keeps
-    its distinct count; nothing else reads a column tagged PII."""
-    schema = _tagged(wwi_schema(), "sales_customers", "name", "city_id")
-    schema = _tagged(schema, "sales_orders", "order_date")
-    schema = _tagged(schema, "sales_products", "product_id")
-    model = wwi_model()
-    model.tables["sales_customers"] = g.TableProposal(
-        measures=[
-            measure("credit", "sum", "credit_limit"),
-            measure("named", "count_distinct", "name"),
-            measure("cities", "count_distinct", "city_id"),
-        ],
-        time=None,
-        time_reason=None,
-    )
-    model.tables["sales_products"] = g.TableProposal(
-        measures=[measure("products", "count", "product_id")],
-        time=None,
-        time_reason=None,
-    )
-
-    generated = g.generate(schema, ask=model)
-    text = generated.render()
-    models = _by_feature_group(yaml.safe_load(text))
-
-    customers = models["sales_customers"]
-    assert {"name", "city_id"}.isdisjoint(
-        e[2] for e in _elements(customers, "dimensions")
-    )
-    assert ("city", "foreign", "city_id") in _elements(customers, "entities")
-    assert sorted(_measures(customers)) == ["credit", "customer_count"]
-    report = "\n".join(generated.report)
-    assert "measure sales_customers.named left out: 'name' reads name" in report
-    assert "measure sales_customers.cities left out: 'city_id' reads city_id" in report
-    # No time over the orders' date, so the order lines' measures have none.
-    assert "order_date" not in {
-        e[2] for e in _elements(models["sales_orders"], "dimensions")
-    }
-    lines = _measures(models["sales_order_lines"])
-    assert all("agg_time_dimension" not in m for m in lines.values())
-    # A primary key tagged PII is the product entity still, counted only by
-    # its distinct count, and the order lines join to it through their
-    # reference to it, which holds its values and is no dimension either.
-    products = models["sales_products"]
-    assert ("product", "primary", "product_id") in _elements(products, "entities")
-    assert "primary_entity" not in products
-    assert sorted(_measures(products)) == ["product_count"]
-    assert "measure sales_products.products left out: 'product_id' reads" in report
-    order_lines = models["sales_order_lines"]
-    assert ("product", "foreign", "product_id") in _elements(order_lines, "entities")
-    assert "product_id" not in {
-        e[2] for model in models.values() for e in _elements(model, "dimensions")
-    }
-
-
-def test_a_customer_key_tagged_pii_still_counts_customers_by_state() -> None:
-    """With the customers' key tagged PII, customer_count still reaches the
-    state's name through the city and the state province."""
-    schema = _tagged(wwi_schema(), "sales_customers", "customer_id", "name")
-
-    generated = g.generate(schema, ask=wwi_model())
-    models = _by_feature_group(_document(generated))
-
-    customers = models["sales_customers"]
-    assert ("customer", "primary", "customer_id") in _elements(customers, "entities")
-    assert ("city", "foreign", "city_id") in _elements(customers, "entities")
-    assert _measures(customers)["customer_count"]["agg"] == "count_distinct"
-    assert ("customer", "foreign", "customer_id") in _elements(
-        models["sales_orders"], "entities"
-    )
-    assert ("state_province", "foreign", "state_province_id") in _elements(
-        models["sales_cities"], "entities"
-    )
-    assert ("state_name", "categorical", "name") in _elements(
-        models["sales_state_provinces"], "dimensions"
-    )
-    assert "customer_count" in {m.name for m in generated.metrics}
-    assert "customer_id" not in {
-        e[2] for model in models.values() for e in _elements(model, "dimensions")
-    }
-
-
-def test_no_saved_query_groups_or_filters_by_a_key_tagged_pii() -> None:
-    schema = _tagged(wwi_schema(), "sales_customers", "customer_id")
-
-    def asked(name: str, group_by: tuple[str, ...], where: tuple[str, ...]) -> Any:
-        return saved_query(
-            Suggestion(
-                name=name,
-                question=f"{name}?",
-                why="",
-                metrics=("order_count",),
-                group_by=group_by,
-                where=where,
-            )
-        )
-
-    generated = g.generate(
-        schema,
-        saved_queries=[
-            asked("by_customer", ("customer",), ()),
-            asked("one_customer", (), ("{{ Entity('order__customer') }} = 7",)),
-            asked("by_state", ("customer__city__state_province__state_name",), ()),
-        ],
-    )
-
-    assert [q["name"] for q in generated.saved_queries] == ["by_state"]
-    assert (
-        "saved query one_customer left out: it groups or filters by customer, "
-        "whose key is tagged PII" in generated.report
-    )
-
-
 def test_a_proposal_that_reads_as_a_measure_or_metric_made_before_is_left_out() -> None:
     """Finding F10: the model proposed a count of order_id beside the
     distinct count of the key, which holds each order once."""
@@ -363,18 +236,6 @@ def test_a_proposal_that_reads_as_a_measure_or_metric_made_before_is_left_out() 
         "order_count",
         "sales_orders_order_count",
     ]
-
-
-def test_a_feature_group_whose_event_time_is_tagged_pii_has_no_semantic_model() -> None:
-    schema = _with("sales_orders", wwi_schema(), event_time="order_date")
-    schema = _tagged(schema, "sales_orders", "order_date")
-
-    generated = g.generate(schema)
-
-    assert "sales_orders" not in _by_feature_group(_document(generated))
-    assert generated.report[0].startswith(
-        "feature group sales_orders has no semantic model: its event time order_date"
-    )
 
 
 def test_the_event_time_is_the_agg_time_when_there_are_several_dates() -> None:
@@ -618,20 +479,6 @@ def test_a_feature_group_added_since_takes_no_name_a_kept_model_had() -> None:
     assert set(_measures(models["cities_renamed"])) == {"cities_renamed_city_count"}
 
 
-def test_a_measure_over_a_column_tagged_since_leaves_the_next_publication() -> None:
-    previous = g.Previous.parse(g.generate(wwi_schema(), ask=wwi_model()).render())
-
-    schema = _tagged(wwi_schema(), "sales_order_lines", "unit_price")
-    generated = g.generate(schema, ask=FakeModel(), previous=previous)
-    names = {m["name"] for m in _document(generated)["metrics"]}
-
-    assert "revenue" not in names and "revenue_per_order" not in names
-    assert "units" in names
-    assert "unit_price" not in str(
-        _by_feature_group(_document(generated))["sales_order_lines"]
-    )
-
-
 def test_a_refused_element_is_left_out_with_what_reads_it() -> None:
     generated = g.generate(
         wwi_schema(),
@@ -738,8 +585,8 @@ def test_the_schema_is_read_from_the_graph() -> None:
     from auto_ontology.dal.tests.builders import Ontology
     from auto_ontology.hopsworks.tests.fakes import STORE
 
-    schema = _tagged(wwi_schema(), "sales_customers", "name")
-    build_graph(Ontology(), schema, STORE)
+    schema = wwi_schema()
+    build_graph(Ontology(), schema, STORE, pii=[("sales_customers", "name")])
 
     read = g.read_schema(STORE, {"sales_orders": "order_date"})
 
@@ -749,8 +596,8 @@ def test_the_schema_is_read_from_the_graph() -> None:
     assert found["sales_orders"].primary_key == ("order_id",)
     assert found["sales_orders"].term == "Sales Order"
     assert found["sales_customers"].column("name") == C(
-        "name", "string", "Customer Name", pii=True
-    )
+        "name", "string", "Customer Name"
+    ), "a column tagged PII is read like any other"
     assert found["sales_orders"].column("status") == C(
         "status", "string", "Status", samples=("Delivered",)
     )

@@ -8,7 +8,6 @@ strong model and a clock that moves only when slept."""
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,7 +15,6 @@ from typing import Any
 from langchain_core.messages import BaseMessage
 
 from auto_ontology.dal.tests.builders import Ontology
-from auto_ontology.hopsworks import semantic_generate as g
 from auto_ontology.hopsworks.semantic_mirror import mirror
 from auto_ontology.hopsworks.semantic_project import Project
 from auto_ontology.hopsworks.tests.fakes import STORE
@@ -49,32 +47,13 @@ class FakeClock(Clock):
         self.time += seconds
 
 
-def schema(pii: Sequence[tuple[str, str]] = ()) -> g.Schema:
-    """The wwi schema with the columns ``pii`` names tagged PII."""
-    tagged = set(pii)
-    base = wwi_schema()
-    return g.Schema(
-        tuple(
-            dataclasses.replace(
-                table,
-                columns=tuple(
-                    dataclasses.replace(column, pii=(table.name, column.name) in tagged)
-                    for column in table.columns
-                ),
-            )
-            for table in base.tables
-        ),
-        base.joins,
-    )
-
-
 def wwi_system(
     pii: Sequence[tuple[str, str]] = (), **project: Any
 ) -> tuple[FakeSemanticProject, dict[tuple[str, str], str]]:
     """The bound graph as ingest, compile and the mirror leave it for the
     generated wwi project, and a project that serves that project."""
-    made = schema(pii)
-    columns = build_graph(Ontology(), made, STORE)
+    made = wwi_schema()
+    columns = build_graph(Ontology(), made, STORE, pii=set(pii))
     fake = serving_wwi(relations=relations(made), **project)
     if fake.deployment_mode == "PINNED":
         fake.promote(fake.builds[-1].id)

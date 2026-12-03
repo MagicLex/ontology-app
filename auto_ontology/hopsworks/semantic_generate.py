@@ -7,8 +7,8 @@
 :func:`generate` makes the one file compile owns, ``models/generated.yml``
 in the dbt format, from a :class:`Schema`: the feature groups the graph
 holds, their features with types, the Terms and column attributes that name
-and describe them, their keys, the semantic foreign keys marked for join
-paths, and which columns are tagged PII.
+and describe them, their keys and the semantic foreign keys marked for join
+paths.
 
   semantic model    one per feature group, ``model: ref('<feature group>')``
                     with its feature group and version pinned in
@@ -34,15 +34,9 @@ paths, and which columns are tagged PII.
   ratio, derived    a few across the system, proposed by the strong model
   saved queries     the suggested questions, given by the caller
 
-A column tagged PII is never a dimension, a time path or part of a
-measure (plan D46), and a feature group whose event time is tagged PII gets
-no semantic model, since the compiler adds a time dimension for an event
-time by itself (``hopsworks-semantic/.../build/EventTime.java``). A key
-tagged PII, the feature group's primary key or the column of a semantic
-foreign key, still serves joins: it stays an entity, and a primary key keeps
-its distinct count, the one measure that reads it. A column Trino reads
-under another name than its feature's is not read at all: the semantic
-layer addresses a column by its feature's name (plan D36).
+A column Trino reads under another name than its feature's is not read at
+all: the semantic layer addresses a column by its feature's name (plan
+D36).
 
 What a stored ``generated.yml`` defined is kept when it still holds
 (:class:`Previous`), so that a metric keeps its name and definition from one
@@ -56,7 +50,6 @@ What the layer refuses at validation is dropped by its element
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -175,7 +168,6 @@ class SourceColumn:
     #: The name of its column attribute, the ontology's word for it.
     label: str | None = None
     description: str | None = None
-    pii: bool = False
     #: The column Trino reads through a data source's catalog, when it is not
     #: the feature's name.
     source_column: str | None = None
@@ -741,8 +733,7 @@ def table_prompt(
     table: SourceTable, columns: Sequence[SourceColumn], times: Sequence[str]
 ) -> list[BaseMessage]:
     """The messages that ask for ``table``'s measures, showing only
-    ``columns`` (never one tagged PII) and the ``times`` it may aggregate
-    by."""
+    ``columns`` and the ``times`` it may aggregate by."""
     lines = [f"Table: {table.name}"]
     if table.term:
         lines.append(f"Business term: {table.term}")
@@ -833,14 +824,10 @@ def measure_expression(
     agg: str,
     table: SourceTable,
     keys: Iterable[str] = (),
-    *,
-    counted_key: str | None = None,
 ) -> tuple[str, tuple[str, ...]] | str:
     """``text`` as the ``expr`` of a measure of ``table`` with ``agg``, and
     the features it reads; or why it may not be one. ``keys`` are the
-    columns of its entities, which a sum or an average never reads.
-    ``counted_key`` is the primary entity's column, whose distinct count
-    reads it even when it is tagged PII."""
+    columns of its entities, which a sum or an average never reads."""
     if agg not in AGGREGATIONS:
         return f"no aggregation {agg!r}"
     keys = {key.lower() for key in keys}
@@ -856,13 +843,6 @@ def measure_expression(
         column = table.column(found.name)
         if column is None:
             return f"{text!r} reads {found.name}, which {table.name} does not have"
-        counted = (
-            agg == "count_distinct"
-            and isinstance(tree, exp.Column)
-            and column.name == counted_key
-        )
-        if column.pii and not counted:
-            return f"{text!r} reads {column.name}, which is tagged PII"
         if not column.addressable:
             return (
                 f"{text!r} reads {column.name}, which the semantic layer cannot "
@@ -1006,10 +986,8 @@ class _Table:
 
     table: SourceTable
     model: Model
-    #: Columns a definition may read: not PII, addressable.
+    #: Columns a definition may read: the addressable ones.
     usable: dict[str, SourceColumn]
-    #: Columns an entity may read: ``usable`` and the keys tagged PII.
-    keys: dict[str, SourceColumn] = field(default_factory=dict)
     #: What its measures may aggregate by (:func:`_time_choices`).
     times: list[str] = field(default_factory=list)
     #: The parent's time its measures take, ``<entity>__<dimension>``.
@@ -1033,28 +1011,7 @@ class _Table:
 
 
 def _usable(table: SourceTable) -> dict[str, SourceColumn]:
-    return {c.name: c for c in table.columns if not c.pii and c.addressable}
-
-
-def _keys(table: SourceTable, joins: Sequence[Join]) -> dict[str, SourceColumn]:
-    """The addressable columns of ``table`` an entity may read: what
-    :func:`_usable` gives, and its keys tagged PII, a single-column primary
-    key and the columns of semantic foreign keys from or to it."""
-    names = (
-        {key.lower() for key in table.primary_key}
-        if len(table.primary_key) == 1
-        else set()
-    )
-    for join in joins:
-        if join.table == table.name:
-            names.add(join.column.lower())
-        if join.target == table.name:
-            names.add(join.target_column.lower())
-    return {
-        c.name: c
-        for c in table.columns
-        if c.addressable and (not c.pii or c.name.lower() in names)
-    }
+    return {c.name: c for c in table.columns if c.addressable}
 
 
 def generate(
@@ -1075,7 +1032,6 @@ def generate(
     :func:`~auto_ontology.hopsworks.semantic_bridge.saved_query` makes them.
     Never raises for a model's reply: one it cannot use is a report line.
     """
-    schema = _referencing_pii(schema)
     names = _Names(reserved_names or Reserved())
     out = Generated(header=header)
     tables = _models(schema, names, previous or Previous(), out)
@@ -1095,18 +1051,10 @@ def generate(
         _measures(item, names, out)
     _cross_metrics(out, names, previous or Previous(), ask)
     taken = set(names.reserved.saved_queries)
-    pii_keys = _pii_entities(tables)
     for query in saved_queries:
         if str(query["name"]) in taken:
             out.report.append(
                 f"saved query {query['name']} left out: its name is taken"
-            )
-            continue
-        entity = _groups_or_filters_by(query, pii_keys)
-        if entity is not None:
-            out.report.append(
-                f"saved query {query['name']} left out: it groups or filters by "
-                f"{entity}, whose key is tagged PII"
             )
             continue
         taken.add(str(query["name"]))
@@ -1114,77 +1062,13 @@ def generate(
     return out
 
 
-def _pii_entities(tables: Iterable[_Table]) -> set[str]:
-    """The entities over a key tagged PII, which only join."""
-    return {
-        entity.name
-        for item in tables
-        for entity in item.model.entities
-        if (column := item.table.column(entity.column)) is not None and column.pii
-    }
-
-
-#: An element a saved query refers to: ``Entity('customer')``,
-#: ``Dimension('order__customer')``.
-_REFERENCE = re.compile(r"(?:Entity|Dimension|TimeDimension)\(\s*'([^']+)'")
-
-
-def _groups_or_filters_by(query: Mapping[str, Any], entities: set[str]) -> str | None:
-    """The first of ``entities`` that ``query``, a saved query, groups,
-    filters or orders by, or ``None``."""
-    for name in _REFERENCE.findall(json.dumps(query.get("query_params") or {})):
-        last = name.rpartition("__")[2]
-        if last in entities:
-            return last
-    return None
-
-
-def _referencing_pii(schema: Schema) -> Schema:
-    """``schema`` with each column that a semantic foreign key points at a
-    column tagged PII marked as PII too: it holds the same values."""
-    tables = {t.name: t for t in schema.tables}
-    tainted: dict[str, set[str]] = {}
-    for join in schema.joins:
-        target = tables.get(join.target)
-        column = target.column(join.target_column) if target is not None else None
-        if column is not None and column.pii:
-            tainted.setdefault(join.table, set()).add(join.column.lower())
-    if not tainted:
-        return schema
-    return Schema(
-        tuple(
-            SourceTable(
-                **{
-                    **vars(table),
-                    "columns": tuple(
-                        SourceColumn(**{**vars(c), "pii": True})
-                        if c.name.lower() in tainted.get(table.name, ())
-                        else c
-                        for c in table.columns
-                    ),
-                }
-            )
-            for table in schema.tables
-        ),
-        schema.joins,
-    )
-
-
 def _models(
     schema: Schema, names: _Names, previous: Previous, out: Generated
 ) -> list[_Table]:
     made: list[_Table] = []
     for table in sorted(schema.tables, key=lambda t: (t.name, t.version)):
-        event = table.column(table.event_time) if table.event_time else None
-        if event is not None and event.pii:
-            out.report.append(
-                f"feature group {table.name} has no semantic model: its event time "
-                f"{event.name} is tagged PII, and the compiler adds a time "
-                "dimension for an event time by itself"
-            )
-            continue
         for column in table.columns:
-            if not column.addressable and not column.pii:
+            if not column.addressable:
                 out.report.append(
                     f"{table.name}.{column.name} is left out: Trino reads it as "
                     f"{column.source_column}, and the semantic layer addresses a "
@@ -1200,7 +1084,6 @@ def _models(
                     name, table, names.label(table.term, table.name), table.description
                 ),
                 _usable(table),
-                _keys(table, schema.joins),
                 previous=stored,
                 previous_metrics={
                     str((metric.get("type_params") or {}).get("measure")): metric
@@ -1221,7 +1104,7 @@ def _entities(
     entity per join, named as the key it points at."""
     for item in tables:
         key = item.table.primary_key
-        column = item.keys.get(_named(item, key[0])) if len(key) == 1 else None
+        column = item.usable.get(_named(item, key[0])) if len(key) == 1 else None
         if column is not None and dimension_type(column.data_type) is not None:
             primary = names.primary(
                 item.model.name, entity_name(column.name, item.model.name)
@@ -1262,7 +1145,7 @@ def _join_refused(join: Join, source: _Table, target: _Table) -> str | None:
     column = source.table.column(join.column)
     if column is None:
         return "the column is gone"
-    if column.name not in source.keys:
+    if column.name not in source.usable:
         return f"{column.name} cannot be read"
     entity = target.model.joinable
     key = target.table.primary_key
@@ -1435,7 +1318,6 @@ def _measures(item: _Table, names: _Names, out: Generated) -> None:
             agg,
             item.table,
             keys,
-            counted_key=primary.column if primary is not None else None,
         )
         if isinstance(made, str):
             out.report.append(f"measure {model.name}.{name} left out: {made}")
@@ -1672,7 +1554,6 @@ def read_schema(
                             column["attribute_description"],
                             column.get("attribute_certified", False),
                         ),
-                        pii=bool(column["pii"]),
                         source_column=column["source_column"],
                         samples=tuple(
                             stringify_sample_values(

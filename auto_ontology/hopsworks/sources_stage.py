@@ -24,7 +24,7 @@ For each ``data_source`` entry of ``ontology.yaml``:
 4. The mount: a table without a feature group gets one, its features named
    after its columns with Trino's types (``DESCRIBE``, never a preview of rows,
    which fails for a whole table on some column types), no statistics, and an
-   event time only for a date or timestamp column the PII rules do not flag.
+   event time only for a date or timestamp column.
    A mount the system created (``system.yaml``) gains the columns the source
    gained; a changed type or declared key stops the stage, since it needs a
    new version of the feature group. A mount it found is read as it is.
@@ -795,7 +795,7 @@ class SourcesStage:
             found.get("originalName"): found.get("description")
             for found in (inferred or {}).get("features") or ()
         }
-        event_time = _event_time(inferred, columns, table.table)
+        event_time = _event_time(inferred, columns)
         name = feature_group_name(
             Table(schema=table.schema, name=table.table, columns=()), self.store.taken()
         )
@@ -1052,15 +1052,10 @@ def _suggested_key(inferred: dict[str, Any] | None) -> tuple[str, ...]:
 
 
 def _event_time(
-    inferred: dict[str, Any] | None,
-    columns: list[tuple[str, str, str | None]],
-    table: str,
+    inferred: dict[str, Any] | None, columns: list[tuple[str, str, str | None]]
 ) -> str | None:
     """The model's event time, as a source column, when it is a date or a
-    timestamp and the PII rules do not flag it."""
-    from auto_ontology.pii_detection.models import ColumnInput
-    from auto_ontology.pii_detection.rules import evaluate_rules
-
+    timestamp."""
     if not inferred or not inferred.get("suggestedEventTime"):
         return None
     original = {
@@ -1070,9 +1065,6 @@ def _event_time(
     column = original.get(inferred["suggestedEventTime"])
     types = {name: column_type for name, column_type, _ in columns}
     if column is None or not _DATE_TYPE.match(types.get(column, "")):
-        return None
-    decision = evaluate_rules(ColumnInput(column, table))
-    if decision is not None and decision.is_pii:
         return None
     return column
 

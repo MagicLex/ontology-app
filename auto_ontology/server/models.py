@@ -806,10 +806,9 @@ class SourceEntityResolution(ApiModel):
     ``method`` is ``normalised`` when a stored spelling has the mention's
     normalised form and ``embedding`` when the nearest stored name was close
     enough, ``score`` its cosine similarity. ``canonical_name`` is null for
-    an entity with a spelling of personal data. ``spellings`` are those given
-    to the agent as value anchors: only those of the database the question
-    was asked of, when it names one, and those the asking member may read;
-    ``omitted`` counts the ones left out over the limit.
+    an entity with no name. ``spellings`` are those given to the agent as
+    value anchors: only those of the database the question was asked of,
+    when it names one; ``omitted`` counts the ones left out over the limit.
     """
 
     mention: str
@@ -1145,11 +1144,10 @@ class EntitySpelling(ApiModel):
 class ResolvedEntity(ApiModel):
     """An entity of a Term with the spellings the caller may read.
 
-    ``spellings`` leave out what the caller may not read: a spelling from a
-    column tagged ``PII``, and every spelling for a reader. ``withheld``
-    counts those left out, ``spelling_count`` all of them. ``name`` is null
-    unless the caller may read every spelling: the name is one of them, or
-    was given by a person.
+    ``spellings`` are empty for a reader, who may not read a column's values,
+    and so is ``name``, which is one of them or was given by a person.
+    ``withheld`` counts the spellings left out, ``spelling_count`` all of
+    them. A spelling of a column tagged ``PII`` is given like any other.
     """
 
     id: str

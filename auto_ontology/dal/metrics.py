@@ -19,7 +19,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from auto_ontology.dal.pii import fetch_pii_column_ids
 from auto_ontology.documents.items import EXTRACTED, REJECTED
 from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph_transaction
@@ -45,10 +44,10 @@ def fetch_semantic_tables(database_name: str) -> list[dict[str, Any]]:
     ``term_description`` and ``term_certified`` (the lowest-id Term it
     represents), and ``columns``: ``id``, ``name``, ``data_type``,
     ``ordinal_position``, ``description``, ``description_origin``,
-    ``source_column``, ``sample_values``, ``pii`` (tagged ``PII``), and
-    ``attribute``, ``attribute_description`` and ``attribute_certified``
-    (the attribute of its table's Term it has, else its lowest-id one), by
-    position, name and id.
+    ``source_column``, ``sample_values``, and ``attribute``,
+    ``attribute_description`` and ``attribute_certified`` (the attribute of
+    its table's Term it has, else its lowest-id one), by position, name and
+    id.
     """
     tables = cypher.read(
         _TABLES
@@ -88,7 +87,6 @@ def fetch_semantic_tables(database_name: str) -> list[dict[str, Any]]:
         database_name=database_name,
     ):
         attributes.setdefault(row["column_id"], []).append(row)
-    personal = set(fetch_pii_column_ids([row["id"] for row in columns]))
     by_table: dict[str, list[dict[str, Any]]] = {}
     for column in columns:
         term = terms.get(column["table_id"]) or {}
@@ -100,7 +98,6 @@ def fetch_semantic_tables(database_name: str) -> list[dict[str, Any]]:
         by_table.setdefault(column.pop("table_id"), []).append(
             {
                 **column,
-                "pii": column["id"] in personal,
                 "attribute": attribute.get("name"),
                 "attribute_description": attribute.get("description"),
                 "attribute_certified": bool(attribute.get("certified")),

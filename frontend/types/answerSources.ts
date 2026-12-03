@@ -31,7 +31,7 @@ export type SourceEntityResolution = {
 	term_id: string;
 	term: string;
 	entity_id: string;
-	/** Null for an entity with a spelling of personal data. */
+	/** Null for an entity with no name. */
 	canonical_name: string | null;
 	/** `normalised` or `embedding`. */
 	method: string;

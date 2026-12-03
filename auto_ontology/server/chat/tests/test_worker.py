@@ -45,12 +45,10 @@ class _Phase:
 
     def __init__(self, outcome: Outcome) -> None:
         self.outcome = outcome
-        self.calls: list[tuple[str, bool, str | None]] = []
+        self.calls: list[tuple[str, str | None]] = []
 
-    def run(
-        self, question: str, *, read_personal: bool, database: str | None
-    ) -> Outcome:
-        self.calls.append((question, read_personal, database))
+    def run(self, question: str, *, database: str | None) -> Outcome:
+        self.calls.append((question, database))
         return self.outcome
 
 
@@ -72,7 +70,6 @@ def _run_loop(
     *,
     evidence: str | None = None,
     phase: _Phase | None = None,
-    read_personal: bool = False,
     out_q: "_FakeQueue | None" = None,
     pinned: "worker_module.Pinned | None" = None,
     acronyms: Callable[[], list[dict[str, str]]] | None = lambda: [],
@@ -124,7 +121,7 @@ def _run_loop(
         [
             (
                 worker_module._MSG_ASK,
-                ("q", history, evidence, read_personal, "meb10000", "c0nversation"),
+                ("q", history, evidence, "meb10000", "c0nversation"),
             )
         ]
     )
@@ -185,12 +182,12 @@ def test_the_entities_the_question_names_reach_the_chat_and_the_record(
     )
     out_q = _FakeQueue()
 
-    asked = _run_loop(monkeypatch, phase=phase, read_personal=True, out_q=out_q)
+    asked = _run_loop(monkeypatch, phase=phase, out_q=out_q)
 
     assert list(asked.anchors) == [anchor]
-    # The standalone question and the member's right; one semantic project,
-    # so no database narrows the lookup.
-    assert phase.calls == [("q", True, None)]
+    # The standalone question; one semantic project, so no database narrows
+    # the lookup.
+    assert phase.calls == [("q", None)]
     assert (
         worker_module._TAG_EVENT,
         {

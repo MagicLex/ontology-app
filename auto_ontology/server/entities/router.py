@@ -268,9 +268,9 @@ def list_entities(
     spellings: where each is stored, how it was matched, and who decided it
     and when. ``total`` counts the Term's entities.
 
-    A spelling the caller may not read is left out and counted in
-    ``withheld``: one from a column tagged ``PII`` now or no longer linked
-    to the Term, and every spelling for a reader. ``name`` is then null too.
+    A reader's spellings are left out and counted in ``withheld``, and
+    ``name`` is then null too. A spelling of a column tagged ``PII`` is
+    given like any other, with ``pii`` true.
     404 when no Term has the id; 503 when the alias feature groups cannot be
     opened or read.
     """

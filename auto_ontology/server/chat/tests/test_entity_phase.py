@@ -7,19 +7,13 @@ the agent gets and the record the answer's sources get."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from typing import Any
 
 import pytest
 
 from auto_ontology.entities.aliases import AliasLookup
-from auto_ontology.entities.personal import PersonalColumns
-from auto_ontology.entities.tests.fakes import (
-    RecordingEmbedder,
-    linked,
-    sample_aliases,
-)
+from auto_ontology.entities.tests.fakes import RecordingEmbedder, sample_aliases
 from auto_ontology.server.chat.entity_phase import MAX_SPELLINGS, EntityPhase
 from auto_ontology.server.models import SourceEntityResolution
 from auto_ontology.store.context import GraphNotBoundError
@@ -47,16 +41,13 @@ def _phase(
         open_store=open_store,
         certified=lambda: links,
         embed=embed,
-        personal=lambda term_ids: linked(aliases),
     ), opened
 
 
 def test_a_name_in_the_question_becomes_every_spelling_of_its_entity() -> None:
     phase, _ = _phase()
 
-    outcome = phase.run(
-        "How many orders did I.B.M. place?", read_personal=False, database=None
-    )
+    outcome = phase.run("How many orders did I.B.M. place?", database=None)
 
     assert outcome.anchors == [
         {
@@ -94,7 +85,7 @@ def test_a_name_in_the_question_becomes_every_spelling_of_its_entity() -> None:
 def test_only_the_spellings_of_the_database_asked_are_given() -> None:
     phase, _ = _phase()
 
-    outcome = phase.run("Orders of IBM", read_personal=False, database="CRM")
+    outcome = phase.run("Orders of IBM", database="CRM")
 
     assert [anchor["stored_value"] for anchor in outcome.anchors] == ["IBM"]
     (record,) = outcome.resolutions
@@ -104,9 +95,7 @@ def test_only_the_spellings_of_the_database_asked_are_given() -> None:
 def test_a_name_found_by_embedding_says_so() -> None:
     phase, _ = _phase(embed=RecordingEmbedder())
 
-    outcome = phase.run(
-        "Revenue of Tailspin Toy this year", read_personal=False, database=None
-    )
+    outcome = phase.run("Revenue of Tailspin Toy this year", database=None)
 
     (record,) = outcome.resolutions
     assert (record["mention"], record["canonical_name"], record["method"]) == (
@@ -121,9 +110,7 @@ def test_a_name_found_by_embedding_says_so() -> None:
 def test_a_question_naming_nothing_gets_no_anchors_and_no_record() -> None:
     phase, _ = _phase(embed=RecordingEmbedder())
 
-    outcome = phase.run(
-        "How many customers are there?", read_personal=False, database=None
-    )
+    outcome = phase.run("How many customers are there?", database=None)
 
     assert outcome.record() == {
         "entity_resolutions": [],
@@ -132,25 +119,10 @@ def test_a_question_naming_nothing_gets_no_anchors_and_no_record() -> None:
     assert outcome.anchors == []
 
 
-def test_personal_data_never_reaches_a_member_who_may_not_read_it() -> None:
-    phase, _ = _phase(embed=RecordingEmbedder())
-
-    hidden = phase.run("Orders of Jo Smith", read_personal=False, database=None)
-    assert hidden.anchors == [] and hidden.resolutions == []
-
-    outcome = phase.run("Orders of J. Smith", read_personal=False, database=None)
-    assert [anchor["stored_value"] for anchor in outcome.anchors] == ["J. Smith"]
-    assert outcome.anchors[0]["entity"] == "Contact entity"
-    (record,) = outcome.resolutions
-    assert record["canonical_name"] is None
-    text = json.dumps([outcome.anchors, outcome.record()])
-    assert "Jo Smith" not in text and "full_name" not in text
-
-
-def test_a_member_who_may_read_personal_data_gets_it() -> None:
+def test_a_spelling_of_a_column_tagged_pii_is_given_like_any_other() -> None:
     phase, _ = _phase()
 
-    outcome = phase.run("Orders of Jo Smith", read_personal=True, database=None)
+    outcome = phase.run("Orders of Jo Smith", database=None)
 
     assert {anchor["stored_value"] for anchor in outcome.anchors} == {
         "Jo Smith",
@@ -162,7 +134,7 @@ def test_a_member_who_may_read_personal_data_gets_it() -> None:
 def test_no_certified_column_opens_nothing() -> None:
     phase, opened = _phase(links=[])
 
-    assert phase.run("Orders of IBM", read_personal=False, database=None).record() == {
+    assert phase.run("Orders of IBM", database=None).record() == {
         "entity_resolutions": [],
         "entity_resolution_skipped": None,
     }
@@ -174,7 +146,7 @@ def test_a_failure_answers_without_anchors_and_says_why() -> None:
         raise ConnectionError("RonDB unreachable")
 
     phase = EntityPhase(open_store=sample_aliases, certified=down)
-    outcome = phase.run("Orders of IBM", read_personal=False, database=None)
+    outcome = phase.run("Orders of IBM", database=None)
     assert outcome.anchors == []
     assert outcome.skipped == (
         "the certified entity columns could not be read: "
@@ -189,7 +161,7 @@ def test_a_failure_answers_without_anchors_and_says_why() -> None:
 
     phase = EntityPhase(open_store=unopenable, certified=lambda: LINKS)
     for _ in range(2):
-        outcome = phase.run("Orders of IBM", read_personal=False, database=None)
+        outcome = phase.run("Orders of IBM", database=None)
         assert outcome.anchors == []
         assert outcome.skipped == (
             "the entity aliases could not be read: RuntimeError: no Hopsworks login"
@@ -204,7 +176,7 @@ def test_a_missing_graph_fails_the_question_instead_of_skipping_the_phase() -> N
     phase = EntityPhase(open_store=sample_aliases, certified=unbound)
 
     with pytest.raises(GraphNotBoundError):
-        phase.run("Orders of IBM", read_personal=False, database=None)
+        phase.run("Orders of IBM", database=None)
 
 
 def test_an_embedder_that_fails_keeps_the_names_found_by_spelling() -> None:
@@ -213,9 +185,7 @@ def test_an_embedder_that_fails_keeps_the_names_found_by_spelling() -> None:
 
     phase, _ = _phase(embed=down)
 
-    outcome = phase.run(
-        "Orders of IBM and Tailspin Toy", read_personal=False, database=None
-    )
+    outcome = phase.run("Orders of IBM and Tailspin Toy", database=None)
 
     assert {anchor["stored_value"] for anchor in outcome.anchors} == {
         "IBM",
@@ -236,54 +206,10 @@ def test_an_entity_with_many_spellings_gives_at_most_the_limit() -> None:
     )
     phase, _ = _phase(store=store)
 
-    outcome = phase.run("Orders of IBM", read_personal=False, database=None)
+    outcome = phase.run("Orders of IBM", database=None)
 
     assert len(outcome.anchors) == MAX_SPELLINGS
     assert outcome.resolutions[0]["omitted"] == 7
-
-
-def test_a_column_tagged_since_its_rows_were_resolved_is_withheld() -> None:
-    accounts_name = ("crm", "public", "accounts", "name")
-    asked: list[list[str]] = []
-    store = sample_aliases()
-
-    def tagged_now(term_ids: Sequence[str]) -> PersonalColumns:
-        asked.append(list(term_ids))
-        return PersonalColumns(
-            linked=linked(store).linked, tagged=frozenset({accounts_name})
-        )
-
-    phase = EntityPhase(
-        open_store=lambda: store, certified=lambda: LINKS, personal=tagged_now
-    )
-
-    outcome = phase.run("Orders of IBM", read_personal=False, database=None)
-
-    # The row still says it is not personal data; its column's tag decides.
-    assert "IBM" not in {anchor["stored_value"] for anchor in outcome.anchors}
-    assert '"IBM"' not in json.dumps([outcome.anchors, outcome.record()])
-    # The Terms of the certified columns, read with them.
-    assert asked == [["term-2", "term-1"]]
-
-
-def test_a_row_whose_column_the_generation_read_does_not_link_is_withheld() -> None:
-    store = sample_aliases()
-    accounts_name = ("crm", "public", "accounts", "name")
-
-    def older(term_ids: Sequence[str]) -> PersonalColumns:
-        # The worker's generation predates the link of the column.
-        return PersonalColumns(linked=linked(store).linked - {accounts_name})
-
-    phase = EntityPhase(
-        open_store=lambda: store, certified=lambda: LINKS, personal=older
-    )
-
-    outcome = phase.run(
-        "How many orders did I.B.M. place?", read_personal=False, database=None
-    )
-
-    assert outcome.anchors == [] and outcome.resolutions == []
-    assert '"IBM"' not in json.dumps([outcome.anchors, outcome.record()])
 
 
 def test_a_feature_store_that_fails_is_a_skipped_lookup_not_no_entity() -> None:
@@ -308,7 +234,7 @@ def test_a_feature_store_that_fails_is_a_skipped_lookup_not_no_entity() -> None:
     )
     phase = EntityPhase(open_store=lambda: store, certified=lambda: LINKS)
 
-    outcome = phase.run("Orders of IBM", read_personal=False, database=None)
+    outcome = phase.run("Orders of IBM", database=None)
 
     assert outcome.anchors == []
     assert outcome.skipped is not None

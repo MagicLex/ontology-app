@@ -42,7 +42,7 @@ const spellingText = (spelling: SourceEntitySpelling): string => {
 const resolutionText = (resolution: SourceEntityResolution): string => {
 	const entity = resolution.canonical_name
 		? `${resolution.term} "${resolution.canonical_name}"`
-		: `a ${resolution.term} (name withheld: personal data)`;
+		: `a ${resolution.term} entity`;
 	const method = METHODS[resolution.method] ?? resolution.method;
 	const score = resolution.method === 'embedding' ? `, similarity ${resolution.score}` : '';
 	return `"${resolution.mention}" is ${entity}, ${method}${score}.`;

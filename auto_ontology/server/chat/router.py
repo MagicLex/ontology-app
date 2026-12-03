@@ -90,7 +90,7 @@ from auto_ontology.dal.terms import semantic_layer_calculated
 from auto_ontology.dal.types import utcnow
 from auto_ontology.retrieval.visualization import analyze_and_visualize
 from auto_ontology.server import capacity
-from auto_ontology.server.authz import current_caller, has_permission, may_read_values
+from auto_ontology.server.authz import current_caller, has_permission
 from auto_ontology.server.chat.helpers import (
     NODE_LABELS,
     ChatRequest,
@@ -625,9 +625,7 @@ async def chat_completions(
 
     Before the question is planned, the names in it are looked up among the
     entities of the Terms with certified entity columns, and each entity found
-    is given as a value of its column's group-by, with every spelling the
-    caller may read: a column tagged ``PII`` only for a caller who may read
-    its values.
+    is given as a value of its column's group-by, with its spellings.
 
     The ``result`` event, or the ``error`` event of a run that failed, carries
     ``sources``: where the answer came from and when, an ``AnswerSources``
@@ -763,7 +761,6 @@ async def chat_completions(
         request.question,
         conversation_history=conversation_history,
         evidence=request.evidence,
-        read_personal=may_read_values(caller, personal=True),
         user_id=user_id,
         conversation_id=(
             str(request.conversation_id)

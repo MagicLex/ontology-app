@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -212,18 +212,22 @@ def wwi_model() -> FakeModel:
 
 
 def build_graph(
-    ontology: Any, schema: g.Schema, store: str
+    ontology: Any,
+    schema: g.Schema,
+    store: str,
+    pii: Collection[tuple[str, str]] = (),
 ) -> dict[tuple[str, str], str]:
     """``schema`` in the bound graph as ingest and compile leave it, each
-    table the feature group of id its position in ``schema``; the column ids
-    by table and column."""
+    table the feature group of id its position in ``schema`` and the
+    ``(table, column)`` of ``pii`` tagged PII; the column ids by table and
+    column."""
     from auto_ontology.dal.tags import PII_TAG_NAME, TARGET_COLUMN
 
     database = ontology.database(store)
     source = ontology.schema(database, "sales_mysql")
     columns: dict[tuple[str, str], str] = {}
     attributes: dict[tuple[str, str], str] = {}
-    pii = None
+    tag = None
     for position, table in enumerate(schema.tables, start=1):
         table_id = ontology.table(
             source,
@@ -252,9 +256,9 @@ def build_graph(
                 column_id=column_id,
                 description=column.description,
             )
-            if column.pii:
-                pii = pii or ontology.tag(PII_TAG_NAME)
-                ontology.label(pii, TARGET_COLUMN, column_id)
+            if (table.name, column.name) in pii:
+                tag = tag or ontology.tag(PII_TAG_NAME)
+                ontology.label(tag, TARGET_COLUMN, column_id)
     for join in schema.joins:
         ontology.semantic_fk(
             columns[(join.table, join.column)],

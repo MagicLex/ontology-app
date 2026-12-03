@@ -5,13 +5,13 @@
 """Which spellings are personal data now.
 
 An alias row records ``pii`` when it is resolved, and a column tagged ``PII``
-later leaves the flag stale until the next resolve run rewrites it. A reader
-of the rows (the review routes, the chat's first phase) therefore decides
-from the current tags of the columns the rows are stored in
-(:func:`personal_columns`, read from the graph), through
+later leaves the flag stale until the next resolve run rewrites it. The
+review routes therefore flag the rows they show, and those a person's
+decision writes back, from the current tags of the columns the rows are
+stored in (:func:`personal_columns`, read from the graph), through
 :class:`CurrentPersonalData`. A row is personal data when its column is
 tagged now or the row says it is: a column untagged since then stays
-withheld until the resolve job rewrites its rows. A row whose column the
+flagged until the resolve job rewrites its rows. A row whose column the
 graph read no longer links to the Term (the column or its link was removed,
 or a newer generation added it) has no tag to read, and is taken for
 personal data too.
@@ -25,7 +25,6 @@ from typing import Any
 
 from auto_ontology.entities.aliases import (
     AliasKey,
-    AliasLookup,
     AliasRow,
     AliasStore,
     EntityType,
@@ -92,14 +91,11 @@ def personal_columns(term_ids: Iterable[str]) -> PersonalColumns:
 
 class CurrentPersonalData:
     """``store`` with every row it returns flagged ``pii`` as ``personal``
-    decides, so that what a reader may see, and what a person's decision
-    writes back, follows the columns' tags now. Writes go to ``store`` as
-    they are given; a reader that never writes may hand in an
-    :class:`~auto_ontology.entities.aliases.AliasLookup`."""
+    decides, so that the flag a reader is shown, and what a person's
+    decision writes back, follow the columns' tags now. Writes go to
+    ``store`` as they are given."""
 
-    def __init__(
-        self, store: AliasStore | AliasLookup, personal: PersonalColumns
-    ) -> None:
+    def __init__(self, store: AliasStore, personal: PersonalColumns) -> None:
         self._store = store
         self._personal = personal
 

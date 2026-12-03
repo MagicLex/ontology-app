@@ -6,13 +6,12 @@
 the entities with their spellings.
 
 Which spellings a caller sees is
-:func:`~auto_ontology.server.authz.may_read_values`: a spelling the caller may
-not read is counted and left out, and so is the entity's name unless the
-caller may read every spelling, since the name is one of them or a person's.
-Whether a spelling is personal data is its column's ``PII`` tag now
-(:mod:`auto_ontology.entities.personal`), not only what the row recorded when
-it was resolved, and a spelling of a column no longer linked to the Term is
-taken for personal data.
+:func:`~auto_ontology.server.authz.may_read_values`: a reader's are counted
+and left out, and so is the entity's name, since the name is one of them or a
+person's. A spelling of a column tagged ``PII`` is shown like any other; its
+``pii`` flag is its column's tag now (:mod:`auto_ontology.entities.personal`),
+not only what the row recorded when it was resolved, and a person's decision
+writes the rows back with it.
 
 The alias rows are the system's feature groups
 (:mod:`auto_ontology.hopsworks.entity_aliases`), read and written as the app's
@@ -107,7 +106,7 @@ def _spelling(row: AliasRow) -> dict[str, Any]:
 def view(canonical_id: str, rows: Iterable[AliasRow], caller: Caller) -> dict[str, Any]:
     """Entity ``canonical_id`` of ``rows`` as ``caller`` may see it."""
     members = spellings(rows)
-    shown = [row for row in members if may_read_values(caller, personal=row.pii)]
+    shown = members if may_read_values(caller) else []
     return {
         "id": canonical_id,
         "name": entity_name(members)
@@ -183,7 +182,7 @@ def split(
         ),
         None,
     )
-    if row is None or not may_read_values(caller, personal=row.pii):
+    if row is None or not may_read_values(caller):
         raise LookupError(f"{kind.name} entity {canonical_id} has no such spelling")
     moved = decisions.split(
         store,

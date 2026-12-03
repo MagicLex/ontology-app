@@ -196,7 +196,7 @@ def test_a_candidate_the_probe_shows_duplicated_is_no_key() -> None:
     assert store.groups[("sales_orders", 1)].primary_key == ()
 
 
-def test_the_model_proposes_the_key_and_an_event_time_unless_it_is_personal() -> None:
+def test_the_model_proposes_the_key_and_an_event_time() -> None:
     def inferred(columns: list[dict[str, Any]]) -> dict[str, Any]:
         return {
             "features": [
@@ -219,13 +219,18 @@ def test_the_model_proposes_the_key_and_an_event_time_unless_it_is_personal() ->
     def personal(columns: list[dict[str, Any]]) -> dict[str, Any]:
         return {**inferred(columns), "suggestedEventTime": "n_birth_date"}
 
-    trino = _trino().on(
-        r'DESCRIBE .*"sales_orders"',
-        described(("order_id", "bigint"), ("birth_date", "date")),
+    # A date the PII rules flag is taken like any other.
+    trino = (
+        _trino()
+        .on(r"system\.query", RuntimeError("PERMISSION_DENIED"))
+        .on(
+            r'DESCRIBE .*"sales_orders"',
+            described(("order_id", "bigint"), ("birth_date", "date")),
+        )
     )
     store = _store(inferred=personal)
     _stage(store, trino).run([DataSourceEntry("sales_mysql", ("sales_orders",))])
-    assert store.groups[("sales_orders", 1)].event_time is None
+    assert store.groups[("sales_orders", 1)].event_time == "birth_date"
 
 
 def test_a_mount_the_system_created_gains_new_columns_and_stops_on_a_changed_type() -> (

@@ -286,7 +286,6 @@ def _serve(
             question,
             conversation_history,
             evidence,
-            read_personal,
             user_id,
             conversation_id,
         ) = payload
@@ -307,9 +306,7 @@ def _serve(
             )
             # The system has one semantic project, so a name is looked up
             # across all of its feature groups.
-            resolved = entity_phase.run(
-                processing_question, read_personal=read_personal, database=None
-            )
+            resolved = entity_phase.run(processing_question, database=None)
             refused()
             out_q.put((_TAG_EVENT, {"type": SOURCES_EVENT, **resolved.record()}))
             asked = semantic_chat.Question(
@@ -409,7 +406,6 @@ class PrewarmedWorker:
         question: str,
         conversation_history: list[dict[str, Any]] | None = None,
         evidence: str | None = None,
-        read_personal: bool = False,
         user_id: str | None = None,
         conversation_id: str | None = None,
     ) -> None:
@@ -419,11 +415,8 @@ class PrewarmedWorker:
         :func:`~auto_ontology.server.chat.router.history_of` gives them;
         ``None`` for a question asked outside a conversation.
         *evidence* is optional authoritative evidence kept separate from
-        the question. *read_personal* is whether the asking member may read
-        the values of columns tagged ``PII``, which the names in the
-        question are then also resolved against. *user_id* and
-        *conversation_id* are who asked where, which a drafted metric
-        records.
+        the question. *user_id* and *conversation_id* are who asked where,
+        which a drafted metric records.
 
         A worker whose startup failed has no child reading the input pipe, so
         nothing is queued. ``events()`` then reports the startup error.
@@ -437,7 +430,6 @@ class PrewarmedWorker:
                     question,
                     conversation_history,
                     evidence,
-                    read_personal,
                     user_id,
                     conversation_id,
                 ),

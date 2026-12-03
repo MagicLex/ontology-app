@@ -84,17 +84,14 @@ def _dev_caller() -> Caller | None:
     return Caller(username=user, role=os.environ.get("ONTOLOGY_DEV_ROLE", "admin"))
 
 
-def may_read_values(caller: Caller, *, personal: bool) -> bool:
-    """Whether ``caller`` may read the values a source column holds;
-    ``personal`` when the column is tagged ``PII``.
+def may_read_values(caller: Caller) -> bool:
+    """Whether ``caller`` may read the values a source column holds.
 
-    A reader may not: Observers cannot preview data sources in Hopsworks. Nobody
-    reads a ``PII`` column's values through the app: they are withheld from the
-    catalog and the semantic VDB from the moment it is tagged
-    (:mod:`auto_ontology.semantic.pii_values`). Zones narrow nothing on
-    Hopsworks: every router reads with ``zone_ids=None``.
+    A reader may not: Observers cannot preview data sources in Hopsworks.
+    Zones narrow nothing on Hopsworks: every router reads with
+    ``zone_ids=None``.
     """
-    return not personal and caller.role != "reader"
+    return caller.role != "reader"
 
 
 def _holds_sample_values(key: str) -> bool:
@@ -155,7 +152,7 @@ class IdentityMiddleware(BaseHTTPMiddleware):
                 return JSONResponse({"detail": str(exc)}, status_code=status)
         request.state.caller = caller
         response = await call_next(request)
-        strip = not may_read_values(caller, personal=False)
+        strip = not may_read_values(caller)
         authors = request.url.path.startswith(AUTHOR_PATHS)
         if not (strip or authors) or not response.headers.get(
             "content-type", ""

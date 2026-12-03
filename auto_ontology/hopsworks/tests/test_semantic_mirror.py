@@ -317,31 +317,12 @@ def test_any_other_build_the_gateway_will_not_serve_is_logged_as_a_failure(
 
 
 def test_an_entity_over_a_key_tagged_pii_gets_its_column_dimension() -> None:
-    import dataclasses
-
-    from auto_ontology.hopsworks import semantic_generate as g
     from auto_ontology.hopsworks.tests.semantic_fakes import serving_wwi
 
-    base = wwi_schema()
-    tagged = g.Schema(
-        tuple(
-            dataclasses.replace(
-                table,
-                columns=tuple(
-                    dataclasses.replace(
-                        column,
-                        pii=(table.name, column.name)
-                        == ("sales_customers", "customer_id"),
-                    )
-                    for column in table.columns
-                ),
-            )
-            for table in base.tables
-        ),
-        base.joins,
+    build_graph(
+        Ontology(), wwi_schema(), STORE, pii=[("sales_customers", "customer_id")]
     )
-    build_graph(Ontology(), tagged, STORE)
-    fake = serving_wwi(relations=relations(tagged))
+    fake = serving_wwi(relations=relations(wwi_schema()))
 
     mirror(Project(fake))
 

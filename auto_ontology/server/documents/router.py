@@ -116,7 +116,7 @@ def _reads_passages(request: Request) -> bool:
     """Whether the caller's role may read the passages feature group, and
     so the quotes and the passages' places: the members who may read a
     source's values."""
-    return may_read_values(current_caller(request), personal=False)
+    return may_read_values(current_caller(request))
 
 
 def _project_id() -> int | None:

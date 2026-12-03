@@ -11,12 +11,7 @@ from typing import Any
 
 import pytest
 
-from auto_ontology.entities.aliases import (
-    AliasRow,
-    EntityType,
-    MemoryAliasStore,
-    readable,
-)
+from auto_ontology.entities.aliases import AliasRow, EntityType, MemoryAliasStore
 from auto_ontology.entities.mentions import find_mentions, name_spans, spans
 from auto_ontology.entities.tests.fakes import (
     CONTACT,
@@ -179,29 +174,8 @@ def test_an_embedder_that_fails_skips_only_the_embedding_lookup(store) -> None:
     assert found.embedding_skipped == "ConnectionError: embedder unreachable"
 
 
-def test_personal_data_is_not_looked_at_for_a_member_who_may_not_read_it(
-    store,
-) -> None:
-    public = readable(store, personal=False)
-
-    assert (
-        find_mentions(
-            "Orders of Jo Smith", [CONTACT], public, embed=RecordingEmbedder()
-        ).mentions
-        == []
-    )
-
-    (mention,) = find_mentions("Orders of J. Smith", [CONTACT], public).mentions
-    (entity,) = mention.entities
-    assert [alias.raw_value for alias in entity.aliases] == ["J. Smith"]
-    assert entity.canonical_name == "", "the name may be the personal spelling"
-    assert "Jo Smith" not in repr(mention)
-
-
-def test_a_member_who_may_read_personal_data_finds_it(store) -> None:
-    (mention,) = find_mentions(
-        "Orders of Jo Smith", [CONTACT], readable(store, personal=True)
-    ).mentions
+def test_a_spelling_of_personal_data_is_found_like_any_other(store) -> None:
+    (mention,) = find_mentions("Orders of Jo Smith", [CONTACT], store).mentions
 
     (entity,) = mention.entities
     assert entity.canonical_name == "Jo Smith"

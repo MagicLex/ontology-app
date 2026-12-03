@@ -138,7 +138,7 @@ describe('AnswerSourcesSection', () => {
 		expect(text).toContain('"I.B.M." is Customer "IBM", matched a stored spelling.');
 		expect(text).toContain("crm.public.accounts.name: 'IBM', 'I.B.M.'");
 		expect(text).toContain(
-			'"Jo Smyth" is a Contact (name withheld: personal data), nearest stored name, similarity 0.91.',
+			'"Jo Smyth" is a Contact entity, nearest stored name, similarity 0.91.',
 		);
 		expect(screen.getByRole('list', { name: 'Entity resolutions' }).children).toHaveLength(2);
 	});

@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from auto_ontology.entities.adjudicate import Candidate
 from auto_ontology.entities.aliases import AliasRow, EntityType, MemoryAliasStore
 from auto_ontology.entities.normalize import normalise
-from auto_ontology.entities.personal import PersonalColumns
 
 DIMENSION = 64
 
@@ -154,13 +153,3 @@ def sample_aliases() -> MemoryAliasStore:
         ],
     )
     return store
-
-
-def linked(store: MemoryAliasStore) -> PersonalColumns:
-    """Every column ``store`` has a row of, linked to its Term and tagged as
-    the rows say."""
-    rows = [row for kind in store.rows.values() for row in kind.values()]
-    return PersonalColumns(
-        linked=frozenset(row.location[:4] for row in rows),
-        tagged=frozenset(row.location[:4] for row in rows if row.pii),
-    )

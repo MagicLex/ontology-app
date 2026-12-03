@@ -234,12 +234,7 @@ RESOLUTION = {
 
 
 class ResolvingWorker(Worker):
-    """A run whose first phase resolved a name, and records what it was asked."""
-
-    asked: list[dict[str, Any]] = []
-
-    def submit(self, *_args: Any, **kwargs: Any) -> None:
-        ResolvingWorker.asked.append(kwargs)
+    """A run whose first phase resolved a name."""
 
     sources = {**Worker.sources, "entity_resolutions": [RESOLUTION]}
 
@@ -252,7 +247,6 @@ def test_the_entities_resolved_before_the_agent_are_in_the_sources_only(
             return ResolvingWorker()
 
     monkeypatch.setattr(chat, "get_pool", ResolvingPool)
-    ResolvingWorker.asked.clear()
     conversation_id = str(uuid.uuid4())
 
     response = client.post(
@@ -272,8 +266,6 @@ def test_the_entities_resolved_before_the_agent_are_in_the_sources_only(
         RESOLUTION
     ]
     assert record.entity_resolution_skipped is None
-    # A Data scientist may not read the values of a column tagged PII.
-    assert ResolvingWorker.asked[0]["read_personal"] is False
     history = client.get(
         f"/api/conversations/{conversation_id}", headers=_signed(SCIENTIST)
     ).json()["messages"]
