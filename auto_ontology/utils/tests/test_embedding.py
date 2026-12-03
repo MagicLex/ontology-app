@@ -440,3 +440,18 @@ def test_first_attempt_success_does_not_sleep() -> None:
 
     assert result is not None and not result.empty
     assert slept == []
+
+
+def test_hopsable_mode_sends_the_build_deployments_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EMBED_HOPSABLE", "true")
+    monkeypatch.setenv("EMBED_DEPLOYMENT", "ignored")
+    monkeypatch.setenv("EMBED_ENDPOINT", "hopsable_embeddings/embedder")
+    monkeypatch.setenv("EMBED_MODEL", "bge_small_en_v1_5")
+
+    params = embedding.get_embed_params()
+
+    assert (params.hopsable, params.deployment, params.cpu) == (True, "", False)
+    assert (params.inference_batch_size, params.nim_http_max_concurrent) == (64, 2)
+    assert params.model_name == "bge_small_en_v1_5"

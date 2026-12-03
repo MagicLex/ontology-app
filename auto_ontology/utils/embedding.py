@@ -23,7 +23,9 @@ that Python predictor deployment of the project instead, through
 :mod:`auto_ontology.hopsworks.embedding_deployment`, with the input type
 beside each text. With ``EMBED_CPU`` set (``embedding.mode: cpu``) they go to
 the model in this process, or in a chat worker to the app's
-(:mod:`auto_ontology.hopsworks.embedding_cpu`).
+(:mod:`auto_ontology.hopsworks.embedding_cpu`). With ``EMBED_HOPSABLE`` set
+(``embedding.mode: hopsable``) they go to Hopsable's platform deployment
+(:mod:`auto_ontology.hopsworks.embedding_hopsable`).
 """
 
 from __future__ import annotations
@@ -66,6 +68,11 @@ _TEXT_PREFIXED_MODELS = ("nemotron-3.5-embed-1b-nvfp4",)
 # skill's deployment scales out to.
 _DEPLOYMENT_BATCH = 256
 _DEPLOYMENT_CONCURRENCY = 4
+
+# Hopsable's build deployment takes 64 texts a call and runs 2 at a time
+# (hopsworks_agents.embed.BUILD_BATCH; its EMBED_SLOTS).
+_HOPSABLE_BATCH = 64
+_HOPSABLE_CONCURRENCY = 2
 
 # Per-request retries inside the client, for 408/409/429/5xx and dropped
 # connections. They back off for seconds; the chunk-level retry below is the
@@ -111,6 +118,9 @@ class EmbedParams:
     #: The model of ``embedding.mode: cpu`` embeds instead of the endpoint;
     #: ``embed_invoke_url``, where its files are, is then only logged.
     cpu: bool = False
+    #: Hopsable's platform deployment embeds instead of the endpoint
+    #: (``embedding.mode: hopsable``); ``embed_invoke_url`` is then only logged.
+    hopsable: bool = False
 
 
 def get_embed_params() -> EmbedParams:
@@ -129,6 +139,14 @@ def get_embed_params() -> EmbedParams:
             inference_batch_size=_DEPLOYMENT_BATCH,
             # One model, which runs one pass at a time.
             nim_http_max_concurrent=1,
+        )
+    if resolve("EMBED", "HOPSABLE") == "true":
+        return EmbedParams(
+            embed_invoke_url=endpoint,
+            model_name=model,
+            hopsable=True,
+            inference_batch_size=_HOPSABLE_BATCH,
+            nim_http_max_concurrent=_HOPSABLE_CONCURRENCY,
         )
     deployment = resolve("EMBED", "DEPLOYMENT")
     if deployment:
@@ -245,11 +263,21 @@ def embed_texts(
             )
         vectors[index] = list(vector)
 
-    if params.deployment or params.cpu:
+    if params.deployment or params.cpu or params.hopsable:
         # Requests of similar lengths pad less in the predictor's passes.
         to_send.sort(key=lambda i: len(stripped[i]))
 
-    if params.cpu:
+    if params.hopsable:
+        from auto_ontology.hopsworks import embedding_hopsable
+
+        # hopsworks_agents.embed keeps its own deadline and 429 waits, so
+        # timeout and retries do not apply.
+        def _embed_batch(indices: tuple[int, ...]) -> None:
+            found = embedding_hopsable.embed([stripped[i] for i in indices], input_type)
+            for index, vector in zip(indices, found, strict=True):
+                _keep(index, vector)
+
+    elif params.cpu:
         from auto_ontology.hopsworks import embedding_cpu
 
         def _embed_batch(indices: tuple[int, ...]) -> None:
