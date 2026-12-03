@@ -70,7 +70,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from auto_ontology.documents.items import (
@@ -407,26 +407,47 @@ class Ends:
     (``system``), the system's one a term of the run matched (``matched``,
     to its id), or one the run's documents define or the graph states
     (``named``, to its name). A term of the run that matched nothing and
-    is generic or has no definition names none."""
+    is generic or has no definition names none, and a name that terms of
+    the run matched to two Terms names neither, as in
+    :func:`~.matching.by_the_run`."""
 
     system: Names
     matched: dict[str, str] = field(default_factory=dict)
     named: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def of(cls, snapshot: Snapshot, terms: Iterable[TermItem]) -> Ends:
+    def of(
+        cls,
+        snapshot: Snapshot,
+        terms: Iterable[TermItem],
+        rewritten: Collection[str] = (),
+    ) -> Ends:
+        """The ends ``terms`` and ``snapshot`` give, of which a Term only
+        documents of the run define is stated still unless the run writes
+        each of them (``rewritten``, ids): one it leaves as it was keeps
+        its last extraction."""
         ends = cls(Names(snapshot.terms))
+        matched: dict[str, set[str]] = {}
         for term in terms:
             if term.match is None and (term.generic or not term.definition):
                 continue
             for name in (term.name, *(s.text for s in term.synonyms)):
                 if term.match is not None:
-                    ends.matched.setdefault(name_key(name), term.match)
+                    matched.setdefault(name_key(name), set()).add(term.match)
                 else:
                     ends.named.setdefault(name_key(name), term.name)
-        for stated in snapshot.stated:
-            for name in (stated.name, *stated.synonyms):
-                ends.named.setdefault(name_key(name), stated.name)
+        ends.matched = {key: ids.pop() for key, ids in matched.items() if len(ids) == 1}
+        stated = [
+            *snapshot.stated,
+            *(
+                term
+                for term, definers in snapshot.pending_stated
+                if not set(definers) <= set(rewritten)
+            ),
+        ]
+        for term in stated:
+            for name in (term.name, *term.synonyms):
+                ends.named.setdefault(name_key(name), term.name)
         return ends
 
     def known(self, name: str) -> bool:

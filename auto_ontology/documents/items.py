@@ -262,12 +262,16 @@ class Snapshot:
     """The part of the graph extraction reads: the tables and columns, the
     Terms of the semantic layer, the data sources, and ``stated``, the
     Terms documents made that nobody rejected and that a document not
-    extracted again in the run defines or a person decided or edited."""
+    extracted again in the run defines or a person decided or edited.
+    ``pending_stated`` are the other Terms documents made that nobody
+    rejected, each with the ids of the documents to extract that define
+    them: stated still unless the run writes each of those."""
 
     tables: tuple[CatalogTable, ...] = ()
     terms: tuple[SystemTerm, ...] = ()
     sources: tuple[DataSource, ...] = ()
     stated: tuple[SystemTerm, ...] = ()
+    pending_stated: tuple[tuple[SystemTerm, tuple[str, ...]], ...] = ()
 
     def table_named(self, name: str) -> CatalogTable | None:
         """The table whose name or alias is ``name``, ignoring case; a

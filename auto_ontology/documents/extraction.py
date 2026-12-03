@@ -27,6 +27,16 @@ other documents to match and relate to, and the Terms it defines are kept
 (``awaited``) for the relations the others make to them. A dictionary's
 header is read before the budget is checked, so a document the budget then
 leaves for the next run is incomplete too when that call failed.
+
+A Term that only documents of the run define is stated still, for the
+ends of relations, unless the run writes each of them: one that waits or
+failed keeps its last extraction. A document is written but ``held``, to
+be extracted again, when one of its relations needs a definition the run
+does not have yet: an end is a Term only an incomplete document of the run
+defines, or names no Term while a document of the run is incomplete or
+waits with nothing of it in the graph. A document is held once
+(:attr:`Pending.held`): the next extraction of it stands, so that one that
+keeps failing holds no other for good.
 """
 
 from __future__ import annotations
@@ -48,7 +58,14 @@ from auto_ontology.documents.matching import (
 )
 from auto_ontology.documents.model import ReadDocument
 from auto_ontology.documents.store import PassageRow
-from auto_ontology.documents.vocabulary import Ends, Identifiers, Refusals
+from auto_ontology.documents.vocabulary import (
+    GENERIC,
+    REFUSED_TERM,
+    UNDEFINED,
+    Ends,
+    Identifiers,
+    Refusals,
+)
 from auto_ontology.documents.writes import DocumentInfo, DocumentWrite, build
 
 #: Model calls a run makes unless ``--extract-calls`` says.
@@ -56,6 +73,10 @@ EXTRACT_CALLS = 200
 
 #: ``texts -> vectors``, each embedded the same way.
 Embed = Callable[[list[str]], list[Sequence[float] | None]]
+
+#: Why a relation is refused when an end names no Term, which a document
+#: the run has not read whole may yet define.
+_NO_TERM = tuple(f"relation: {why}" for why in (UNDEFINED, GENERIC, REFUSED_TERM))
 
 
 @dataclass(frozen=True)
@@ -67,6 +88,11 @@ class Pending:
     read: ReadDocument
     passages: tuple[PassageRow, ...]
     role_words: tuple[str, ...] = ()
+    #: Whether the graph holds an extraction of it, whose Terms the others
+    #: relate to while it waits.
+    written: bool = True
+    #: Whether a recent run held it: what this run extracts of it stands.
+    held: bool = False
 
 
 @dataclass
@@ -84,6 +110,9 @@ class ExtractionReport:
     #: which the end of the run keeps, with what cites them, until they are
     #: written.
     awaited: list[str] = field(default_factory=list)
+    #: Document paths written but left to extract again, since a relation
+    #: of theirs needs a definition the run does not have yet.
+    held: list[str] = field(default_factory=list)
     calls: int = 0
     failed_calls: int = 0
     input_tokens: int = 0
@@ -201,6 +230,7 @@ def extract_items(
     found_items: list[
         tuple[Pending, Extraction, Identifiers, set[str], list[TermItem], bool]
     ] = []
+    rest: Sequence[Pending] = ()
     for index, document in enumerate(pending):
         failed = model.usage.failed
         reader = DictionaryReader(snapshot, roles, document.role_words)
@@ -254,7 +284,17 @@ def extract_items(
         report.matched.update(
             f"by_{term.matched_by}" if term.matched_by else "new" for term in terms
         )
-    ends = Ends.of(snapshot, (t for _, items, *_ in found_items for t in items.terms))
+    rewritten = {document.info.id for document, *_, done in found_items if done}
+    ends = Ends.of(
+        snapshot, (t for _, items, *_ in found_items for t in items.terms), rewritten
+    )
+    # The same without the terms of the incomplete documents.
+    written = Ends.of(
+        snapshot,
+        (t for _, items, *_, done in found_items if done for t in items.terms),
+        rewritten,
+    )
+    unknown = bool(report.incomplete) or any(not p.written for p in rest)
     kept: list[Extracted] = []
     awaited: set[str] = set()
     for document, items, identifiers, refused, coded, complete in found_items:
@@ -273,6 +313,13 @@ def extract_items(
             items.relations, items.acronyms, identifiers, ends, refused | more
         )
         refusals.update(related)
+        waits = any(
+            not written.known(end)
+            for relation in items.relations
+            for end in (relation.source, relation.target)
+        ) or (unknown and any(related.counts[why] for why in _NO_TERM))
+        if waits and not document.held:
+            report.held.append(document.info.path)
         _count(report, items)
         kept.append(Extracted(document, items))
     report.awaited = sorted(awaited)

@@ -104,7 +104,7 @@
     "remove_documents": "(document_ids: 'Iterable[str]') -> 'WriteCounts'",
     "snapshot": "(extracting: 'Iterable[str]' = ()) -> 'Snapshot'",
     "term_items": "(term_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
-    "write_document": "(write: 'w.DocumentWrite', extraction_version: 'int') -> 'WriteCounts'"
+    "write_document": "(write: 'w.DocumentWrite', extraction_version: 'int', *, held: 'bool' = False) -> 'WriteCounts'"
   },
   "entity_columns": {
     "certify": "(column_id: 'str', term_id: 'str', *, by: 'str | None') -> 'dict[str, Any]'",

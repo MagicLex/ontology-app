@@ -9,11 +9,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
+
 from auto_ontology.documents import vocabulary
 from auto_ontology.documents.extraction import Pending, extract_documents
 from auto_ontology.documents.items import (
     AcronymItem,
     Citation,
+    Extraction,
     RelationItem,
     Snapshot,
     Synonym,
@@ -28,10 +31,11 @@ from auto_ontology.documents.vocabulary import (
     GENERIC,
     IDENTIFIER,
     NO_DEFINITION,
+    UNDEFINED,
     Ends,
     Identifiers,
 )
-from auto_ontology.documents.writes import DocumentInfo
+from auto_ontology.documents.writes import DocumentInfo, build
 
 CITED = Citation("p", "q")
 
@@ -190,6 +194,39 @@ def test_a_generic_word_is_kept_only_as_a_term_the_system_or_run_has() -> None:
         ("Buying group", None),
     ]
     assert dict(refused.counts) == {GENERIC: 1} and names == {"invoice"}
+
+
+@pytest.mark.parametrize("glossary_first", [True, False])
+def test_a_synonym_two_matched_terms_share_is_no_relation_end(
+    glossary_first: bool,
+) -> None:
+    """The glossary's Sales order and the handbook's Customer, each matched
+    to the system's Term, both list note; the order guide names note only as
+    the end of a relation, which is no Term, in either order of the run."""
+    snapshot = Snapshot(
+        terms=(
+            SystemTerm("t-order", "Sales Order"),
+            SystemTerm("t-customer", "Customer"),
+            SystemTerm("t-product", "Product"),
+        )
+    )
+    order = term("Sales order", match="t-order", synonyms=(Synonym("note"),))
+    customer = term("Customer", match="t-customer", synonyms=(Synonym("note"),))
+    found = [order, customer] if glossary_first else [customer, order]
+    guide = Extraction(
+        relations=[RelationItem("RELATED_TO", "Note", "Product", CITED, "lists")]
+    )
+    info = DocumentInfo("d" * 32, f"{ROOT}/wwi_order_guide.docx", "g", ("guide",), "h")
+
+    ends = Ends.of(snapshot, found)
+    kept, refused = vocabulary.relations(
+        guide.relations, [], Identifiers(snapshot), ends, set()
+    )
+
+    assert not ends.known("note")
+    assert kept == []
+    assert dict(refused.counts) == {f"relation: {UNDEFINED}": 1}
+    assert build(info, guide, snapshot, ends).links == []
 
 
 def test_a_relation_needs_two_ends_that_are_terms() -> None:

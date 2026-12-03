@@ -139,9 +139,11 @@ def snapshot(extracting: Iterable[str] = ()) -> Snapshot:
     layer, its data sources, and the Terms documents made that nobody
     rejected: what a document is matched against. Of those, a Term that no
     document outside ``extracting`` (ids) defines, and no person certified
-    or edited, is left out: the documents of ``extracting`` state it again
-    by the run's rules or not at all, and one that is only named, as the
-    end of a relation, is no Term to relate to. Likewise a Term of the
+    or edited, is not ``stated``: the documents of ``extracting`` state it
+    again by the run's rules or not at all, and one that is only named, as
+    the end of a relation, is no Term to relate to. It is in
+    ``pending_stated`` with the documents of ``extracting`` that define
+    it, for a run that writes only some of them. Likewise a Term of the
     semantic layer has no synonym that only those documents added and no
     person certified: a term matched to it by meaning in an older
     extraction would match it by that synonym ever after.
@@ -255,7 +257,39 @@ def snapshot(extracting: Iterable[str] = ()) -> Snapshot:
             rejected=REJECTED,
         )
     ]
-    return Snapshot(tuple(tables), tuple(terms), tuple(sources), tuple(stated))
+    pending = [
+        (
+            SystemTerm(
+                row["id"],
+                row["name"],
+                row["description"],
+                tuple(row["synonyms"] or ()),
+                source=graph_schema.DOCUMENT_SOURCE,
+            ),
+            tuple(sorted(row["definers"])),
+        )
+        for row in cypher.read(
+            "MATCH (t:Term {source: $document})\n"
+            f"WHERE {_STATE.format('t')} = $extracted\n"
+            "  AND NOT coalesce(t.name_certified, false)\n"
+            "  AND NOT coalesce(t.description_certified, false)\n"
+            "  AND t.modified_by IS NULL\n"
+            "  AND NOT EXISTS { MATCH (t)-[c:CITES]->(d:Document)\n"
+            f"    WHERE NOT d.id IN $extracting AND {_DEFINES} }}\n"
+            "RETURN t.id AS id, t.name AS name, t.description AS description,\n"
+            "  t.synonyms AS synonyms,\n"
+            "  [(t)-[c:CITES]->(d:Document)\n"
+            f"    WHERE d.id IN $extracting AND {_DEFINES} | d.id] AS definers\n"
+            "ORDER BY id",
+            document=graph_schema.DOCUMENT_SOURCE,
+            extracted=EXTRACTED,
+            extracting=extracting,
+        )
+        if row["definers"]
+    ]
+    return Snapshot(
+        tuple(tables), tuple(terms), tuple(sources), tuple(stated), tuple(pending)
+    )
 
 
 def extracted() -> dict[str, tuple[str | None, int | None, tuple[str, ...]]]:
@@ -276,18 +310,21 @@ def extracted() -> dict[str, tuple[str | None, int | None, tuple[str, ...]]]:
 # region Writing a document
 
 
-def write_document(write: w.DocumentWrite, extraction_version: int) -> WriteCounts:
+def write_document(
+    write: w.DocumentWrite, extraction_version: int, *, held: bool = False
+) -> WriteCounts:
     """Apply ``write``, one document's extraction, as what changed since
     the document's last one, and record its extraction key and
-    ``extraction_version`` as extracted. One transaction."""
+    ``extraction_version`` as extracted; a ``held`` one records neither,
+    so that the next run extracts it again. One transaction."""
     document = write.document
     counts = WriteCounts()
     with graph_transaction(), provenance.source(Source.DOCUMENT, document.path):
         cited = _cited_shared(document.id)
         cypher.merge_node(
             _DOCUMENT,
-            _document_values(document, extraction_version),
-            on_match=_document_values(document, extraction_version),
+            _document_values(document, None if held else extraction_version),
+            on_match=_document_values(document, None if held else extraction_version),
         )
         ids = _actual_ids(write)
         _remove_stale(document.id, write, ids, counts)
@@ -361,7 +398,7 @@ def _describe(term_ids: Iterable[str]) -> None:
         )
 
 
-def _document_values(document: w.DocumentInfo, version: int) -> dict[str, Any]:
+def _document_values(document: w.DocumentInfo, version: int | None) -> dict[str, Any]:
     return {
         "id": document.id,
         "path": document.path,
@@ -369,7 +406,11 @@ def _document_values(document: w.DocumentInfo, version: int) -> dict[str, Any]:
         "kinds": list(document.kinds),
         "content_hash": document.content_hash,
         "status": "read",
-        "extracted_hash": document.extraction_key or document.content_hash,
+        "extracted_hash": (
+            None
+            if version is None
+            else document.extraction_key or document.content_hash
+        ),
         "extraction_version": version,
     }
 

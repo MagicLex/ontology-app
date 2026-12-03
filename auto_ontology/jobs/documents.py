@@ -44,15 +44,20 @@ of :data:`~auto_ontology.documents.extract.EXTRACTION_VERSION` is extracted
 model calls a run, the rest on the next run, and written
 (:mod:`auto_ontology.dal.documents`); one a model call failed on keeps
 what the graph holds of it, and stays to extract, until a run extracts it
-whole, after the other documents of the next run, so that one that keeps
-failing does not spend every run's budget first; a document gone, or that
-failed to read, is taken out of the graph.
+whole; one held for a definition the run did not have yet is written and
+stays to extract once more; a document gone, or that failed to read, is
+taken out of the graph. The documents to extract go in the order the last
+:data:`HISTORY_RUNS` run reports give: first those none of them left
+incomplete or held, by path; then those left incomplete, the one whose
+last failure is oldest first, so that documents that keep failing do not
+spend every run's budget before the others; then the held ones.
 The graph is published once, as ``documents``, when the run changed it.
 The run report's ``extraction`` says what was extracted, dropped and why,
 refused as no Term and why, matched, unmatched, written and kept, what a
 failed model call left to extract (``incomplete``) and the Terms kept for
-it (``awaited``), the calls and tokens spent, and the system's language,
-recorded from the passages the first time none is configured or recorded.
+it (``awaited``), the documents held (``held``), the calls and tokens
+spent, and the system's language, recorded from the passages the first
+time none is configured or recorded.
 
 Every changed document is split before any is embedded, and the run logs
 and reports how many passages it will embed and how long that takes at
@@ -136,6 +141,9 @@ from auto_ontology.hopsworks.config import DocumentsEntry, OntologyConfig
 from auto_ontology.pii_detection.text import redact
 
 logger = logging.getLogger(__name__)
+
+#: Run reports the order of the documents to extract is read from.
+HISTORY_RUNS = 20
 
 DOCUMENTS_LEASE = "documents"
 #: Pages a run sends to the vision model unless ``--scan-pages`` says.
@@ -805,13 +813,13 @@ def extract_and_write(
     *,
     budget: int = EXTRACT_CALLS,
     match_embed: MatchEmbed | None = None,
-    retried: Collection[str] = (),
+    history: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The second half of ``run``, on the bound graph: take the documents
     that are gone or failed out of it, extract the readable ones whose
     statements are not of their current version, within ``budget`` model
-    calls, by path, those of ``retried`` (paths, the previous run's
-    ``incomplete``) last, and write them. Returns the run report's
+    calls, in the order ``history`` (the ``extraction`` of recent run
+    reports, oldest first) gives, and write them. Returns the run report's
     ``extraction``, whose ``compile_inputs_changed`` says whether what
     compile reads changed: a Term, a description or a synonym."""
     from auto_ontology.dal import documents as graph
@@ -822,19 +830,30 @@ def extract_and_write(
     readable = {i: row for i, row in rows.items() if row.status == "read"}
     done = graph.extracted()
     removed = graph.remove_documents([i for i in done if i not in readable])
+    last_failed, was_held = _history(history)
     waiting = sorted(
         (
             row
             for i, row in readable.items()
             if done.get(i) != (extraction_key(row), EXTRACTION_VERSION, _kinds(row))
         ),
-        key=lambda row: (row.path in retried, row.path),
+        key=lambda row: (
+            (1, last_failed[row.path], row.path)
+            if row.path in last_failed
+            else (2 if row.path in was_held else 0, 0, row.path)
+        ),
     )
     pending: list[Pending] = []
     failed: list[dict[str, str]] = []
     for row in waiting:
         try:
-            pending.append(run.pending(row))
+            pending.append(
+                replace(
+                    run.pending(row),
+                    written=row.document_id in done,
+                    held=row.path in was_held,
+                )
+            )
         except Exception as error:
             logger.exception("Could not read %s for extraction", row.path)
             failed.append(
@@ -849,8 +868,13 @@ def extract_and_write(
     run.report.time("extract", started)
     started = time.perf_counter()
     counts = graph.WriteCounts()
+    held = set(report.held)
     for write in writes:
-        counts.add(graph.write_document(write, EXTRACTION_VERSION))
+        counts.add(
+            graph.write_document(
+                write, EXTRACTION_VERSION, held=write.document.path in held
+            )
+        )
     counts.removed += graph.drop_undefined(term_id(name) for name in report.awaited)
     changed = graph.compile_inputs() != before
     run.report.time("graph", started)
@@ -933,19 +957,35 @@ def start_compile(
         return f"not started: {type(error).__name__}: {error}"
 
 
-def last_incomplete(directory: Path) -> set[str]:
-    """The paths of the documents the newest run report under
-    ``directory``/documents/runs left ``incomplete``; none when there is no
-    report or it cannot be read."""
-    newest = max((directory / "documents" / "runs").glob("*.json"), default=None)
-    if newest is None:
-        return set()
-    try:
-        found = json.loads(newest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        logger.exception("Could not read the run report %s", newest)
-        return set()
-    return set((found.get("extraction") or {}).get("incomplete") or ())
+def recent_extractions(
+    directory: Path, runs: int = HISTORY_RUNS
+) -> list[dict[str, Any]]:
+    """The ``extraction`` of each of the newest ``runs`` run reports under
+    ``directory``/documents/runs, oldest first; one that cannot be read is
+    left out."""
+    found: list[dict[str, Any]] = []
+    for path in sorted((directory / "documents" / "runs").glob("*.json"))[-runs:]:
+        try:
+            found.append(
+                json.loads(path.read_text(encoding="utf-8")).get("extraction") or {}
+            )
+        except (OSError, ValueError, AttributeError):
+            logger.exception("Could not read the run report %s", path)
+    return found
+
+
+def _history(
+    history: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, int], set[str]]:
+    """Of ``history``, oldest first: the index of the last run that left
+    each document incomplete, by path, and the paths of those a run held."""
+    last_failed: dict[str, int] = {}
+    held: set[str] = set()
+    for at, extraction in enumerate(history):
+        for path in extraction.get("incomplete") or ():
+            last_failed[path] = at
+        held.update(extraction.get("held") or ())
+    return last_failed, held
 
 
 def write_report(report: Report, directory: Path, now: datetime) -> Path | None:
@@ -1051,7 +1091,7 @@ def main(argv: list[str]) -> int:
                 LangchainModel(get_llm_client),
                 budget=args.extract_calls,
                 match_embed=lambda texts: embed_texts(texts, params, "query"),
-                retried=last_incomplete(system_directory()),
+                history=recent_extractions(system_directory()),
             )
             publish_changes(published, "documents", start)
     # After the leases are released, which the compile job takes in its own

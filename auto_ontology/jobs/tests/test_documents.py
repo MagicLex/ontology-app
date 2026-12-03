@@ -560,32 +560,50 @@ def _relations() -> set[tuple[str, str, str]]:
     }
 
 
+#: The desk's notes on buying groups, which only the desk glossary defines.
+RELATES = b"# Desk notes\n\nA customer is part of a buying group.\n"
+#: The desk's notes on its hours, which relate nothing.
+HOURS = b"# Desk notes\n\nThe desk opens at eight.\n"
+BUYING_GROUP = {("PART_OF", "Customer", "Buying group")}
+
+
+def _stamped(path: str) -> bool:
+    """Whether the graph records the document as extracted at the current
+    version."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.extract import EXTRACTION_VERSION
+
+    return graph.extracted()[document_id(path)][1] == EXTRACTION_VERSION
+
+
 def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
     world, sales, desk
 ) -> None:
     """The notes relate the system's Customer to the Buying group, which
     only the desk glossary defines, and the glossary fails on its second
-    section: the relation outlives that run and stays once the glossary is
-    extracted whole, and goes with the Term once it no longer defines it."""
+    section: the relation outlives that run, the notes are held, and both
+    are extracted on the next; the relation goes with the Term once the
+    glossary no longer defines it."""
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, b"# Desk notes\n\nA customer is part of a buying group.\n")
-    related = {("PART_OF", "Customer", "Buying group")}
+    world.files.put(NOTES, RELATES)
 
     world.run(DESK)
     first = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
 
     assert (first["extracted"], first["incomplete"]) == (1, [desk])
-    assert first["awaited"] == ["Buying group"]
-    assert _relations() == related
+    assert (first["awaited"], first["held"]) == (["Buying group"], [NOTES])
+    assert _relations() == BUYING_GROUP
+    assert not _stamped(NOTES)
 
     world.run(DESK)
-    second = extract_and_write(world.last, oracle_model())
+    second = extract_and_write(world.last, oracle_model(), history=[first])
 
-    assert (second["documents"], second["extracted"]) == (1, 1)
-    assert _relations() == related
+    assert (second["documents"], second["extracted"], second["held"]) == (2, 2, [])
+    assert _relations() == BUYING_GROUP
     assert {"Buying group", "Backorder"} <= _terms()
+    assert _stamped(NOTES) and _stamped(desk)
 
     without = world.files.files[desk][0].replace(
         b"A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees "
@@ -594,10 +612,89 @@ def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
     )
     world.files.put(desk, without, datetime(2026, 12, 2, tzinfo=UTC))
     world.run(DESK)
-    extract_and_write(world.last, oracle_model())
+    extract_and_write(world.last, oracle_model(), history=[first, second])
 
     assert "Buying group" not in _terms()
     assert _relations() == set()
+
+
+def test_a_relation_waits_for_its_definition_through_a_deferred_run(
+    world, sales, desk
+) -> None:
+    """The glossary fails, then the budget defers it behind the desk's hours,
+    then it is extracted whole: the held notes are extracted after it, and
+    their relation is there."""
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.files.put(NOTES, RELATES)
+    world.run(DESK)
+    failed = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
+    assert (failed["incomplete"], failed["held"]) == ([desk], [NOTES])
+
+    world.files.put(f"{ROOT}/desk/wwi_desk_hours.md", HOURS)
+    world.run(DESK)
+    deferred = extract_and_write(world.last, oracle_model(), budget=1, history=[failed])
+    assert (deferred["extracted"], deferred["waiting"]) == (1, [desk, NOTES])
+
+    world.run(DESK)
+    whole = extract_and_write(world.last, oracle_model(), history=[failed, deferred])
+
+    assert (whole["extracted"], whole["incomplete"], whole["held"]) == (2, [], [])
+    assert _relations() == BUYING_GROUP
+    assert _stamped(NOTES) and _stamped(desk)
+
+
+def test_a_held_document_is_extracted_once_more_and_then_stands(
+    world, sales, desk
+) -> None:
+    """The glossary fails on every run: the notes are held on the first and
+    extracted again on the second, which records them as extracted."""
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.files.put(NOTES, RELATES)
+    reports: list[dict] = []
+    for _ in range(3):
+        world.run(DESK)
+        reports.append(
+            extract_and_write(
+                world.last, oracle_model(fails_on="Backorder"), history=reports
+            )
+        )
+
+    assert [r["held"] for r in reports] == [[NOTES], [], []]
+    assert [r["documents"] for r in reports] == [2, 2, 1]
+    assert _stamped(NOTES)
+
+
+def test_a_relation_to_a_waiting_documents_term_is_kept(world, sales, desk) -> None:
+    """Both documents were extracted by version 8, so both are extracted
+    again; the bulletin goes first and the budget leaves the glossary,
+    whose definition of the Buying group the bulletin's relation keeps."""
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+    from auto_ontology.store import cypher
+
+    bulletin = f"{ROOT}/desk/wwi_desk_bulletin.md"
+    world.files.put(bulletin, RELATES)
+    world.run(DESK)
+    extract_and_write(world.last, oracle_model())
+    assert _relations() == BUYING_GROUP
+    cypher.write("MATCH (d:Document) SET d.extraction_version = 8")
+
+    world.run(DESK)
+    first = extract_and_write(world.last, oracle_model(), budget=1)
+
+    assert (first["extracted"], first["waiting"], first["held"]) == (1, [desk], [])
+    assert _relations() == BUYING_GROUP
+    assert _stamped(bulletin)
+
+    world.run(DESK)
+    extract_and_write(world.last, oracle_model(), history=[first])
+
+    assert _relations() == BUYING_GROUP
+    assert _stamped(desk)
 
 
 def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
@@ -609,7 +706,7 @@ def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, b"# Desk notes\n\nThe desk opens at eight.\n")
+    world.files.put(NOTES, HOURS)
 
     world.run(DESK)
     first = extract_and_write(world.last, oracle_model(fails_on="Backorder"), budget=2)
@@ -618,14 +715,37 @@ def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
 
     world.run(DESK)
     second = extract_and_write(
-        world.last,
-        oracle_model(fails_on="Backorder"),
-        budget=2,
-        retried=first["incomplete"],
+        world.last, oracle_model(fails_on="Backorder"), budget=2, history=[first]
     )
 
     assert (second["extracted"], second["waiting"]) == (1, [desk])
     assert set(graph.extracted()) == {document_id(NOTES)}
+
+
+def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> None:
+    """Two copies of the desk glossary each spend a run's budget and fail;
+    the notes after them by path are extracted by the third run."""
+    from auto_ontology.documents.tests.support import desk_glossary, oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    copy = f"{ROOT}/desk/wwi_desk_glossary_2.md"
+    world.files.put(copy, desk_glossary())
+    world.files.put(NOTES, HOURS)
+    reports: list[dict] = []
+    for _ in range(3):
+        world.run(DESK)
+        reports.append(
+            extract_and_write(
+                world.last,
+                oracle_model(fails_on="Backorder"),
+                budget=2,
+                history=reports,
+            )
+        )
+
+    assert [r["incomplete"] for r in reports] == [[desk], [copy], []]
+    assert reports[2]["extracted"] == 1
+    assert _stamped(NOTES)
 
 
 def test_a_document_an_earlier_version_wrote_in_part_is_extracted_again(
@@ -866,8 +986,8 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     assert [handbook] in [
         json.loads(path.read_text())["extraction"]["incomplete"] for path in reports
     ]
-    assert job.last_incomplete(tmp_path) == {handbook}
-    assert job.last_incomplete(tmp_path / "elsewhere") == set()
+    assert job.recent_extractions(tmp_path)[-1]["incomplete"] == [handbook]
+    assert job.recent_extractions(tmp_path / "elsewhere") == []
 
 
 @pytest.fixture
