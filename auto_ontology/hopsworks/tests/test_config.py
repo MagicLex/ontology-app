@@ -148,6 +148,51 @@ def test_embeddings_can_come_from_a_registry_model_in_the_process() -> None:
     )
 
 
+def test_embeddings_can_come_from_hopsables_platform_deployment() -> None:
+    config = parse(
+        {
+            **copy.deepcopy(DOCUMENT),
+            "embedding": {"mode": "hopsable", "project": "hopsable_embeddings"},
+        }
+    )
+
+    assert (config.embedding.mode, config.embedding.dimension) == ("hopsable", 384)
+    assert config.embedding.project == "hopsable_embeddings"
+    assert (config.embedding.deployment, config.embedding.model) == (None, None)
+
+
+def test_the_override_puts_any_embedding_on_hopsables_deployment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOPS_ONTOLOGY_EMBEDDING", "hopsable")
+
+    config = parse(copy.deepcopy(DOCUMENT))
+
+    # The file's local deployment and its 2048 dimensions do not apply.
+    assert (config.embedding.mode, config.embedding.dimension) == ("hopsable", 384)
+    assert (config.embedding.deployment, config.embedding.model) == (None, None)
+
+
+def test_the_override_keeps_a_hopsable_blocks_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOPS_ONTOLOGY_EMBEDDING", "hopsable")
+    embedding = {"mode": "hopsable", "project": "p", "model": "bge_small_en_v1_5"}
+
+    config = parse({**copy.deepcopy(DOCUMENT), "embedding": embedding})
+
+    assert (config.embedding.project, config.embedding.model) == (
+        "p",
+        "bge_small_en_v1_5",
+    )
+
+
+def test_another_override_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOPS_ONTOLOGY_EMBEDDING", "cpu")
+    with pytest.raises(ConfigError, match="HOPS_ONTOLOGY_EMBEDDING must be hopsable"):
+        parse(copy.deepcopy(DOCUMENT))
+
+
 @pytest.mark.parametrize(
     ("prefixes", "expected"),
     [
@@ -246,7 +291,7 @@ def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
         ),
         (
             lambda d: d["embedding"].update(mode="vllm"),
-            "embedding.mode must be gateway, external, local, deployment or cpu",
+            "embedding.mode must be gateway, external, local, deployment, cpu or hopsable",
         ),
         (
             lambda d: d["embedding"].update(mode="cpu", model=None, model_version=1),
@@ -269,6 +314,10 @@ def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
                 mode="cpu", model_version=1, query_prefix=["query: "]
             ),
             "embedding.query_prefix must be text",
+        ),
+        (
+            lambda d: d["embedding"].update(mode="hopsable", dimension=2048),
+            "embedding.dimension must be 384 in hopsable mode",
         ),
         (lambda d: d["embedding"].update(request="v3"), "embedding.request"),
         (lambda d: d.pop("embedding"), "embedding"),

@@ -29,9 +29,10 @@ EXTERNAL = "external"
 CACHED = "cached"
 STREAM = "stream"
 
-#: The backend's error code for a Platform Intelligence model that is not
-#: configured (``hsfs/core/data_source_api.py``).
-_LLM_NOT_CONFIGURED = 520012
+#: The backend's error codes for a Platform Intelligence model that is not
+#: configured: for the cluster (``hsfs/core/data_source_api.py``), and for the
+#: project (LLM_NOT_CONFIGURED_FOR_PROJECT, hopsworks-ee#3883).
+_LLM_NOT_CONFIGURED = (520012, 520018)
 
 
 class PlatformIntelligenceOff(RuntimeError):
@@ -378,7 +379,7 @@ class HopsworksFeatureStore:
                 body={"columns": columns},
             )
         except Exception as err:
-            if getattr(err, "error_code", None) == _LLM_NOT_CONFIGURED:
+            if getattr(err, "error_code", None) in _LLM_NOT_CONFIGURED:
                 raise PlatformIntelligenceOff(str(err)) from err
             raise
 

@@ -46,6 +46,10 @@ class StrictLLMOutputModel(BaseModel):
 
 RETRY_MAX_ATTEMPTS = 3
 LLM_INVOKE_TIMEOUT_S = int(os.environ.get("LLM_INVOKE_TIMEOUT_S", "120"))
+#: The most output tokens any call asks for, whatever its caller passes:
+#: Hopsable's LLM gateway refuses a call above its per-project ceiling,
+#: 4096 by default.
+LLM_MAX_OUTPUT_TOKENS = int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "4096"))
 
 # Concurrent LLM requests are unbounded here by default. A process-wide cap used
 # to live at this call site, defaulting to 6, to stop semantic compilation's
@@ -236,7 +240,7 @@ def _build_client(
         # No temperature field: o-series models and gpt-5.x with a reasoning
         # effort reject any explicit value, so the provider's default
         # applies unless the client is repeatable.
-        max_tokens=max_tokens,
+        max_tokens=min(max_tokens, LLM_MAX_OUTPUT_TOKENS),
         timeout=LLM_INVOKE_TIMEOUT_S,
         max_retries=0,
         default_headers=headers or None,

@@ -601,3 +601,16 @@ def test_a_refusal_of_temperature_or_seed_is_a_400_that_names_it() -> None:
     assert not refuses(_Status(400, "The response was filtered"))
     assert not refuses(_Status(503, "temperature sensor: upstream unavailable"))
     assert not refuses(TimeoutError("seed"))
+
+
+@pytest.mark.parametrize(("asked", "sent"), [(16384, 4096), (8192, 4096), (1024, 1024)])
+def test_no_call_asks_for_more_output_than_the_cap(asked: int, sent: int) -> None:
+    client = llm_invoke._build_client(
+        model="hopsable-anthropic/claude-sonnet-5-5",
+        api_key="sk-test",
+        base_url="http://gateway.example/v1",
+        max_tokens=asked,
+    )
+
+    payload = client._get_request_payload([HumanMessage(content="hi")])
+    assert payload["max_completion_tokens"] == sent

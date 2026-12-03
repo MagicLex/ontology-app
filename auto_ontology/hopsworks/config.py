@@ -174,9 +174,21 @@ class ModelConfig:
 E5_PREFIXES = {"query": "query: ", "passage": "passage: "}
 
 
+#: ``embedding.mode: hopsable``: the size of the vectors of Hopsable's platform
+#: embedding model, bge-small-en-v1.5.
+HOPSABLE_DIMENSION = 384
+
+#: Set to ``hopsable``, it puts the embedding model on Hopsable's platform
+#: deployment whatever ``ontology.yaml`` names.
+EMBEDDING_OVERRIDE_ENV = "HOPS_ONTOLOGY_EMBEDDING"
+
+
 @dataclass(frozen=True)
 class EmbeddingConfig(ModelConfig):
     dimension: int = 2048
+    #: ``hopsable``: the project that serves the platform deployment; unset,
+    #: ``HOPSABLE_EMBEDDING_PROJECT``.
+    project: str | None = None
     request: str = "v1-prefix"
     #: ``cpu``: the version of the Model Registry model ``model`` names.
     model_version: int | None = None
@@ -501,8 +513,10 @@ def store_root() -> Path:
 _LLM_MODES = ("gateway", "external", "local")
 #: ``deployment`` is a Python predictor deployment of the project, which
 #: answers KServe ``:predict`` rather than the OpenAI API; ``cpu`` a Model
-#: Registry model the app and the jobs load themselves.
-_EMBEDDING_MODES = (*_LLM_MODES, "deployment", "cpu")
+#: Registry model the app and the jobs load themselves; ``hopsable`` the
+#: platform ``embedder`` deployment of Hopsable, called as hopsworks_agents.embed
+#: calls it.
+_EMBEDDING_MODES = (*_LLM_MODES, "deployment", "cpu", "hopsable")
 
 
 def _mode(block: dict[str, Any], key: str, modes: tuple[str, ...] = _LLM_MODES) -> str:
@@ -521,6 +535,13 @@ def _mode(block: dict[str, Any], key: str, modes: tuple[str, ...] = _LLM_MODES) 
         raise ConfigError(
             f"{key}.dimension must be the size of the deployment's vectors in "
             "deployment mode"
+        )
+    if mode == "hopsable" and block.get("dimension", HOPSABLE_DIMENSION) != (
+        HOPSABLE_DIMENSION
+    ):
+        raise ConfigError(
+            f"{key}.dimension must be {HOPSABLE_DIMENSION} in hopsable mode, the "
+            "size of the platform model's vectors"
         )
     if mode == "cpu":
         if not block.get("model"):
@@ -586,6 +607,15 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
         # after.
         groups = document.get("feature_groups") or {}
         embedding = document["embedding"]
+        override = os.environ.get(EMBEDDING_OVERRIDE_ENV)
+        if override and override != "hopsable":
+            raise ConfigError(
+                f"{EMBEDDING_OVERRIDE_ENV} must be hopsable or unset, not {override!r}"
+            )
+        if override and embedding.get("mode") != "hopsable":
+            # The platform model decides the size and the deployment; what
+            # the file names for another mode does not apply.
+            embedding = {"mode": "hopsable"}
         embedding_mode = _mode(embedding, "embedding", _EMBEDDING_MODES)
         llm = _model(document, "llm")
         llm_fast = (
@@ -605,7 +635,13 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
                 mode=embedding_mode,
                 deployment=embedding.get("deployment"),
                 model=embedding.get("model"),
-                dimension=int(embedding.get("dimension", 2048)),
+                dimension=int(
+                    embedding.get(
+                        "dimension",
+                        HOPSABLE_DIMENSION if embedding_mode == "hopsable" else 2048,
+                    )
+                ),
+                project=embedding.get("project"),
                 request=embedding.get("request", "v1-prefix"),
                 model_version=embedding.get("model_version"),
                 query_prefix=_prefix(embedding, "embedding", "query"),
