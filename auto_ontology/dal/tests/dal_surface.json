@@ -93,7 +93,7 @@
     "compile_inputs": "() -> 'str'",
     "document_graph": "(*, rejected: 'bool' = False) -> 'dict[str, list[dict[str, Any]]]'",
     "documents": "() -> 'list[dict[str, Any]]'",
-    "drop_undefined": "() -> 'int'",
+    "drop_undefined": "(keep: 'Iterable[str]' = ()) -> 'int'",
     "extracted": "() -> 'dict[str, tuple[str | None, int | None, tuple[str, ...]]]'",
     "items_citing": "(passage_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
     "list_items": "(*, document_id: 'str | None' = None, states: 'Iterable[str] | None' = None, kinds: 'Iterable[str] | None' = None, node_id: 'str | None' = None) -> 'list[dict[str, Any]]'",

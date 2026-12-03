@@ -87,8 +87,11 @@ SECTION_CHARS = 6000
 #: describes a column, takes no identifier or abbreviation for a code and
 #: no name with its abbreviation for a definition, keeps the whole sentence
 #: that defines a term, and asks the model with temperature 0 and a seed; 8
-#: takes no sentence that lists several terms for the definition of each.
-EXTRACTION_VERSION = 8
+#: takes no sentence that lists several terms for the definition of each; 9
+#: writes nothing of a document a model call failed on, where 8 wrote the
+#: sections that had an answer, and makes a term that matched no Term the
+#: one a term of the run that matched lists among its names.
+EXTRACTION_VERSION = 9
 
 T = TypeVar("T", bound=BaseModel)
 

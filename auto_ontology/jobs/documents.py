@@ -44,13 +44,15 @@ of :data:`~auto_ontology.documents.extract.EXTRACTION_VERSION` is extracted
 model calls a run, the rest on the next run, and written
 (:mod:`auto_ontology.dal.documents`); one a model call failed on keeps
 what the graph holds of it, and stays to extract, until a run extracts it
-whole; a document gone, or that failed to read, is taken out of the graph.
+whole, after the other documents of the next run, so that one that keeps
+failing does not spend every run's budget first; a document gone, or that
+failed to read, is taken out of the graph.
 The graph is published once, as ``documents``, when the run changed it.
 The run report's ``extraction`` says what was extracted, dropped and why,
 refused as no Term and why, matched, unmatched, written and kept, what a
-failed model call left to extract (``incomplete``), the calls and tokens
-spent, and the system's language, recorded from the passages the first
-time none is configured or recorded.
+failed model call left to extract (``incomplete``) and the Terms kept for
+it (``awaited``), the calls and tokens spent, and the system's language,
+recorded from the passages the first time none is configured or recorded.
 
 Every changed document is split before any is embedded, and the run logs
 and reports how many passages it will embed and how long that takes at
@@ -128,6 +130,7 @@ from auto_ontology.documents.extraction import (
     nearest_by,
 )
 from auto_ontology.documents.extract import reading_order
+from auto_ontology.documents.items import term_id
 from auto_ontology.documents.writes import DocumentInfo
 from auto_ontology.hopsworks.config import DocumentsEntry, OntologyConfig
 from auto_ontology.pii_detection.text import redact
@@ -802,13 +805,15 @@ def extract_and_write(
     *,
     budget: int = EXTRACT_CALLS,
     match_embed: MatchEmbed | None = None,
+    retried: Collection[str] = (),
 ) -> dict[str, Any]:
     """The second half of ``run``, on the bound graph: take the documents
     that are gone or failed out of it, extract the readable ones whose
     statements are not of their current version, within ``budget`` model
-    calls, and write them. Returns the run report's ``extraction``, whose
-    ``compile_inputs_changed`` says whether what compile reads changed: a
-    Term, a description or a synonym."""
+    calls, by path, those of ``retried`` (paths, the previous run's
+    ``incomplete``) last, and write them. Returns the run report's
+    ``extraction``, whose ``compile_inputs_changed`` says whether what
+    compile reads changed: a Term, a description or a synonym."""
     from auto_ontology.dal import documents as graph
 
     started = time.perf_counter()
@@ -823,7 +828,7 @@ def extract_and_write(
             for i, row in readable.items()
             if done.get(i) != (extraction_key(row), EXTRACTION_VERSION, _kinds(row))
         ),
-        key=lambda row: row.path,
+        key=lambda row: (row.path in retried, row.path),
     )
     pending: list[Pending] = []
     failed: list[dict[str, str]] = []
@@ -846,7 +851,7 @@ def extract_and_write(
     counts = graph.WriteCounts()
     for write in writes:
         counts.add(graph.write_document(write, EXTRACTION_VERSION))
-    counts.removed += graph.drop_undefined()
+    counts.removed += graph.drop_undefined(term_id(name) for name in report.awaited)
     changed = graph.compile_inputs() != before
     run.report.time("graph", started)
     # Not asdict: it rebuilds a Counter from its (key, count) pairs, which
@@ -926,6 +931,21 @@ def start_compile(
     except Exception as error:
         logger.exception("Could not start the compile job")
         return f"not started: {type(error).__name__}: {error}"
+
+
+def last_incomplete(directory: Path) -> set[str]:
+    """The paths of the documents the newest run report under
+    ``directory``/documents/runs left ``incomplete``; none when there is no
+    report or it cannot be read."""
+    newest = max((directory / "documents" / "runs").glob("*.json"), default=None)
+    if newest is None:
+        return set()
+    try:
+        found = json.loads(newest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.exception("Could not read the run report %s", newest)
+        return set()
+    return set((found.get("extraction") or {}).get("incomplete") or ())
 
 
 def write_report(report: Report, directory: Path, now: datetime) -> Path | None:
@@ -1031,6 +1051,7 @@ def main(argv: list[str]) -> int:
                 LangchainModel(get_llm_client),
                 budget=args.extract_calls,
                 match_embed=lambda texts: embed_texts(texts, params, "query"),
+                retried=last_incomplete(system_directory()),
             )
             publish_changes(published, "documents", start)
     # After the leases are released, which the compile job takes in its own
@@ -1049,5 +1070,6 @@ def main(argv: list[str]) -> int:
         or report.refused
         or report.extraction.get("failed")
         or report.extraction.get("incomplete")
+        or report.extraction.get("failed_calls")
     )
     return 1 if failed else 0

@@ -23,7 +23,10 @@ budget is still extracted.
 A document any model call of which failed (on a section, a dictionary's
 header or a match by meaning) is not written: it keeps its last extraction
 and the next run extracts it again. Its terms are still the run's, for the
-other documents to match and relate to.
+other documents to match and relate to, and the Terms it defines are kept
+(``awaited``) for the relations the others make to them. A dictionary's
+header is read before the budget is checked, so a document the budget then
+leaves for the next run is incomplete too when that call failed.
 """
 
 from __future__ import annotations
@@ -77,6 +80,10 @@ class ExtractionReport:
     #: Document paths left for the next run by a failed model call, not
     #: counted as extracted.
     incomplete: list[str] = field(default_factory=list)
+    #: Names of the Terms the ``incomplete`` documents define in this run,
+    #: which the end of the run keeps, with what cites them, until they are
+    #: written.
+    awaited: list[str] = field(default_factory=list)
     calls: int = 0
     failed_calls: int = 0
     input_tokens: int = 0
@@ -200,7 +207,11 @@ def extract_items(
         dictionary = reader.read(document.read, document.passages)
         parts = extract.sections(document.passages, dictionary.passages)
         if index and model.usage.calls + len(parts) > budget:
-            report.waiting = [p.info.path for p in pending[index:]]
+            rest = pending[index:]
+            if model.usage.failed != failed:
+                report.incomplete.append(document.info.path)
+                rest = rest[1:]
+            report.waiting = [p.info.path for p in rest]
             break
         found = extract.extract(
             model,
@@ -245,8 +256,15 @@ def extract_items(
         )
     ends = Ends.of(snapshot, (t for _, items, *_ in found_items for t in items.terms))
     kept: list[Extracted] = []
+    awaited: set[str] = set()
     for document, items, identifiers, refused, coded, complete in found_items:
         if not complete:
+            # The Terms it would make, as Ends.of names them.
+            awaited.update(
+                term.name
+                for term in items.terms
+                if term.match is None and term.definition and not term.generic
+            )
             continue
         items.terms, settled, more = vocabulary.settle(items.terms, ends)
         items.terms = vocabulary.owned(items.terms, coded, _lists(document), ends)
@@ -257,6 +275,7 @@ def extract_items(
         refusals.update(related)
         _count(report, items)
         kept.append(Extracted(document, items))
+    report.awaited = sorted(awaited)
     report.refused = refusals.counts
     report.refused_examples = refusals.examples
     report.calls = model.usage.calls

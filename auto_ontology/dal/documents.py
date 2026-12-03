@@ -20,7 +20,9 @@ since its last one:
   none, once no document gives that one any more (:func:`_describe`);
 * a document's citation of a Term holds the definition it gives, empty
   when it only relates the Term; a Term none of its documents defines goes
-  at the end of the run, with the relations to it (:func:`drop_undefined`);
+  at the end of the run, with the relations to it, unless a document of
+  the run a failed model call left unwritten defines it
+  (:func:`drop_undefined`);
 * an ``IS_A`` or ``PART_OF`` that would close a cycle is not written;
 * what a document adds to a Term of the semantic layer, a table or a column
   is a ``CITES`` of its own, with a state, one per term of the document
@@ -501,18 +503,22 @@ def _orphans() -> int:
     return removed
 
 
-def drop_undefined() -> int:
+def drop_undefined(keep: Iterable[str] = ()) -> int:
     """Delete the Terms documents made that none of the documents citing
     them defines and no person decided or edited, with the relations that
     end at them; returns how many. For the end of a run, once each of its
     documents is written: a document may relate a Term that another one of
     the run defines, and one that no longer defines a Term leaves it to
     the documents that only relate it. A Term cited as before citations
-    said whether they define is left alone."""
+    said whether they define is left alone, and so are the Terms of
+    ``keep`` (ids): those a document of the run defines that a failed model
+    call left unwritten, so that what relates to them waits for its
+    definition."""
     with graph_transaction():
         rows = cypher.read(
             "MATCH (t:Term {source: $document})\n"
             "WHERE t.state = $extracted AND t.modified_by IS NULL\n"
+            "  AND NOT t.id IN $keep\n"
             "  AND NOT coalesce(t.name_certified, false)\n"
             "  AND NOT coalesce(t.description_certified, false)\n"
             "  AND EXISTS { MATCH (t)-[:CITES]->(:Document) }\n"
@@ -521,6 +527,7 @@ def drop_undefined() -> int:
             "RETURN t.id AS id",
             document=graph_schema.DOCUMENT_SOURCE,
             extracted=EXTRACTED,
+            keep=sorted(set(keep)),
         )
         ids = [row["id"] for row in rows]
         removed = _detach(w.TERM, ids)

@@ -547,6 +547,125 @@ def test_a_document_keeps_its_last_extraction_until_a_run_extracts_it_whole(
     assert graph.extracted()[document_id(desk)][2] == ("glossary", "guide")
 
 
+#: The desk's notes, after the desk glossary by path.
+NOTES = f"{ROOT}/desk/wwi_desk_notes.md"
+
+
+def _relations() -> set[tuple[str, str, str]]:
+    from auto_ontology.dal import documents as graph
+
+    return {
+        (i["kind"], i["source"]["name"], i["target"]["name"])
+        for i in graph.list_items(kinds=["PART_OF"])
+    }
+
+
+def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
+    world, sales, desk
+) -> None:
+    """The notes relate the system's Customer to the Buying group, which
+    only the desk glossary defines, and the glossary fails on its second
+    section: the relation outlives that run and stays once the glossary is
+    extracted whole, and goes with the Term once it no longer defines it."""
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.files.put(NOTES, b"# Desk notes\n\nA customer is part of a buying group.\n")
+    related = {("PART_OF", "Customer", "Buying group")}
+
+    world.run(DESK)
+    first = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
+
+    assert (first["extracted"], first["incomplete"]) == (1, [desk])
+    assert first["awaited"] == ["Buying group"]
+    assert _relations() == related
+
+    world.run(DESK)
+    second = extract_and_write(world.last, oracle_model())
+
+    assert (second["documents"], second["extracted"]) == (1, 1)
+    assert _relations() == related
+    assert {"Buying group", "Backorder"} <= _terms()
+
+    without = world.files.files[desk][0].replace(
+        b"A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees "
+        b"one price list for all its members.",
+        b"See the price lists.",
+    )
+    world.files.put(desk, without, datetime(2026, 12, 2, tzinfo=UTC))
+    world.run(DESK)
+    extract_and_write(world.last, oracle_model())
+
+    assert "Buying group" not in _terms()
+    assert _relations() == set()
+
+
+def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
+    world, desk
+) -> None:
+    """The desk glossary, which fails on every run, spends the budget of
+    the first; the notes go first on the second, and the glossary waits."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.files.put(NOTES, b"# Desk notes\n\nThe desk opens at eight.\n")
+
+    world.run(DESK)
+    first = extract_and_write(world.last, oracle_model(fails_on="Backorder"), budget=2)
+
+    assert (first["incomplete"], first["waiting"]) == ([desk], [NOTES])
+
+    world.run(DESK)
+    second = extract_and_write(
+        world.last,
+        oracle_model(fails_on="Backorder"),
+        budget=2,
+        retried=first["incomplete"],
+    )
+
+    assert (second["extracted"], second["waiting"]) == (1, [desk])
+    assert set(graph.extracted()) == {document_id(NOTES)}
+
+
+def test_a_document_an_earlier_version_wrote_in_part_is_extracted_again(
+    world, desk
+) -> None:
+    """Version 8 wrote the sections of a document that had an answer and
+    recorded it as extracted: the desk glossary's Buying group without its
+    Backorder. It is extracted again, and keeps what it has until a run
+    extracts it whole."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.items import Citation, Extraction, TermItem
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.documents.writes import build
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.run(DESK)
+    glossary = world.last.pending(world.store().documents()[document_id(desk)])
+    quote = (
+        "A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees "
+        "one price list for all its members."
+    )
+    row = next(p for p in glossary.passages if "Tailspin Toys" in p.text)
+    partial = Extraction(
+        terms=[TermItem("Buying group", quote, (), Citation(row.passage_id, quote))]
+    )
+    graph.write_document(build(glossary.info, partial, graph.snapshot()), 8)
+
+    world.run(DESK)
+    failed = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
+
+    assert (failed["documents"], failed["incomplete"]) == (1, [desk])
+    assert _terms() == {"Buying group"}
+
+    world.run(DESK)
+    whole = extract_and_write(world.last, oracle_model())
+
+    assert (whole["extracted"], whole["incomplete"]) == (1, [])
+    assert _terms() == {"Buying group", "Backorder"}
+
+
 def test_every_changed_document_is_split_and_the_embedding_estimated_first(
     world, monkeypatch, caplog
 ) -> None:
@@ -747,6 +866,8 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     assert [handbook] in [
         json.loads(path.read_text())["extraction"]["incomplete"] for path in reports
     ]
+    assert job.last_incomplete(tmp_path) == {handbook}
+    assert job.last_incomplete(tmp_path / "elsewhere") == set()
 
 
 @pytest.fixture

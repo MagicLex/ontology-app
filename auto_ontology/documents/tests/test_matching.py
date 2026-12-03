@@ -6,6 +6,8 @@ taxonomy's cycles."""
 
 from __future__ import annotations
 
+import pytest
+
 from auto_ontology.documents.extraction import nearest_by
 from auto_ontology.documents.items import (
     Citation,
@@ -129,6 +131,23 @@ def test_a_term_of_the_run_that_matched_names_the_terms_that_did_not() -> None:
         ("t-customer", "synonym"),
         (None, None),
     ]
+
+
+@pytest.mark.parametrize("synonyms", [("client", "order"), ("order", "client")])
+def test_a_term_whose_names_the_run_gives_two_terms_matches_neither(
+    synonyms: tuple[str, ...],
+) -> None:
+    """The glossary's Sales order lists order and its Customer lists
+    client; the handbook's Account desk lists both, in either order, so the
+    run says nothing of which Term it is."""
+    glossary, _ = match_terms(
+        [term("Sales order", "d", "order"), term("Customer", "d", "client")], SYSTEM
+    )
+    handbook, _ = match_terms([term("Account desk", "d", *synonyms)], SYSTEM)
+
+    _, (desk,) = by_the_run([glossary, handbook])
+
+    assert (desk.match, desk.matched_by) == (None, None)
 
 
 def test_a_relation_end_resolves_by_name_or_synonym_only() -> None:

@@ -144,26 +144,29 @@ def match_terms(
 
 def by_the_run(documents: Sequence[Sequence[TermItem]]) -> list[list[TermItem]]:
     """The terms of each of ``documents``, one run's, as :func:`match_terms`
-    left them, but for a term that matched no Term: when one of its names,
-    its own or a synonym, is a name or synonym of a term of the run that
-    matched one, it is that Term, by synonym. A name that terms of the run
-    give to two Terms decides nothing."""
+    left them, but for a term that matched no Term: when its names, its
+    own and its synonyms, are names or synonyms of terms of the run that
+    matched one Term, and of none that matched another, it is that Term, by
+    synonym. Names that point at two Terms decide nothing, in whatever
+    order the term lists them."""
     found: dict[str, set[str]] = {}
     for terms in documents:
         for term in terms:
             if term.match is not None:
                 for name in _names(term):
                     found.setdefault(name_key(name), set()).add(term.match)
-    named = {key: ids.pop() for key, ids in found.items() if len(ids) == 1}
     out: list[list[TermItem]] = []
     for terms in documents:
         kept: list[TermItem] = []
         for term in terms:
             if term.match is None:
-                keys = (name_key(name) for name in _names(term))
-                match = next((named[key] for key in keys if key in named), None)
-                if match is not None:
-                    term = replace(term, match=match, matched_by=BY_SYNONYM)
+                ids = {
+                    match
+                    for name in _names(term)
+                    for match in found.get(name_key(name), ())
+                }
+                if len(ids) == 1:
+                    term = replace(term, match=ids.pop(), matched_by=BY_SYNONYM)
             kept.append(term)
         out.append(kept)
     return out

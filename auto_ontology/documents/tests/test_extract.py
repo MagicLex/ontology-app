@@ -328,6 +328,43 @@ def test_a_document_a_model_call_failed_on_is_not_written() -> None:
     assert report.dropped["section: the model gave no answer"] == 1
 
 
+DESK_FIELDS = b"""# Order desk fields
+
+| Fld | Typ | Txt |
+|---|---|---|
+| order_id | int | The order's number. |
+| order_date | date | The day it was taken. |
+| status | text | Its status. |
+"""
+
+
+def test_a_header_call_that_failed_before_the_budget_ran_out_is_incomplete() -> None:
+    """The desk's field list has a header its words do not settle, which is
+    asked before the budget is checked: that call failed, so the list is
+    left to the next run as incomplete, and the handbook after it waits."""
+    document, passages = wwi("wwi_desk_fields.md", DESK_FIELDS)
+    path = f"{ROOT}/desk/wwi_desk_fields.md"
+    desk = Pending(
+        DocumentInfo(document_id(path), path, "wwi_desk_fields.md", (GLOSSARY,), "h"),
+        document,
+        tuple(passages),
+    )
+    model = _answers()
+    model.fails_on = "Fld | Typ | Txt"
+
+    writes, report = extract_documents(
+        [_pending("wwi_glossary.pdf"), desk, _pending("wwi_handbook.md")],
+        wwi_snapshot(),
+        model,
+        budget=1,
+    )
+
+    assert [w.document.name for w in writes] == ["wwi_glossary.pdf"]
+    assert (report.calls, report.failed_calls, report.extracted) == (2, 1, 1)
+    assert report.incomplete == [path]
+    assert report.waiting == [f"{ROOT}/wwi_handbook.md"]
+
+
 def test_the_dictionary_is_read_in_code_and_only_the_rest_goes_to_the_model() -> None:
     model = _answers()
 
