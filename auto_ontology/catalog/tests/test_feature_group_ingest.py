@@ -247,6 +247,31 @@ def test_one_source_ingested_alone_leaves_the_others_as_they_were(
     )
 
 
+def test_a_feature_group_a_source_gains_is_a_table_and_its_features_columns() -> None:
+    """The second ingest adds the group through the diff, not the first
+    ingest's bulk write, and the generator reads only what carries a group."""
+    from auto_ontology.dal.metrics import fetch_semantic_tables
+
+    ingest_schema(DATABASE, _sales(ORDERS))
+    ingest_schema(DATABASE, _sales(ORDERS, CUSTOMERS))
+
+    after = _catalog()
+    customers = after[("sales_mysql", "sales_customers")]
+    assert (
+        customers["feature_group"],
+        customers["version"],
+        customers["group_id"],
+        customers["pk"],
+    ) == ("sales_customers", 1, CUSTOMERS.id, ["customer_id"])
+    assert after[("sales_mysql", "sales_customers", "name")]["source_column"] == "NAME"
+    semantic = {row["name"]: row for row in fetch_semantic_tables(DATABASE)}
+    assert semantic["sales_customers"]["feature_store"] == STORE
+    assert {
+        column["name"]: column["source_column"]
+        for column in semantic["sales_customers"]["columns"]
+    } == {"customer_id": "CUSTOMER_ID", "name": "NAME"}
+
+
 def test_a_source_ontology_yaml_no_longer_names_is_removed_with_its_terms(
     ingested: dict[tuple[str, ...], dict[str, Any]],
 ) -> None:
