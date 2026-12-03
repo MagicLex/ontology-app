@@ -289,7 +289,8 @@ def explanation_prompt(
         "from that result and the definitions below, with no new query. Begin by "
         "saying that you answer from the result shown. At most four sentences, "
         "in the question's own language. State no figure that is not a value of "
-        "the rows or of the definitions, as it is written there or rounded: never "
+        "the rows or of the definitions, as it is written there or rounded, even "
+        "one the question or an earlier answer states: never "
         "compute a difference, a share, a ratio, a total or an average of them. "
         "When the question asks why and neither the rows nor the definitions say, "
         "say that they do not, and say what the rows do show. Say what a value "
@@ -342,10 +343,9 @@ def unstated(
     text: str, rows: Sequence[Mapping[str, Any]], texts: Iterable[str]
 ) -> list[str]:
     """The figures ``text`` states that are none of the values of ``rows``
-    or the figures of ``texts`` (the definitions, the questions, the
-    query), as written or rounded to the figure's own decimals and scale; a
-    percentage may also be a share. The count of rows and of their columns
-    are values too."""
+    or the figures of ``texts``, the served definitions, as written or
+    rounded to the figure's own decimals and scale; a percentage may also be
+    a share. The count of rows and of their columns are values too."""
     values = _values(rows, texts)
     values |= {float(len(rows)), float(len(rows[0]) if rows else 0)}
     missing = []

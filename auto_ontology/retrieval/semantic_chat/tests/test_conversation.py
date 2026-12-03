@@ -496,6 +496,44 @@ def test_an_answer_that_keeps_stating_what_the_rows_do_not_hold_is_refused() -> 
     assert "1,544" in answer["response"]
 
 
+SALES = {"metrics": ["total_line_amount"]}
+
+
+@pytest.mark.parametrize(
+    ("asked", "query", "response"),
+    [
+        ("Was sales 100?", SALES, "Sales were 10."),
+        ("Was sales 999?", SALES, "Sales were 10."),
+        ("Is that right?", SALES, "Sales were 999."),
+        (
+            "Is that right?",
+            {
+                **SALES,
+                "having": [{"metric": "total_line_amount", "op": "<", "value": 999}],
+            },
+            "Sales were 10.",
+        ),
+    ],
+)
+def test_a_figure_the_rows_do_not_hold_is_refused_whoever_else_states_it(
+    asked: str, query: dict[str, Any], response: str
+) -> None:
+    """Only the rows shown and the served definitions are evidence of a
+    figure: one the question, an earlier answer or the query states is not
+    a value of the result."""
+    fake, _ = wwi_system()
+    history = [_turn("What were the sales?", query, [{"total_line_amount": 10}])]
+    history[0]["response"] = response
+    write = FakeWrite(*["From the result shown, sales was 999."] * (REPAIRS + 1))
+    ask = FakeAsk([reply("about_result", refers_to=1)])
+
+    answer = result(events(chat(fake, ask, write=write), asked, history=history))
+
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert "999" in answer["response"]
+    assert _executed(fake) == []
+
+
 def test_without_a_model_that_words_answers_it_says_so() -> None:
     fake, _ = wwi_system()
     ask = FakeAsk([reply("about_result", refers_to=1)])

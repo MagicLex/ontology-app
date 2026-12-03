@@ -850,7 +850,8 @@ class SemanticChat:
         """The answer to a question about ``before``'s result, from its rows
         and the served definitions of what it names, written by the model
         that words answers. Every figure it states is checked against them
-        (:func:`~.earlier.unstated`); one that is not there is repaired at
+        alone (:func:`~.earlier.unstated`), never against the question, an
+        earlier answer or the query; one that is not there is repaired at
         most :data:`REPAIRS` times, and then the answer is refused."""
         yield _step(EXPLAIN, "start")
         if self.write is None:
@@ -876,14 +877,6 @@ class SemanticChat:
             defined,
             turn.conversation or [],
         )
-        allowed = [
-            *defined,
-            before.answer,
-            question.question,
-            question.text,
-            *(t.question for t in turn.conversation or []),
-            plan.request_text(before.request) if before.request else "",
-        ]
         asked = prompt
         reason = "the model gave no answer"
         for attempt in range(REPAIRS + 1):
@@ -895,7 +888,7 @@ class SemanticChat:
                 break
             if not text:
                 continue
-            missing = earlier.unstated(text, before.rows, allowed)
+            missing = earlier.unstated(text, before.rows, defined)
             if not missing:
                 yield _step(EXPLAIN, "end", f"from the {len(before.rows)} rows shown")
                 yield self._about_earlier(turn, reply, before, plan.ABOUT_RESULT, text)
