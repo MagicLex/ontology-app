@@ -960,18 +960,29 @@ def start_compile(
 def recent_extractions(
     directory: Path, runs: int = HISTORY_RUNS
 ) -> list[dict[str, Any]]:
-    """The ``extraction`` of each of the newest ``runs`` run reports under
-    ``directory``/documents/runs, oldest first; one that cannot be read is
-    left out."""
+    """The ``incomplete`` and ``held`` paths of the ``extraction`` of each of
+    the newest ``runs`` run reports under ``directory``/documents/runs,
+    oldest first; a report that cannot be read is left out, and a field that
+    is not a list of paths is read as empty."""
     found: list[dict[str, Any]] = []
     for path in sorted((directory / "documents" / "runs").glob("*.json"))[-runs:]:
         try:
-            found.append(
-                json.loads(path.read_text(encoding="utf-8")).get("extraction") or {}
-            )
+            extraction = json.loads(path.read_text(encoding="utf-8")).get("extraction")
         except (OSError, ValueError, AttributeError):
             logger.exception("Could not read the run report %s", path)
+            continue
+        if not isinstance(extraction, dict):
+            extraction = {}
+        found.append(
+            {field: _paths(extraction.get(field)) for field in ("incomplete", "held")}
+        )
     return found
+
+
+def _paths(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [path for path in value if isinstance(path, str)]
 
 
 def _history(

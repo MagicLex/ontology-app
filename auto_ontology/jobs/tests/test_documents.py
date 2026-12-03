@@ -990,6 +990,33 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     assert job.recent_extractions(tmp_path / "elsewhere") == []
 
 
+def test_a_malformed_run_report_orders_nothing_and_stops_nothing(tmp_path):
+    from auto_ontology.jobs import documents as job
+
+    runs = tmp_path / "documents" / "runs"
+    runs.mkdir(parents=True)
+    glossary, notes = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_notes.md"
+    reports = {
+        "20261201T010000Z-1.json": {"extraction": ["not", "a", "mapping"]},
+        "20261201T020000Z-2.json": {"extraction": {"incomplete": [{"path": notes}]}},
+        "20261201T030000Z-3.json": {"extraction": {"held": notes}},
+        "20261201T040000Z-4.json": {"extraction": {"incomplete": [glossary, 7]}},
+    }
+    for name, report in reports.items():
+        (runs / name).write_text(json.dumps(report), encoding="utf-8")
+    (runs / "20261201T050000Z-5.json").write_text("{", encoding="utf-8")
+
+    found = job.recent_extractions(tmp_path)
+
+    assert found == [
+        {"incomplete": [], "held": []},
+        {"incomplete": [], "held": []},
+        {"incomplete": [], "held": []},
+        {"incomplete": [glossary], "held": []},
+    ]
+    assert job._history(found) == ({glossary: 3}, set())
+
+
 @pytest.fixture
 def unrecorded_language():
     from auto_ontology.dal import schema as s
