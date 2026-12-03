@@ -14,7 +14,13 @@ from auto_ontology.documents.items import (
     TermItem,
     name_key,
 )
-from auto_ontology.documents.matching import Names, Question, match_terms, resolve
+from auto_ontology.documents.matching import (
+    Names,
+    Question,
+    by_the_run,
+    match_terms,
+    resolve,
+)
 from auto_ontology.documents.taxonomy import kept
 from auto_ontology.documents.tests.fakes import embedding
 
@@ -86,6 +92,43 @@ def test_meaning_needs_the_model_and_no_answer_is_no_match() -> None:
     assert matched[0].match is None and counts.new == 1
     matched, counts = match_terms([term("Turnover")], SYSTEM)
     assert matched[0].match is None and counts.calls == 0
+
+
+def test_a_term_of_the_run_that_matched_names_the_terms_that_did_not() -> None:
+    """The glossary's Sales order and Customer match by name and list order
+    and client; the handbook's Order, and Account holder, which lists
+    client, match nothing of the system's, and are those Terms. Note is a
+    synonym of terms matched to two Terms, so it stays unmatched."""
+    glossary, _ = match_terms(
+        [
+            term("Sales order", "d", "order", "note"),
+            term("Customer", "d", "client", "note"),
+            term("Turnover"),
+        ],
+        SYSTEM,
+    )
+    handbook, _ = match_terms(
+        [term("Order"), term("Account holder", "d", "client"), term("Note")], SYSTEM
+    )
+    assert [t.match for t in [*glossary, *handbook]] == [
+        "t-order",
+        "t-customer",
+        None,
+        None,
+        None,
+        None,
+    ]
+
+    glossary, handbook = by_the_run([glossary, handbook])
+
+    assert [(t.match, t.matched_by) for t in [*glossary, *handbook]] == [
+        ("t-order", "name"),
+        ("t-customer", "name"),
+        (None, None),
+        ("t-order", "synonym"),
+        ("t-customer", "synonym"),
+        (None, None),
+    ]
 
 
 def test_a_relation_end_resolves_by_name_or_synonym_only() -> None:

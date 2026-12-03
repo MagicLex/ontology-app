@@ -28,10 +28,11 @@ from auto_ontology.documents.tests.support import (
     ROOT,
     FakeModel,
     expected,
+    oracle_model,
     wwi,
     wwi_snapshot,
 )
-from auto_ontology.documents.vocabulary import UNDEFINED
+from auto_ontology.documents.vocabulary import GENERIC, UNDEFINED
 from auto_ontology.documents.writes import DocumentInfo
 
 
@@ -466,6 +467,32 @@ def test_a_term_the_system_has_by_name_is_an_addition_to_it() -> None:
     assert write.links == []
     assert [n for n in write.nodes if n.label == "Term"] == []
     assert report.refused == {f"relation: {UNDEFINED}": 1}
+
+
+def test_a_term_a_matched_term_of_the_run_lists_as_a_synonym_is_its_term() -> None:
+    """The glossary's Sales order is the system's Sales Order by name and
+    lists order as a synonym, so its Order is that Term too, though the Term
+    has no synonym and nothing matches by meaning: two additions to one
+    Term, and no generic word refused. A Term's synonyms are what compile
+    found written in its table's description, which one run has and the
+    next may not."""
+    sales_order = SystemTerm("t-sales-order", "Sales Order", "Generated.")
+
+    (write,), report = extract_documents(
+        [_pending("wwi_glossary.pdf")],
+        wwi_snapshot(terms=(sales_order,)),
+        oracle_model(),
+    )
+
+    added = {a.text: a.matched_by for a in write.additions if a.label == "Term"}
+    assert added == {
+        "A customer's request for one or more products on one date, taken by "
+        "a salesperson.": "name",
+        "The order desk's short name for a sales order.": "synonym",
+    }
+    assert {a.node_id for a in write.additions if a.label == "Term"} == {sales_order.id}
+    assert report.matched["by_synonym"] == 1
+    assert "Order" not in report.refused_examples.get(GENERIC, [])
 
 
 @pytest.mark.parametrize(

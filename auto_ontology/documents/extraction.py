@@ -9,9 +9,10 @@ model (:mod:`.extract`), the quote check, what may be a Term
 (:mod:`.matching`), and what the graph gets of it (:mod:`.writes`).
 
 Every document of the run is extracted and matched before any is settled,
-so a generic word one document defines is kept when another document of
-the run makes a Term of it, and a relation's end may be a term of another
-document of the run.
+so a term that matched no Term is the one a term of the run that did match
+names as its synonym (:func:`.matching.by_the_run`), a generic word one
+document defines is kept when another document of the run makes a Term of
+it, and a relation's end may be a term of another document of the run.
 
 The model calls of a run are bounded by a budget. A document is extracted
 whole or not at all: one whose sections would take the run past its budget
@@ -31,7 +32,12 @@ from auto_ontology.documents import extract, language, vocabulary
 from auto_ontology.documents.dictionary import DictionaryReader
 from auto_ontology.documents.extract import Model, ask_roles
 from auto_ontology.documents.items import Extraction, Snapshot, SystemTerm, TermItem
-from auto_ontology.documents.matching import Nearest, ask_confirm, match_terms
+from auto_ontology.documents.matching import (
+    Nearest,
+    ask_confirm,
+    by_the_run,
+    match_terms,
+)
 from auto_ontology.documents.model import ReadDocument
 from auto_ontology.documents.store import PassageRow
 from auto_ontology.documents.vocabulary import Ends, Identifiers, Refusals
@@ -206,10 +212,6 @@ def extract_items(
             terms, snapshot.terms, nearest=nearest, confirm=confirm
         )
         items.terms = vocabulary.by_meaning(matched, snapshot.terms)
-        report.matched.update(
-            f"by_{term.matched_by}" if term.matched_by else "new"
-            for term in items.terms
-        )
         report.dropped += found.dropped + dictionary.dropped
         report.relocated += found.relocated
         report.dictionary_tables += dictionary.tables
@@ -222,6 +224,12 @@ def extract_items(
         ]
         found_items.append((document, items, identifiers, refused, coded))
         report.extracted += 1
+    run = by_the_run([items.terms for _, items, *_ in found_items])
+    for (_, items, *_), terms in zip(found_items, run, strict=True):
+        items.terms = terms
+        report.matched.update(
+            f"by_{term.matched_by}" if term.matched_by else "new" for term in terms
+        )
     ends = Ends.of(snapshot, (t for _, items, *_ in found_items for t in items.terms))
     kept: list[Extracted] = []
     for document, items, identifiers, refused, coded in found_items:

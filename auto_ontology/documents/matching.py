@@ -8,9 +8,14 @@ one of them has as a synonym or a synonym one has as a name, and, failing
 those, the Terms nearest by meaning to its name, synonyms and definition or
 to a translation the document gives of it, of which the model says which
 one, if any, is the same thing. An exact match needs no model call; the
-confirming calls take up to :data:`CONFIRM_BATCH` terms each. A term that
-matches none becomes a Term of its own, with source ``document``, unless it
-is a generic word, which :func:`.vocabulary.settle` refuses.
+confirming calls take up to :data:`CONFIRM_BATCH` terms each. Once every
+document of a run is matched, a term that matched none is the Term that a
+term of the run which did match names among its names and synonyms
+(:func:`by_the_run`): the glossary's Order, which its Sales order lists as
+a synonym, is the Sales Order that Sales order matched, whatever the
+system's synonyms and the model say. A term that matches none becomes a
+Term of its own, with source ``document``, unless it is a generic word,
+which :func:`.vocabulary.settle` refuses.
 
 The ends of a relation and what a business rule is about are names the
 document writes; they are resolved to Terms by name and synonym only
@@ -135,6 +140,37 @@ def match_terms(
                 )
     counts.new = sum(term.match is None for term in matched)
     return matched, counts
+
+
+def by_the_run(documents: Sequence[Sequence[TermItem]]) -> list[list[TermItem]]:
+    """The terms of each of ``documents``, one run's, as :func:`match_terms`
+    left them, but for a term that matched no Term: when one of its names,
+    its own or a synonym, is a name or synonym of a term of the run that
+    matched one, it is that Term, by synonym. A name that terms of the run
+    give to two Terms decides nothing."""
+    found: dict[str, set[str]] = {}
+    for terms in documents:
+        for term in terms:
+            if term.match is not None:
+                for name in _names(term):
+                    found.setdefault(name_key(name), set()).add(term.match)
+    named = {key: ids.pop() for key, ids in found.items() if len(ids) == 1}
+    out: list[list[TermItem]] = []
+    for terms in documents:
+        kept: list[TermItem] = []
+        for term in terms:
+            if term.match is None:
+                keys = (name_key(name) for name in _names(term))
+                match = next((named[key] for key in keys if key in named), None)
+                if match is not None:
+                    term = replace(term, match=match, matched_by=BY_SYNONYM)
+            kept.append(term)
+        out.append(kept)
+    return out
+
+
+def _names(term: TermItem) -> tuple[str, ...]:
+    return (term.name, *(synonym.text for synonym in term.synonyms))
 
 
 def _candidates(
