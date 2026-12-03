@@ -221,8 +221,8 @@ def _resolve_semantic_fks(database_name: str) -> int:
     retriever = _build_retriever(database_name)
     if retriever is None:
         logger.warning(
-            "resolve_semantic_fks: EMBED_API_KEY not set — skipping LLM/VDB path "
-            "for %d column(s)",
+            "resolve_semantic_fks: no embedding backend or no bound vectors, "
+            "skipping LLM/VDB path for %d column(s)",
             len(llm_queue),
         )
         return declared_written
@@ -435,9 +435,13 @@ def _resolve_reader(database_name: str) -> TrinoReader | None:
 def _build_retriever(database_name: str) -> Retriever | None:
     """A Retriever over the semantic vectors bound with the caller's graph
     (:class:`~auto_ontology.vdb.relate.RelateVDB`), or None when no vectors
-    are bound or the embedder has neither a key nor a deployment."""
+    are bound or the embedder has no key, no deployment and is not Hopsable's
+    platform deployment."""
     params = get_embed_params()
-    if not (params.api_key or params.deployment) or bound_vectors.bound() is None:
+    if (
+        not (params.api_key or params.deployment or params.hopsable)
+        or bound_vectors.bound() is None
+    ):
         return None
 
     return Retriever(get_semantic_vdb(database_name=database_name), params)

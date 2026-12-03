@@ -794,3 +794,99 @@ def test_declared_fk_onto_the_column_itself_is_rejected() -> None:
         assert semantic_fk.resolve_semantic_fks("database") == 0
 
     merge.assert_not_called()
+
+
+_EMBED_ENV = (
+    "EMBED_HOPSABLE",
+    "EMBED_CPU",
+    "EMBED_DEPLOYMENT",
+    "EMBED_API_KEY",
+    "EMBED_DIMENSIONS",
+    "DEFAULT_MODELS_HOPSABLE",
+    "DEFAULT_MODELS_CPU",
+    "DEFAULT_MODELS_DEPLOYMENT",
+    "DEFAULT_MODELS_API_KEY",
+    "NVIDIA_API_KEY",
+)
+
+
+class _SemanticVectors:
+    """The semantic store's k-NN search, holding no rows."""
+
+    def __init__(self) -> None:
+        self.searched: list[list[float]] = []
+
+    def retrieval(self, vectors, top_k, where=None):
+        self.searched.extend(vectors)
+        return [[] for _ in vectors]
+
+
+def _resolve_one_unlinked_column(
+    monkeypatch: pytest.MonkeyPatch, vectors: _SemanticVectors
+) -> int:
+    monkeypatch.setattr(semantic_fk.bound_vectors, "bound", lambda: object())
+    monkeypatch.setattr(semantic_fk, "get_semantic_vdb", lambda database_name: vectors)
+    with (
+        patch(
+            "auto_ontology.semantic.semantic_fk.find_unlinked_fk_columns",
+            return_value=[
+                {"id": "col-1", "name": "customer_id", "table_name": "tickets"}
+            ],
+        ),
+        patch(
+            "auto_ontology.semantic.semantic_fk.fetch_table_families",
+            return_value={},
+        ),
+        patch("auto_ontology.semantic.semantic_fk._resolve_reader", return_value=None),
+        patch(
+            "auto_ontology.semantic.semantic_fk.fetch_semantic_fk_join_groups",
+            return_value=[],
+        ),
+    ):
+        return semantic_fk.resolve_semantic_fks("support")
+
+
+def test_hopsable_mode_searches_through_the_platform_embedder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hopsworks_agents import embed as platform
+
+    for name in _EMBED_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EMBED_HOPSABLE", "true")
+    monkeypatch.setenv("HOPSABLE_EMBEDDING_PROJECT", "hopsable_embeddings")
+    monkeypatch.setenv("HOPSABLE_EMBEDDING_MODEL", "bge_small_en_v1_5")
+    monkeypatch.delenv("HOPSABLE_EMBEDDING_DEPLOYMENT", raising=False)
+    sent: list[tuple[str, str, dict]] = []
+
+    def _predict(project, deployment, body, deadline_s):
+        sent.append((project, deployment, body))
+        model = body["instances"][0]["model"]
+        return {"predictions": [{"model": model, "data": [{"embedding": [0.5, 0.5]}]}]}
+
+    monkeypatch.setattr(platform, "_predict", _predict)
+    vectors = _SemanticVectors()
+
+    assert _resolve_one_unlinked_column(monkeypatch, vectors) == 0
+
+    # Two searches for the column: name with description, and name alone.
+    assert [(project, deployment) for project, deployment, _ in sent] == [
+        ("hopsable_embeddings", "embedder"),
+        ("hopsable_embeddings", "embedder"),
+    ]
+    assert sent[1][2]["instances"][0]["input"] == ["column_name: customer_id"]
+    assert vectors.searched == [[0.5, 0.5], [0.5, 0.5]]
+
+
+def test_no_embedding_backend_skips_the_search(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    for name in _EMBED_ENV:
+        monkeypatch.delenv(name, raising=False)
+    vectors = _SemanticVectors()
+    caplog.set_level(logging.WARNING, logger=semantic_fk.__name__)
+
+    assert _resolve_one_unlinked_column(monkeypatch, vectors) == 0
+
+    assert vectors.searched == []
+    assert any("no embedding backend" in message for message in caplog.messages)
