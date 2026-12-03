@@ -298,8 +298,7 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
     found = recommendation_of(spec, ran["sql_columns"]) if spec else None
     plot = found.model_dump() if found is not None else None
     tile_id = new_id()
-    files = dashboard_files.files()
-    name = files.write_result(tile_id, _result(ran, plot))
+    name = dashboard_files.files().write_result(tile_id, _result(ran, plot))
     try:
         row = dal.insert_tile(
             tile_id=tile_id,
@@ -313,8 +312,8 @@ def add_tile(conversation_id: str, message_id: str, caller: str) -> dict[str, An
             result_file=name,
         )
     except BaseException:
-        # No row will ever name the file.
-        files.remove_tile(tile_id)
+        # The row may be in: the insert commits before it is read back.
+        _remove(tile_id)
         raise
     refused = _admission(message_id)
     if refused is not None:

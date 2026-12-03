@@ -490,13 +490,24 @@ def test_a_full_dashboard_takes_no_more_tiles_and_runs_nothing_for_them(
     assert tiles.count_tiles() == 1
 
 
-def _at_once(monkeypatch: pytest.MonkeyPatch, adds: list[tuple[tuple, str]]) -> list:
+def _at_once(
+    monkeypatch: pytest.MonkeyPatch,
+    adds: list[tuple[tuple, str]],
+    *,
+    counted: bool = False,
+) -> list:
     """Run ``adds``, ``(source, caller)`` each, at once: each has made the
     checks before its query before any row is in, and each row is in before
-    any add counts again. What each returned or raised."""
+    any add counts again; with ``counted``, each has counted again before
+    any takes its row out. What each returned or raised."""
     queried = threading.Barrier(len(adds), timeout=20)
     inserted = threading.Barrier(len(adds), timeout=20)
-    rerun, insert = service.chat().rerun, tiles.insert_tile
+    admitted = threading.Barrier(len(adds), timeout=20)
+    rerun, insert, admission = (
+        service.chat().rerun,
+        tiles.insert_tile,
+        service._admission,
+    )
 
     def wait_then_rerun(*args: Any, **kwargs: Any) -> Any:
         queried.wait()
@@ -507,8 +518,15 @@ def _at_once(monkeypatch: pytest.MonkeyPatch, adds: list[tuple[tuple, str]]) -> 
         inserted.wait()
         return found
 
+    def count_then_wait(message_id: str) -> Any:
+        refused = admission(message_id)
+        admitted.wait()
+        return refused
+
     monkeypatch.setattr(service.chat(), "rerun", wait_then_rerun)
     monkeypatch.setattr(tiles, "insert_tile", insert_then_wait)
+    if counted:
+        monkeypatch.setattr(service, "_admission", count_then_wait)
     outcomes: list[Any] = [None] * len(adds)
 
     def add(index: int, source: tuple, caller: str) -> None:
@@ -529,14 +547,11 @@ def _at_once(monkeypatch: pytest.MonkeyPatch, adds: list[tuple[tuple, str]]) -> 
         thread.join(timeout=30)
     monkeypatch.setattr(service.chat(), "rerun", rerun)
     monkeypatch.setattr(tiles, "insert_tile", insert)
+    monkeypatch.setattr(service, "_admission", admission)
     return outcomes
 
 
-def test_two_tiles_added_at_once_to_a_dashboard_one_short_of_full_never_overfill_it(
-    system: FakeSemanticProject,
-    dashboard_directory: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _one_short_of_full() -> None:
     for _ in range(service.MAX_TILES - 1):
         tiles.insert_tile(
             tile_id=str(uuid.uuid4()),
@@ -549,14 +564,48 @@ def test_two_tiles_added_at_once_to_a_dashboard_one_short_of_full_never_overfill
             created_by=OWNER,
             result_file=None,
         )
+
+
+def _consistent(root: Path) -> None:
+    """What every order of adds leaves: at most :data:`MAX_TILES` tiles, at
+    most one of an answer, each row's result file there, and no file
+    without the row that names it."""
+    rows = tiles.list_tiles()
+    assert len(rows) <= service.MAX_TILES
+    answers = [row["message_id"] for row in rows]
+    assert len(answers) == len(set(answers))
+    named = {(row["id"], row["result_file"]) for row in rows if row["result_file"]}
+    found = {(f.parent.name, f.stem) for f in (root / "dashboard").glob("*/*.json")}
+    assert found == named
+
+
+def _split(outcomes: list, refusal: str) -> list[dict[str, Any]]:
+    """The tiles ``outcomes`` added; every other outcome is a 409 saying
+    ``refusal``."""
+    refused = [o for o in outcomes if not isinstance(o, dict)]
+    assert all(
+        isinstance(o, service.DashboardError) and o.status == 409 for o in refused
+    ), outcomes
+    assert all(refusal in o.detail for o in refused), outcomes
+    return [o for o in outcomes if isinstance(o, dict)]
+
+
+def test_two_tiles_added_at_once_to_a_dashboard_one_short_of_full_never_overfill_it(
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Either both count with both rows in and both are refused, or one
+    takes its row out before the other counts, which then stays."""
+    _one_short_of_full()
     first, second = _orders_by_status(system), _orders_by_status(system, OWNER)
 
     outcomes = _at_once(monkeypatch, [(first, SCIENTIST), (second, OWNER)])
 
-    assert [getattr(o, "status", None) for o in outcomes] == [409, 409], outcomes
-    assert all("holds 24 tiles" in o.detail for o in outcomes)
-    assert tiles.count_tiles() == service.MAX_TILES - 1
-    assert not list((dashboard_directory / "dashboard").glob("*/*.json"))
+    added = _split(outcomes, "holds 24 tiles")
+    assert len(added) <= 1
+    assert tiles.count_tiles() == service.MAX_TILES - 1 + len(added)
+    _consistent(dashboard_directory)
 
 
 def test_one_answer_added_twice_at_once_is_one_tile_at_most(
@@ -568,12 +617,57 @@ def test_one_answer_added_twice_at_once_is_one_tile_at_most(
 
     outcomes = _at_once(monkeypatch, [(source, SCIENTIST), (source, SCIENTIST)])
 
-    assert [getattr(o, "status", None) for o in outcomes] == [409, 409], outcomes
-    assert all("twice at once" in o.detail for o in outcomes)
-    assert tiles.count_tiles(source[1]) == 0
-    assert not list((dashboard_directory / "dashboard").glob("*/*.json"))
-    service.add_tile(source[0], source[1], SCIENTIST)
-    assert tiles.count_tiles(source[1]) == 1
+    added = _split(outcomes, "twice at once")
+    assert len(added) <= 1
+    assert tiles.count_tiles(source[1]) == len(added)
+    _consistent(dashboard_directory)
+
+
+@pytest.mark.parametrize("same_answer", [False, True])
+def test_adds_that_count_before_either_takes_its_row_out_are_both_refused(
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    same_answer: bool,
+) -> None:
+    """Both rows are in when each counts, so each finds the dashboard over
+    full, or its answer on it twice, and neither stays; the answer can be
+    added again."""
+    if not same_answer:
+        _one_short_of_full()
+    first = _orders_by_status(system)
+    second = (
+        (first, SCIENTIST) if same_answer else (_orders_by_status(system, OWNER), OWNER)
+    )
+
+    outcomes = _at_once(monkeypatch, [(first, SCIENTIST), second], counted=True)
+
+    refusal = "twice at once" if same_answer else "holds 24 tiles"
+    assert _split(outcomes, refusal) == []
+    assert tiles.count_tiles() == (0 if same_answer else service.MAX_TILES - 1)
+    _consistent(dashboard_directory)
+    service.add_tile(first[0], first[1], SCIENTIST)
+    assert tiles.count_tiles(first[1]) == 1
+
+
+def test_a_tile_whose_row_is_not_read_back_leaves_neither_row_nor_result(
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The insert committed; reading it back failed."""
+    source = _orders_by_status(system)
+
+    def unreadable(tile_id: str) -> Any:
+        raise ConnectionError("RonDB went away")
+
+    monkeypatch.setattr(tiles, "get_tile", unreadable)
+    with pytest.raises(ConnectionError):
+        service.add_tile(source[0], source[1], SCIENTIST)
+    monkeypatch.undo()
+
+    assert tiles.count_tiles() == 0
+    _consistent(dashboard_directory)
 
 
 def test_an_answer_whose_query_no_longer_runs_is_not_added(
