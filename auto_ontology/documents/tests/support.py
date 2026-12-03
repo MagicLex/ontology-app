@@ -121,15 +121,21 @@ def wwi_snapshot(**more: Any) -> Snapshot:
 @dataclass
 class FakeModel:
     """A strong model that answers each schema with what ``answers`` gives
-    for it, from the system and user messages; ``None`` when it has none."""
+    for it, from the system and user messages; ``None`` when it has none.
+    A call whose user message holds ``fails_on`` fails: ``None``, counted
+    in ``usage.failed``."""
 
     answers: dict[str, Callable[[str, str], Any]] = field(default_factory=dict)
     asked: list[tuple[str, str, str]] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    fails_on: str | None = None
 
     def ask(self, system: str, user: str, schema: type[BaseModel]) -> Any:
         self.usage.calls += 1
         self.asked.append((schema.__name__, system, user))
+        if self.fails_on is not None and self.fails_on in user:
+            self.usage.failed += 1
+            return None
         answer = self.answers.get(schema.__name__)
         if answer is None:
             return None
@@ -269,7 +275,29 @@ def oracle(system: str, user: str) -> dict[str, Any]:
     return answer
 
 
-def oracle_model() -> FakeModel:
+def oracle_model(fails_on: str | None = None) -> FakeModel:
     return FakeModel(
-        {name: oracle for name in ("GlossaryAnswer", "GuideAnswer", "BothAnswer")}
+        {name: oracle for name in ("GlossaryAnswer", "GuideAnswer", "BothAnswer")},
+        fails_on=fails_on,
     )
+
+
+def desk_glossary() -> bytes:
+    """A glossary of the wwi order desk in two sections, each too long to
+    share one with the other: Buying group defined in the first, Backorder
+    in the second, both as the labelled documents quote them."""
+
+    def notes(subject: str) -> str:
+        return " ".join(
+            f"Desk note {n} on {subject} is kept in the binder by the phone."
+            for n in range(55)
+        )
+
+    return (
+        "# Order desk glossary\n\n## Customers\n\n"
+        "**Buying group**: A group of customers, such as Tailspin Toys or "
+        "Wingtip Toys, that agrees one price list for all its members.\n\n"
+        f"{notes('customers')}\n\n## Stock\n\n"
+        "**Backorder**: An order line that waits for stock.\n\n"
+        f"{notes('stock')}\n"
+    ).encode()

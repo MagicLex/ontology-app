@@ -27,6 +27,7 @@ from auto_ontology.documents.model import document_id
 from auto_ontology.documents.tests.support import (
     ROOT,
     FakeModel,
+    desk_glossary,
     expected,
     oracle_model,
     wwi,
@@ -305,6 +306,26 @@ def test_a_first_document_larger_than_the_budget_is_extracted_whole() -> None:
 
     assert [w.document.name for w in writes] == ["wwi_order_guide.docx"]
     assert report.waiting == [f"{ROOT}/wwi_glossary.pdf"]
+
+
+def test_a_document_a_model_call_failed_on_is_not_written() -> None:
+    document, passages = wwi("wwi_desk_glossary.md", desk_glossary())
+    path = f"{ROOT}/desk/wwi_desk_glossary.md"
+    desk = Pending(
+        DocumentInfo(document_id(path), path, "wwi_desk_glossary.md", (GLOSSARY,), "h"),
+        document,
+        tuple(passages),
+    )
+    model = oracle_model(fails_on="Backorder")
+
+    writes, report = extract_documents(
+        [desk, _pending("wwi_glossary.pdf")], wwi_snapshot(), model
+    )
+
+    assert [w.document.name for w in writes] == ["wwi_glossary.pdf"]
+    assert (report.calls, report.failed_calls, report.extracted) == (3, 1, 1)
+    assert report.incomplete == [path]
+    assert report.dropped["section: the model gave no answer"] == 1
 
 
 def test_the_dictionary_is_read_in_code_and_only_the_rest_goes_to_the_model() -> None:
@@ -815,3 +836,25 @@ def test_a_failure_that_is_no_refusal_of_a_setting_is_not_asked_again() -> None:
 
     assert model.ask("s", "u", Answer) is None
     assert (Client.asked, model.usage.failed) == (1, 1)
+
+
+def test_a_call_whose_every_attempt_gave_no_answer_is_counted_failed(
+    monkeypatch,
+) -> None:
+    from pydantic import BaseModel
+
+    from auto_ontology.documents.extract import LangchainModel
+    from auto_ontology.utils import llm_invoke
+
+    class Answer(BaseModel):
+        text: str
+
+    monkeypatch.setattr(
+        llm_invoke,
+        "safe_invoke_with_structured_output",
+        lambda client, messages, schema: None,
+    )
+    model = LangchainModel(lambda repeatable=False: object())
+
+    assert model.ask("s", "u", Answer) is None
+    assert (model.usage.calls, model.usage.failed) == (1, 1)

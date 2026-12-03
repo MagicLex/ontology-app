@@ -32,8 +32,8 @@ and its earlier passages are deleted; a file that cannot be downloaded, or
 whose passages cannot be embedded or written, is left as it was for the next
 run. The run's report, :class:`Report`, is logged and written to
 ``documents/runs/`` in the system directory. The exit code is non-zero when
-a document failed, an entry could not be listed or the vision model was
-refused.
+a document failed, an entry could not be listed, the vision model was
+refused or a model call of a document's extraction failed.
 
 Runs under its own lease, ``documents``, so two runs never scan the same
 page. Then, under the pipeline lease, the second half
@@ -42,12 +42,15 @@ graph are not of its passages as they are now (:func:`extraction_key`) and
 of :data:`~auto_ontology.documents.extract.EXTRACTION_VERSION` is extracted
 (:mod:`auto_ontology.documents.extraction`), at most ``--extract-calls``
 model calls a run, the rest on the next run, and written
-(:mod:`auto_ontology.dal.documents`); a document gone, or that failed to
-read, is taken out of the graph. The graph is published once, as
-``documents``, when the run changed it. The run report's ``extraction`` says what was extracted,
-dropped and why, refused as no Term and why, matched, unmatched, written
-and kept, the calls and tokens spent, and the system's language, recorded
-from the passages the first time none is configured or recorded.
+(:mod:`auto_ontology.dal.documents`); one a model call failed on keeps
+what the graph holds of it, and stays to extract, until a run extracts it
+whole; a document gone, or that failed to read, is taken out of the graph.
+The graph is published once, as ``documents``, when the run changed it.
+The run report's ``extraction`` says what was extracted, dropped and why,
+refused as no Term and why, matched, unmatched, written and kept, what a
+failed model call left to extract (``incomplete``), the calls and tokens
+spent, and the system's language, recorded from the passages the first
+time none is configured or recorded.
 
 Every changed document is split before any is embedded, and the run logs
 and reports how many passages it will embed and how long that takes at
@@ -1041,5 +1044,10 @@ def main(argv: list[str]) -> int:
         logger.info("Run report: %s", written)
     if report.refused:
         logger.error("%s", report.refused)
-    failed = report.failures or report.refused or report.extraction.get("failed")
+    failed = (
+        report.failures
+        or report.refused
+        or report.extraction.get("failed")
+        or report.extraction.get("incomplete")
+    )
     return 1 if failed else 0

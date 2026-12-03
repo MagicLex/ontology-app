@@ -476,6 +476,77 @@ def test_kinds_an_owner_gave_a_document_replace_its_entrys_and_extract_it_again(
     assert world.store().documents()[document_id(guide)].kinds == "glossary,guide"
 
 
+@pytest.fixture
+def desk(world) -> str:
+    """The two-section desk glossary, alone in its entry's folder."""
+    from auto_ontology.documents.tests.support import desk_glossary
+    from auto_ontology.infra.mysql import store_configured
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    path = f"{ROOT}/desk/wwi_desk_glossary.md"
+    world.files.put(path, desk_glossary())
+    return path
+
+
+DESK = [{"path": f"{ROOT}/desk", "kinds": ["glossary"]}]
+
+
+def _terms() -> set[str]:
+    from auto_ontology.dal import documents as graph
+
+    return {i["name"] for i in graph.list_items(kinds=["Term"])}
+
+
+def test_a_section_the_model_failed_on_leaves_its_document_to_extract_again(
+    world, desk
+) -> None:
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.run(DESK)
+    first = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
+
+    assert (first["calls"], first["failed_calls"], first["extracted"]) == (2, 1, 0)
+    assert first["incomplete"] == [desk]
+    assert _terms() == set()
+
+    world.run(DESK)
+    second = extract_and_write(world.last, oracle_model())
+
+    assert (second["documents"], second["extracted"], second["incomplete"]) == (
+        1,
+        1,
+        [],
+    )
+    assert _terms() == {"Buying group", "Backorder"}
+
+
+def test_a_document_keeps_its_last_extraction_until_a_run_extracts_it_whole(
+    world, desk
+) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs.documents import extract_and_write
+
+    world.run(DESK)
+    extract_and_write(world.last, oracle_model())
+    asked = {document_id(desk): {"kinds": ["glossary", "guide"]}}
+
+    world.run(DESK, requests=asked)
+    failed = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
+
+    assert _terms() == {"Buying group", "Backorder"}
+    assert graph.extracted()[document_id(desk)][2] == ("glossary",)
+    assert failed["incomplete"] == [desk]
+
+    world.run(DESK, requests=asked)
+    whole = extract_and_write(world.last, oracle_model())
+
+    assert (whole["extracted"], whole["incomplete"]) == (1, [])
+    assert graph.extracted()[document_id(desk)][2] == ("glossary", "guide")
+
+
 def test_every_changed_document_is_split_and_the_embedding_estimated_first(
     world, monkeypatch, caplog
 ) -> None:
@@ -663,6 +734,19 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     # Nothing changed, so nothing is embedded, and in cpu mode the model,
     # which the documents step loads on its first text, is never loaded.
     assert len(world.embedder.texts) == embedded
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    data = world.files.files[handbook][0].replace(b"third working day", b"fifth")
+    world.files.put(handbook, data, datetime(2026, 12, 2, tzinfo=UTC))
+    monkeypatch.setattr(
+        extract, "LangchainModel", lambda factory: oracle_model(fails_on="Backorder")
+    )
+
+    assert job.main([]) == 1
+    reports = (tmp_path / "documents" / "runs").glob("*.json")
+    assert [handbook] in [
+        json.loads(path.read_text())["extraction"]["incomplete"] for path in reports
+    ]
 
 
 @pytest.fixture

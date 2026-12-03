@@ -19,6 +19,11 @@ whole or not at all: one whose sections would take the run past its budget
 waits for the next run, and so do the ones after it, unless it is the run's
 first, which goes whatever it costs, so that a document larger than the
 budget is still extracted.
+
+A document any model call of which failed (on a section, a dictionary's
+header or a match by meaning) is not written: it keeps its last extraction
+and the next run extracts it again. Its terms are still the run's, for the
+other documents to match and relate to.
 """
 
 from __future__ import annotations
@@ -69,6 +74,9 @@ class ExtractionReport:
     extracted: int = 0
     #: Document paths left for the next run by the budget.
     waiting: list[str] = field(default_factory=list)
+    #: Document paths left for the next run by a failed model call, not
+    #: counted as extracted.
+    incomplete: list[str] = field(default_factory=list)
     calls: int = 0
     failed_calls: int = 0
     input_tokens: int = 0
@@ -176,17 +184,18 @@ def extract_items(
     budget: int = EXTRACT_CALLS,
     nearest: Nearest | None = None,
 ) -> tuple[list[Extracted], Ends, ExtractionReport]:
-    """The items of each of ``pending`` the budget lets this run extract,
-    in order, as :mod:`.vocabulary` keeps them; the Terms their relations'
-    ends are; and the report."""
+    """The items of each of ``pending`` the budget lets this run extract
+    and no model call failed on, in order, as :mod:`.vocabulary` keeps
+    them; the Terms their relations' ends are; and the report."""
     report = ExtractionReport(documents=len(pending))
     roles = ask_roles(model)
     confirm = ask_confirm(model)
     refusals = Refusals()
     found_items: list[
-        tuple[Pending, Extraction, Identifiers, set[str], list[TermItem]]
+        tuple[Pending, Extraction, Identifiers, set[str], list[TermItem], bool]
     ] = []
     for index, document in enumerate(pending):
+        failed = model.usage.failed
         reader = DictionaryReader(snapshot, roles, document.role_words)
         dictionary = reader.read(document.read, document.passages)
         parts = extract.sections(document.passages, dictionary.passages)
@@ -222,8 +231,12 @@ def extract_items(
         report.unmatched_examples += dictionary.unmatched[
             : max(0, 20 - len(report.unmatched_examples))
         ]
-        found_items.append((document, items, identifiers, refused, coded))
-        report.extracted += 1
+        complete = model.usage.failed == failed
+        found_items.append((document, items, identifiers, refused, coded, complete))
+        if complete:
+            report.extracted += 1
+        else:
+            report.incomplete.append(document.info.path)
     run = by_the_run([items.terms for _, items, *_ in found_items])
     for (_, items, *_), terms in zip(found_items, run, strict=True):
         items.terms = terms
@@ -232,7 +245,9 @@ def extract_items(
         )
     ends = Ends.of(snapshot, (t for _, items, *_ in found_items for t in items.terms))
     kept: list[Extracted] = []
-    for document, items, identifiers, refused, coded in found_items:
+    for document, items, identifiers, refused, coded, complete in found_items:
+        if not complete:
+            continue
         items.terms, settled, more = vocabulary.settle(items.terms, ends)
         items.terms = vocabulary.owned(items.terms, coded, _lists(document), ends)
         refusals.update(settled)

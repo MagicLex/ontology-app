@@ -102,7 +102,8 @@ class Usage:
 
 
 class Model(Protocol):
-    """A structured call to the strong model, counted in ``usage``."""
+    """A structured call to the strong model, counted in ``usage``: ``None``
+    when the call failed, which ``usage.failed`` counts."""
 
     usage: Usage
 
@@ -155,20 +156,24 @@ class LangchainModel:
         from langchain_core.messages import HumanMessage, SystemMessage
 
         self.usage.calls += 1
+        answer: T | None = None
         with get_usage_metadata_callback() as counted:
             try:
-                return self._invoke(
+                answer = self._invoke(
                     [SystemMessage(content=system), HumanMessage(content=user)],
                     schema,
                 )
             except Exception:
                 logger.exception("The model failed on a %s", schema.__name__)
-                self.usage.failed += 1
-                return None
             finally:
                 for used in counted.usage_metadata.values():
                     self.usage.input_tokens += int(used.get("input_tokens", 0))
                     self.usage.output_tokens += int(used.get("output_tokens", 0))
+        # The structured call returns None, raising nothing, when every one
+        # of its attempts gave no answer.
+        if answer is None:
+            self.usage.failed += 1
+        return answer
 
 
 # region Sections
