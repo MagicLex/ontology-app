@@ -556,7 +556,7 @@ def _on_hopsable(project: str | None = "hopsable_embeddings") -> OntologyConfig:
             model="bge_small_en_v1_5",
             dimension=384,
         ),
-        llm=ModelConfig(mode="external"),
+        llm=ModelConfig(mode="gateway", model="openai/gpt-5.4"),
     )
 
 
@@ -581,7 +581,7 @@ def test_embeddings_from_hopsables_platform_deployment() -> None:
         "model": "bge_small_en_v1_5",
     }
 
-    models.configure(_config("external", 1024))
+    models.configure(_config("gateway", 1024))
     assert "EMBED_HOPSABLE" not in env
 
 
